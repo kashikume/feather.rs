@@ -73,6 +73,7 @@ use super::touch::{MouseCall, TouchAsMouse};
 use super::uniformdata::{
     engine_uniforms, pack_draw, sampler_sources, SamplerSource, UniformArena, UniformValues,
 };
+use super::zoom::{WheelZoom, Zoom};
 use cgmath::SquareMatrix;
 
 /// What a frame draws (`App::collect_draws`): every draw, texture scenes' first, and the
@@ -1157,6 +1158,7 @@ impl App {
             minimized: false,
             cursor: (0.0, 0.0),
             touch: TouchAsMouse::default(),
+            wheel_zoom: WheelZoom::default(),
             error: None,
         };
         event_loop.run_app(&mut runner)?;
@@ -1180,6 +1182,8 @@ struct Runner {
     cursor: (f32, f32),
     /// Touches turned into mouse calls (Android).
     touch: TouchAsMouse,
+    /// The mouse wheel as zoom gestures.
+    wheel_zoom: WheelZoom,
     /// The first error that ended the loop.
     error: Option<anyhow::Error>,
 }
@@ -1192,6 +1196,13 @@ impl ApplicationHandler for Runner {
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(engine) = &mut self.engine {
+            // Nothing is left half done: a wheel zoom or a pinch ends, a touch press is
+            // cancelled.
+            let zoom = self.wheel_zoom.end();
+            send_zoom(engine.data.app.as_mut(), zoom);
+            for call in self.touch.reset() {
+                send_touch_call(engine.data.app.as_mut(), call, &mut self.cursor);
+            }
             let result = unsafe { engine.suspend() };
             self.check(result, event_loop);
         }
@@ -1208,6 +1219,11 @@ impl ApplicationHandler for Runner {
             log::info!("Exit requested.");
             event_loop.exit();
             return;
+        }
+        // A wheel zoom ends once the wheel has been still for a while.
+        if let Some(engine) = &mut self.engine {
+            let zoom = self.wheel_zoom.tick(Instant::now());
+            send_zoom(engine.data.app.as_mut(), zoom);
         }
         if let Some(window) = &self.window {
             window.request_redraw();
@@ -1283,12 +1299,14 @@ impl Runner {
                 }
             }
             WindowEvent::CursorLeft { .. } => {
+                send_zoom(engine.data.app.as_mut(), self.wheel_zoom.end());
                 if let Err(e) = engine.data.app.on_mouse_left() {
                     log::error!("Handling the mouse leaving failed: {e:#}");
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
+                send_zoom(engine.data.app.as_mut(), self.wheel_zoom.end());
                 let (x, y) = self.cursor;
                 if let Err(e) = engine.data.app.on_mouse_button(button, pressed, x, y) {
                     log::error!("Handling mouse button {button:?} failed: {e:#}");
@@ -1307,6 +1325,10 @@ impl Runner {
                 if let Err(e) = engine.data.app.on_mouse_wheel(dx, dy, x, y) {
                     log::error!("Handling the mouse wheel failed: {e:#}");
                 }
+                // Every turn zooms too (`FeatherApp::on_zoom`).
+                for zoom in self.wheel_zoom.turn(dy, x, y, Instant::now()) {
+                    send_zoom(engine.data.app.as_mut(), Some(zoom));
+                }
             }
             // Touches, on Android, as the mouse (`touch.rs`). Windows sends mouse events for
             // touch screens itself.
@@ -1318,22 +1340,7 @@ impl Runner {
             }) if cfg!(target_os = "android") => {
                 let (x, y) = (location.x as f32, location.y as f32);
                 for call in self.touch.touch(id, phase, x, y) {
-                    let result = match call {
-                        MouseCall::Moved(x, y) => {
-                            self.cursor = (x, y);
-                            engine.data.app.on_mouse_moved(x, y)
-                        }
-                        MouseCall::Button { pressed, x, y } => {
-                            engine
-                                .data
-                                .app
-                                .on_mouse_button(MouseButton::Left, pressed, x, y)
-                        }
-                        MouseCall::Left => engine.data.app.on_mouse_left(),
-                    };
-                    if let Err(e) = result {
-                        log::error!("Handling a touch ({call:?}) failed: {e:#}");
-                    }
+                    send_touch_call(engine.data.app.as_mut(), call, &mut self.cursor);
                 }
             }
             // F9 in debug builds: suspend and resume, as Android does (see `App::run`).
@@ -1371,6 +1378,34 @@ impl Runner {
             _ => {}
         }
         Ok(())
+    }
+}
+
+/// Passes `zoom`, if any, to the app.
+fn send_zoom(app: &mut dyn FeatherApp, zoom: Option<Zoom>) {
+    if let Some(zoom) = zoom {
+        if let Err(e) = app.on_zoom(zoom) {
+            log::error!("Handling a zoom ({zoom:?}) failed: {e:#}");
+        }
+    }
+}
+
+/// Passes what a touch means (`touch.rs`) to the app; a mouse move is kept in `cursor`.
+fn send_touch_call(app: &mut dyn FeatherApp, call: MouseCall, cursor: &mut (f32, f32)) {
+    let result = match call {
+        MouseCall::Moved(x, y) => {
+            *cursor = (x, y);
+            app.on_mouse_moved(x, y)
+        }
+        MouseCall::Button { pressed, x, y } => {
+            app.on_mouse_button(MouseButton::Left, pressed, x, y)
+        }
+        MouseCall::Left => app.on_mouse_left(),
+        MouseCall::Cancelled => app.on_mouse_cancelled(),
+        MouseCall::Zoom(zoom) => app.on_zoom(zoom),
+    };
+    if let Err(e) = result {
+        log::error!("Handling a touch ({call:?}) failed: {e:#}");
     }
 }
 

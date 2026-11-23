@@ -311,6 +311,17 @@ impl Hud {
         Ok(true)
     }
 
+    /// The press is cancelled (`FeatherApp::on_mouse_cancelled`): the widget that had it ends
+    /// it without acting on it (no click). Returns whether a widget had the press.
+    pub fn mouse_cancel(&mut self) -> Result<bool> {
+        self.update()?;
+        let Some(captured) = self.capture.take() else {
+            return Ok(false);
+        };
+        self.with_event(captured, |w, cx| w.mouse_cancel(cx))?;
+        Ok(true)
+    }
+
     /// The wheel turned with the pointer at `(x, y)` (window pixels); see
     /// `FeatherApp::on_mouse_wheel` for the deltas. Returns whether a widget took it: the
     /// innermost one under the pointer that wants it.

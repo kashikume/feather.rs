@@ -163,6 +163,12 @@ impl Widget for Button {
         self.mouse_move(x, y, cx)
     }
 
+    fn mouse_cancel(&mut self, cx: &mut EventContext) -> Result<()> {
+        self.pressed = false;
+        self.hover = false;
+        self.show_state(cx)
+    }
+
     fn mouse_up(&mut self, x: f32, y: f32, cx: &mut EventContext) -> Result<()> {
         self.pressed = false;
         self.hover = self.base.rect().contains(x, y);

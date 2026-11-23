@@ -23,6 +23,7 @@ pub mod demo_021_scrolling;
 pub mod demo_022_tennis_ball;
 pub mod demo_023_drive_in;
 pub mod demo_024_drive_in_spider;
+pub mod demo_025_zoom;
 pub mod random;
 pub mod testapp;
 pub mod testapp_hud;

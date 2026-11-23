@@ -1,0 +1,48 @@
+{
+  "meshes": [
+    { "name": "Square", "plane": { "x": [0, 1], "y": [-1, 0] } }
+  ],
+  "shaders": [
+    {
+      "name": "Map",
+      "vertex": "demo_025_zoom_shader.vert.spv",
+      "fragment": "demo_025_zoom_map_shader.frag.spv",
+      "model_uniform": "model",
+      "view_uniform": "view",
+      "projection_uniform": "proj",
+      "texture_samplers": ["map"]
+    },
+    {
+      "name": "Ring",
+      "vertex": "demo_025_zoom_shader.vert.spv",
+      "fragment": "demo_025_zoom_ring_shader.frag.spv",
+      "model_uniform": "model",
+      "view_uniform": "view",
+      "projection_uniform": "proj"
+    }
+  ],
+  "materials": [
+    { "name": "Ring", "shader": "Ring" }
+  ],
+  "cameras": [
+    {
+      "name": "Camera",
+      "orthographic": { "origin": "top_left" }
+    }
+  ],
+  "root": {
+    "name": "Zoom root",
+    "children": [
+      { "name": "Map" },
+      {
+        "name": "Ring",
+        "mesh": "Square",
+        "material": "Ring",
+        "transparent": true,
+        "visible": false,
+        "transform": { "translation": [0, 0, 1], "scale": [56, 56, 1] },
+        "uniforms": { "color": { "vec4": [1.0, 0.35, 0.1, 0.9] } }
+      }
+    ]
+  }
+}

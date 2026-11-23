@@ -448,7 +448,8 @@ impl FeatherApp for FeatherDemo {
 - **`get_num_scenes_to_render`** and **`get_scene_to_render`**: the scenes drawn, in order, each
   through its camera. One here.
 - `on_create`, `on_render` and `on_destroy` have nothing to do here. `FeatherApp` has more
-  methods, with default bodies, for keys, the mouse (touch on Android) and window size; see the
+  methods, with default bodies, for keys, the mouse (touch on Android), zoom (wheel or pinch)
+  and window size; see the
   README's [Writing an application](../../README.md#writing-an-application).
 - `mod android` is the Android entry point, written in step 10. Until then, comment the line out
   (with `//`) or create an empty `src/android.rs`: it's compiled only for Android.

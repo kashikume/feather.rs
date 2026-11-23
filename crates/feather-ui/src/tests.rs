@@ -279,6 +279,31 @@ fn buttons_show_hover_and_press() {
 }
 
 #[test]
+fn a_cancelled_press_does_not_click() {
+    let mut f = fixture();
+    let button = f.button().with_size(100.0, 50.0);
+    let button = f
+        .hud
+        .add(button.with_align(Align::Start, Align::Start))
+        .unwrap();
+    f.hud.set_root(Some(button.into()));
+
+    assert!(!f.hud.mouse_cancel().unwrap());
+    f.hud.mouse_move(10.0, 10.0).unwrap();
+    assert!(f.hud.mouse_down(10.0, 10.0).unwrap());
+    assert!(f.hud.mouse_cancel().unwrap());
+    assert!(!f.hud.has_capture());
+    assert!(f.hud.take_events().is_empty());
+    assert_eq!(f.material_of(button), Some(f.normal));
+    // No release follows; a later one isn't the button's.
+    assert!(!f.hud.mouse_up(10.0, 10.0).unwrap());
+    assert!(f.hud.take_events().is_empty());
+    // The next press clicks again.
+    assert!(f.click(10.0, 10.0));
+    assert_eq!(f.hud.take_events().len(), 1);
+}
+
+#[test]
 fn clicks_reach_buttons_in_nested_layouts() {
     let mut f = fixture();
     let button = f.hud.add(f.button().with_size(50.0, 50.0)).unwrap();
@@ -486,6 +511,19 @@ fn dragging_the_knob_follows_the_pointer_to_both_ends() {
     // Released: moving no longer drags.
     f.hud.mouse_move(790.0, 400.0).unwrap();
     assert_eq!(value(&f, bar), 0.0);
+}
+
+#[test]
+fn a_cancelled_drag_leaves_the_knob_where_it_was_dragged() {
+    let (mut f, bar) = scrollbar_fixture();
+    assert!(f.hud.mouse_down(790.0, 50.0).unwrap());
+    f.hud.mouse_move(790.0, 275.0).unwrap();
+    assert_eq!(value(&f, bar), 150.0);
+    assert!(f.hud.mouse_cancel().unwrap());
+    assert_eq!(value(&f, bar), 150.0);
+    // No longer dragging.
+    f.hud.mouse_move(790.0, 400.0).unwrap();
+    assert_eq!(value(&f, bar), 150.0);
 }
 
 #[test]

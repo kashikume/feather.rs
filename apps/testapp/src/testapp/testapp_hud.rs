@@ -316,6 +316,11 @@ impl TestHud {
         }
     }
 
+    /// The press was cancelled (a touch turned into a pinch). Returns whether the HUD had it.
+    pub fn mouse_cancel(&mut self) -> Result<bool> {
+        self.hud.mouse_cancel()
+    }
+
     /// The wheel turned. Returns whether the HUD took it.
     pub fn mouse_wheel(&mut self, delta_x: f32, delta_y: f32, x: f32, y: f32) -> Result<bool> {
         self.hud.mouse_wheel(delta_x, delta_y, x, y)

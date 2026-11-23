@@ -308,6 +308,12 @@ pub trait Widget: Any + Send + Sync {
         Ok(())
     }
 
+    /// The press this widget took is cancelled (a touch turned into a pinch): end it without
+    /// acting on it, e.g. a button doesn't click. No `mouse_up` comes.
+    fn mouse_cancel(&mut self, _cx: &mut EventContext) -> Result<()> {
+        Ok(())
+    }
+
     /// The wheel turned with the pointer at `(x, y)`, in this widget's rectangle (see
     /// `FeatherApp::on_mouse_wheel` for the deltas). Returns whether the widget took it.
     fn mouse_wheel(

@@ -5,7 +5,7 @@ use winit::keyboard::KeyCode;
 #[cfg(windows)]
 use feather::assetsprovider::create_assets_provider;
 use feather::assetsprovider::AssetsProvider;
-use feather::featherapp::{FeatherApp, FrameStats, SceneTextureTarget};
+use feather::featherapp::{FeatherApp, FrameStats, SceneTextureTarget, Zoom};
 use feather::scene::Scene;
 
 use super::demo_000_viking_room::VikingRoomDemo;
@@ -33,6 +33,7 @@ use super::demo_021_scrolling::ScrollingDemo;
 use super::demo_022_tennis_ball::TennisBallDemo;
 use super::demo_023_drive_in::DriveInDemo;
 use super::demo_024_drive_in_spider::DriveInSpiderDemo;
+use super::demo_025_zoom::ZoomDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -92,6 +93,13 @@ pub trait Demo {
         Ok(())
     }
     fn on_mouse_wheel(&mut self, _delta_x: f32, _delta_y: f32, _x: f32, _y: f32) -> Result<()> {
+        Ok(())
+    }
+    fn on_mouse_cancelled(&mut self) -> Result<()> {
+        Ok(())
+    }
+    /// Zooming (`FeatherApp::on_zoom`), always passed to the demo.
+    fn on_zoom(&mut self, _zoom: Zoom) -> Result<()> {
         Ok(())
     }
 }
@@ -203,6 +211,10 @@ pub const DEMOS: &[DemoInfo] = &[
     DemoInfo {
         name: "Drive-in (spider)",
         create: |assets| Ok(Box::new(DriveInSpiderDemo::new(assets)?)),
+    },
+    DemoInfo {
+        name: "Zoom",
+        create: |assets| Ok(Box::new(ZoomDemo::new(assets)?)),
     },
 ];
 
@@ -323,6 +335,18 @@ impl FeatherApp for TestApp {
             return Ok(());
         }
         self.demo.on_mouse_wheel(delta_x, delta_y, x, y)
+    }
+
+    /// The HUD loses the press, if it had it; the demo hears it either way.
+    fn on_mouse_cancelled(&mut self) -> Result<()> {
+        self.hud.mouse_cancel()?;
+        self.demo.on_mouse_cancelled()
+    }
+
+    fn on_zoom(&mut self, zoom: Zoom) -> Result<()> {
+        self.demo.on_zoom(zoom)?;
+        self.update_title();
+        Ok(())
     }
 
     fn window_title(&self) -> Option<String> {

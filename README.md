@@ -56,6 +56,9 @@ What works today:
   frame, and shaders sample it (`ShadowLight`, `Node::set_casts_shadow`)
 - Mouse input (moves, buttons, wheel) and the window's size passed to the app; on Android,
   touches as the mouse (one finger at a time)
+- Zoom, one call for both platforms (`FeatherApp::on_zoom`, `Zoom`): the mouse wheel on Windows,
+  two fingers pinching on Android, with the point to zoom about (the pointer, or midway between
+  the fingers), the factor, and the gesture's phase (started, changed, ended)
 - Android: the same apps run on phones (GameActivity, through winit), with assets read from the
   APK, logs in logcat, the window's surface released and recreated as the app goes to the
   background and back, and back to leave; see [doc/android.md](doc/android.md)
@@ -136,6 +139,7 @@ doesn't take.
 | 22   | Tennis ball | A tennis ball turning under a light from the side: a material with two textures, the felt's colours and a normal map (a linear atlas) that gives the seam its groove and the felt its fuzz, with the tangent frame computed in the fragment shader. Both images are made by `tools/scripts/make_tennis_ball_textures.py` |
 | 23   | Drive-in    | A drive-in cinema at night: two of the city's cars parked before a big screen that shows demo 0's turning room, live: the room's scene is drawn into a scene texture every frame. The screen lights the lot and the cars with the movie's average colour (the texture's smallest mipmap); the camera sways behind the cars |
 | 24   | Drive-in (spider) | The drive-in again, showing demo 19's walking spider with its shadow (the movie has its own shadow pass) on a canvas screen hanging from a beam and waving in the wind like demo 3's plates; its folds turn brighter or darker towards the projector |
+| 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -425,11 +429,42 @@ pub trait FeatherApp {
     fn on_mouse_left(&mut self) -> Result<()> { Ok(()) }
     fn on_mouse_button(&mut self, button: MouseButton, pressed: bool, x: f32, y: f32) -> Result<()> { Ok(()) }
     fn on_mouse_wheel(&mut self, delta_x: f32, delta_y: f32, x: f32, y: f32) -> Result<()> { Ok(()) }
+    /// A touch press turned into a pinch: end it without a click (no release follows).
+    fn on_mouse_cancelled(&mut self) -> Result<()> { Ok(()) }
+
+    /// Optional: zooming, the wheel (Windows) or a pinch (Android); see "Zoom" below.
+    fn on_zoom(&mut self, zoom: Zoom) -> Result<()> { Ok(()) }
 
     /// Optional: the window title. `None` leaves the title the window was created with.
     fn window_title(&self) -> Option<String> { None }
 }
 ```
+
+### Zoom
+
+`on_zoom` is the same on both platforms. Each `Zoom` has a `phase`, a `factor` and a point
+`(x, y)` in window pixels:
+
+- **Windows**: every turn of the mouse wheel (also passed to `on_mouse_wheel`) zooms by
+  `ZOOM_PER_WHEEL_LINE` (1.1) a line, wheel away from the user zooming in, about the pointer.
+  Precision touchpads send their pinch as Ctrl+wheel, so it zooms too.
+- **Android**: two fingers pinching zoom by how much further apart they get, about the point
+  midway between them. The first finger had already pressed the mouse: it gets
+  `on_mouse_cancelled` (featherui: `Hud::mouse_cancel`, no click) and `on_mouse_left` first.
+  See [doc/android.md](doc/android.md#touch).
+
+A gesture is `ZoomPhase::Started` (factor 1), any number of `Changed`, then `Ended` (factor 1).
+The wheel's gesture ends once it has been still for `ZOOM_WHEEL_END_DELAY` (0.25 s), or at once
+when a mouse button is pressed, the pointer leaves the window or the app is suspended; a pinch
+ends when one of its fingers lifts. To zoom a 2D view about the point, with `offset` where the
+content's origin is on the screen:
+
+```rust
+scale *= zoom.factor;
+offset = (zoom.x - (zoom.x - offset.0) * zoom.factor, zoom.y - (zoom.y - offset.1) * zoom.factor);
+```
+
+Demo 25 does this with a map.
 
 The app may return a different scene at any time. The engine notices (each `Scene` has a unique
 `get_id()`), waits for the GPU and releases everything it uploaded for the previous scene, then

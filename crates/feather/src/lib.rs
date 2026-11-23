@@ -62,6 +62,7 @@ pub mod uniforms;
 pub mod vertex;
 #[cfg(windows)]
 pub mod windowsassetsprovider;
+pub mod zoom;
 
 /// The Android activity the app runs in, passed to `android_main`: what the event loop is built
 /// with, and where the APK's assets come from. Re-exported so that apps don't depend on

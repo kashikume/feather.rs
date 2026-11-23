@@ -3,6 +3,8 @@ use anyhow::Result;
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
+pub use crate::zoom::{Zoom, ZoomPhase, ZOOM_PER_WHEEL_LINE, ZOOM_WHEEL_END_DELAY};
+
 /// Where a texture scene is drawn (`FeatherApp::get_texture_scene`): the scene texture `atlas`
 /// (a handle, see `Atlas::scene_texture`) of the scene whose `Scene::get_id` is `scene`, one of
 /// the window's scenes.
@@ -82,6 +84,23 @@ pub trait FeatherApp {
     /// positive when the wheel turns away from the user (scrolling up); `delta_x` is positive to
     /// the right. Touchpads, which report pixels, are converted at `PIXELS_PER_WHEEL_LINE`.
     fn on_mouse_wheel(&mut self, _delta_x: f32, _delta_y: f32, _x: f32, _y: f32) -> Result<()> {
+        Ok(())
+    }
+
+    /// Called when the press of the left button is cancelled: a touch turned into a pinch
+    /// (Android). End what the press started without acting on it (no click); the pointer is
+    /// gone (`on_mouse_left` follows) and no release comes.
+    fn on_mouse_cancelled(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Called when the user zooms: the mouse wheel (Windows: every turn, also passed to
+    /// `on_mouse_wheel`, at `ZOOM_PER_WHEEL_LINE` a line), two fingers pinching (Android). Each
+    /// gesture is `ZoomPhase::Started`, any number of `Changed`, then `Ended`; the wheel's ends
+    /// once it has been still for `ZOOM_WHEEL_END_DELAY`, or at a mouse button or the pointer
+    /// leaving. Multiply the app's scale by `zoom.factor`, keeping what is under
+    /// `(zoom.x, zoom.y)` under it.
+    fn on_zoom(&mut self, _zoom: Zoom) -> Result<()> {
         Ok(())
     }
 

@@ -891,7 +891,8 @@ A missing asset fails with `asset <name> not found in the APK`.
 On Android, the engine passes touches to the app as the mouse with its left button, as
 GuitarPrompter does, so an app written for the mouse (and featherui's buttons and scrollbars)
 works with a finger without changes. One finger is followed at a time: the first one down,
-until it lifts; others are ignored meanwhile.
+until it lifts. A second finger down meanwhile turns the touch into a pinch, passed on as
+`on_zoom`, the same call the mouse wheel makes on Windows (see the README's *Zoom*).
 
 | Finger    | `FeatherApp` calls                                             |
 |-----------|----------------------------------------------------------------|
@@ -899,16 +900,28 @@ until it lifts; others are ignored meanwhile.
 | moves     | `on_mouse_moved(x, y)`                                         |
 | up        | `on_mouse_button(Left, false, x, y)`, then `on_mouse_left()`   |
 | cancelled (the system took the gesture over) | same as up          |
+| a second finger down | `on_mouse_cancelled()`, `on_mouse_left()`, then `on_zoom` with `ZoomPhase::Started`, factor 1, at the point midway between the two |
+| either of the two moves | `on_zoom` with `Changed`, factor: their distance now / before, at their midpoint |
+| one of the two lifts (or is cancelled) | `on_zoom` with `Ended`, factor 1; then nothing until all fingers are up |
+| a third finger | nothing                                                         |
+| the app goes to the background | a pinch ends (`Ended`), a press is cancelled  |
 
 The move before the press lets hover-based UI find what is under the finger; `on_mouse_left`
 after the release clears the hover, so a button doesn't stay highlighted. Positions are window
 pixels from the top left, as for the mouse.
 
-There is no hover without a press on a touch screen, no other buttons and no wheel. Multi-finger
-gestures (pinch, two-finger scroll) are not passed on yet.
+When the second finger comes, the first has already pressed the mouse. Releasing it would click
+whatever is under it, so the press is cancelled instead: no release comes, and featherui's
+`Hud::mouse_cancel` ends it without a click (a dragged scrollbar knob stays where it is). After a
+pinch, the finger left down doesn't become the mouse, or the view would jump; the next touch
+after all fingers are up does. Fingers closer than 10 pixels count as 10 apart.
+
+There is no hover without a press on a touch screen, no other buttons and no wheel. Two-finger
+scrolling is not passed on.
 
 On Windows, touches are not mapped: Windows already turns touch-screen touches into mouse
-messages, and mapping them too could press a button twice. (The mapping is in
+messages, and mapping them too could press a button twice. So a Windows touch screen doesn't
+pinch. (The mapping is in
 `feather::touch`, with unit tests. That Windows doesn't also deliver touches as winit touch
 events alongside its mouse messages, or the other way round, hasn't been tried on a touch
 screen.)

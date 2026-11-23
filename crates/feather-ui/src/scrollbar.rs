@@ -320,6 +320,13 @@ impl Widget for Scrollbar {
         self.show_state(cx)
     }
 
+    /// The knob stays where the last drag put it.
+    fn mouse_cancel(&mut self, cx: &mut EventContext) -> Result<()> {
+        self.drag = None;
+        self.hover = false;
+        self.show_state(cx)
+    }
+
     fn mouse_wheel(
         &mut self,
         delta_x: f32,
