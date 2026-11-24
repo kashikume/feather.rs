@@ -288,5 +288,10 @@ app's constructor, its entry points and its tests.
 - Checked on Windows: `testapp 9`, closed; `%LOCALAPPDATA%\FeatherTestApp\state.json` holds
   `{"demo": 9}`; `testapp` alone starts with demo 9; a broken `state.json` is logged
   (`Ignoring the stored state: ...`) and demo 0 shown, then saved. No validation errors.
-- The Android APK builds. **Still to check on the phone** (step 8): the demo kept after back,
-  after `adb shell am kill` in the background, and the `run-as` commands in `doc/android.md`.
+- Checked on the Galaxy S25 (2026-11-24): the log names the storage,
+  `/data/user/0/com.kashikume.feather.testapp/files`; demos switched with the arrow keys
+  (`adb shell input keyevent KEYCODE_DPAD_RIGHT`) are saved at once (`run-as ... cat
+  files/state.json`); after back (the process ends) the app starts again with the same demo;
+  after home and `adb shell am kill` (the process killed in the background, no `on_destroy`)
+  too. No `.tmp` left in `files/`, no validation errors. The commands in `doc/android.md`'s
+  *Storage* were run as written.
