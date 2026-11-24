@@ -240,6 +240,9 @@ impl App {
         if self.suspended {
             return Ok(());
         }
+        if let Err(e) = self.data.app.on_suspended() {
+            log::error!("The app's suspend handler failed: {e:#}");
+        }
         log::info!("Suspended: releasing the surface and the swapchain.");
         self.device.device_wait_idle()?;
         self.destroy_swapchain();

@@ -29,6 +29,8 @@ What works today:
   pipeline
 - Uniforms on materials and nodes, inherited down the scene graph
 - Assets loaded through a platform-specific `AssetsProvider`
+- The app's own files, kept between runs, through a `StorageProvider` (the user's local
+  application data on Windows, the app's internal storage on Android)
 - Scenes described in JSON files, with objects referring to each other by name
 - Cameras, perspective or orthographic (flat, for 2D scenes), switchable at run time; a scene
   holds any number of cameras, from code or its JSON file, and is drawn through its active one
@@ -268,7 +270,7 @@ platform:
 | Platform | Implementation          | Reads assets from                        |
 | -------- | ----------------------- | ---------------------------------------- |
 | Windows  | `WindowsAssetsProvider` | a directory relative to the executable   |
-| Android  | not implemented yet     | will read from the APK's assets          |
+| Android  | `AndroidAssetsProvider` | the APK's assets                         |
 
 `create_assets_provider` returns the provider for the current platform. Asset names are relative to
 the assets root and use `/`, e.g. `"textures/wall.png"`.
@@ -294,6 +296,56 @@ them, or `Linear` for data such as normal maps, which shaders must read as store
 `MeshBuilderObjFile` reads an OBJ the same way. Atlases and meshes can also be built from bytes
 already in memory (`Atlas::new_from_png_bytes`, `MeshBuilderFmeshFile::from_bytes`,
 `MeshBuilderObjFile::from_bytes`).
+
+## Storage
+
+Assets are read-only. What the app writes and reads back, so that it is kept between runs (its
+state, settings, saved games), goes through the `StorageProvider` trait, made by the platform's
+entry point and given to the app like the assets:
+
+| Platform | Made by                             | Files are in                                               |
+| -------- | ----------------------------------- | ---------------------------------------------------------- |
+| Windows  | `create_storage_provider("MyApp")`  | `%LOCALAPPDATA%\MyApp`, i.e. `C:\Users\<user>\AppData\Local\MyApp` |
+| Android  | `DirStorageProvider::android(&app)` | the app's internal storage, `/data/data/<package>/files`   |
+
+Both are a `DirStorageProvider` (`dirstorageprovider.rs`), which keeps plain files in a
+directory; `DirStorageProvider::from_path(dir)` uses any directory. `MemoryStorageProvider` keeps
+them in memory, for tests.
+
+```rust
+pub trait StorageProvider {
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>>;  // None: no such file
+    fn write(&self, name: &str, data: &[u8]) -> Result<()>;  // replaces the file as a whole
+    fn remove(&self, name: &str) -> Result<()>;             // no error when missing
+    fn exists(&self, name: &str) -> Result<bool>;
+    fn list(&self, dir: &str) -> Result<Vec<String>>;       // files in `dir` ("" = root), sorted
+    fn get_base_dir(&self) -> Option<&Path>;                // the directory, for logs
+}
+```
+
+Names are like asset names: relative, with `/`, e.g. `"state.json"` or `"saves/slot1.bin"`;
+`..`, absolute names and names ending in `.tmp` are refused. A write goes to `<name>.tmp`,
+flushed to disk, then renamed over `<name>`, so a crash or a power cut leaves the old file or the
+new one, never half of each. Calls are synchronous: the storage is meant for small files.
+
+`read_json` and `write_json` read and write any `serde` type:
+
+```rust
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)] // files from older or newer versions still load
+struct State {
+    demo: Option<usize>,
+}
+
+let state: State = read_json(&*storage, "state.json")?.unwrap_or_default();
+write_json(&*storage, "state.json", &State { demo: Some(7) })?;
+```
+
+When to save is the app's choice. On Android the process may be killed while in the background
+without `on_destroy` being called, so save in `FeatherApp::on_suspended` (called when the app
+goes to the background) as well as in `on_destroy`, or as soon as something changes. The test
+app keeps the demo shown last in `state.json`, saved whenever the demo changes, and starts with
+it when no demo is given on the command line.
 
 ## Logging
 
@@ -359,6 +411,8 @@ crates/
     uniformdata.rs   packing uniform values into the bytes a shader reads
     assetsprovider.rs, windowsassetsprovider.rs
                      platform-independent asset access and its Windows implementation
+    storageprovider.rs, dirstorageprovider.rs
+                     the app's own files kept between runs, and their directory implementation
     camera.rs        cameras: perspective or orthographic
     shadow.rs, shadowpass.rs
                      shadow lights, and the shadow pass drawing casters into shadow maps
@@ -435,6 +489,10 @@ pub trait FeatherApp {
     /// Optional: zooming, the wheel (Windows) or a pinch (Android); see "Zoom" below.
     fn on_zoom(&mut self, zoom: Zoom) -> Result<()> { Ok(()) }
 
+    /// Optional: the app goes to the background (Android; F9 in Windows debug builds). Save
+    /// here what should survive: Android may end the process without `on_destroy`.
+    fn on_suspended(&mut self) -> Result<()> { Ok(()) }
+
     /// Optional: the window title. `None` leaves the title the window was created with.
     fn window_title(&self) -> Option<String> { None }
 }
@@ -487,7 +545,10 @@ file and create a material and a node for every texture of the atlas in code.
 `main.rs` passes the app to the engine, which runs it until the window is closed:
 
 ```rust
-App::run(event_loop, window, Box::new(TestApp::new(demo)?))?;
+let assets = create_assets_provider("assets")?;
+let storage = create_storage_provider("FeatherTestApp")?;
+let app = TestApp::new(assets, storage, demo)?; // demo: Option<usize>, from the command line
+App::run(event_loop, window, Box::new(app))?;
 ```
 
 The engine itself (the Vulkan device, the window's surface) is created on winit's first

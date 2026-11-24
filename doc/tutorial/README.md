@@ -439,7 +439,9 @@ impl FeatherApp for FeatherDemo {
 
 - **`AssetsProvider`** reads assets. It is the only thing that differs between the platforms:
   files next to the executable on Windows, the APK's assets on Android. The app takes it from
-  outside (steps 9 and 10), so `FeatherDemo` itself is the same on both.
+  outside (steps 9 and 10), so `FeatherDemo` itself is the same on both. (An app that keeps
+  files between runs takes a `StorageProvider` the same way; this one doesn't need it. See the
+  engine's README, *Storage*.)
 - **`Scene::load`** reads the scene file, and **`find_node`** gives the handle of a node by
   name. Nodes, meshes and the rest are kept in the scene and referred to by handles (`usize`).
 - **`on_update`** is called before every frame with the time since the start. Here it sets the

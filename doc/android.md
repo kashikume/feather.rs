@@ -41,8 +41,9 @@ start ──▶ Resumed (first) ──▶ engine created: Vulkan device, surface
           drawing frames ◀──────────────────────────────┐
                │                                        │
                ▼                                        │
-          Suspended ──▶ surface and swapchain released; │
-                        nothing drawn                   │
+          Suspended ──▶ app.on_suspended(); surface and │
+                        swapchain released; nothing     │
+                        drawn                           │
                │                                        │
                ▼                                        │
           Resumed ────▶ surface and swapchain made      │
@@ -57,8 +58,11 @@ What an app can count on across `Suspended` / `Resumed`:
   atlases (the Vulkan device stays). Nothing has to be reloaded.
 - **Rebuilt by the engine**: the surface, the swapchain and what depends on them (pipelines,
   framebuffers). This is the same work as when the window is resized.
-- **Told to the app**: `on_resized` with the window's size after each `Resumed`, since it may
-  have changed meanwhile.
+- **Told to the app**: `on_suspended` before each `Suspended`, and `on_resized` with the
+  window's size after each `Resumed`, since it may have changed meanwhile.
+- **Maybe never coming back**: Android may kill a process in the background to free memory,
+  without any further call (no `on_destroy`). What should survive is saved in `on_suspended`
+  (see *Storage*).
 - **Not drawn**: no frames between `Suspended` and `Resumed`; `on_update` and `on_render` aren't
   called. Scene animations follow the clock, so they jump ahead by the time spent in the
   background.
@@ -706,9 +710,12 @@ fn android_main(app: AndroidApp) {
 
 fn run(app: AndroidApp) -> Result<()> {
     let event_loop = EventLoop::builder().with_android_app(app.clone()).build()?;
-    let window = Window::default_attributes().with_title(demo_window_title(0));
     let assets = Box::new(AndroidAssetsProvider::new(&app));
-    App::run(event_loop, window, Box::new(TestApp::with_assets(assets, 0)?))
+    // The app's internal storage: the demo shown last is kept there.
+    let storage = Box::new(DirStorageProvider::android(&app)?);
+    let test_app = TestApp::new(assets, storage, None)?;
+    let window = Window::default_attributes().with_title(test_app.window_title().unwrap_or_default());
+    App::run(event_loop, window, Box::new(test_app))
 }
 ```
 
@@ -718,9 +725,10 @@ fn run(app: AndroidApp) -> Result<()> {
 - The app passes only the window's attributes: the engine makes the window on the first
   `resumed`, as winit 0.30 requires; on Android the native window (and so the Vulkan surface)
   exists only from then on (see *Lifecycle*).
-- Assets come from the APK (`AndroidAssetsProvider`); `TestApp::new`, which reads them from
-  next to the executable, exists on Windows only.
-- The app starts with demo 0: there is no command line on Android.
+- Assets come from the APK (`AndroidAssetsProvider`), the app's files from its internal storage
+  (`DirStorageProvider::android`); see *Assets* and *Storage*.
+- There is no command line on Android: the app starts with the demo shown last (`None`), or
+  demo 0 the first time.
 - The process ends at the end: Android may call `android_main` again in the same process for a
   new activity, and winit can't make a second event loop in one process. With C's `_exit`, not
   `std::process::exit`: the latter runs C++ static destructors, and GameActivity's
@@ -885,6 +893,44 @@ times appear in logcat: `N meshes built in X ms` per scene file (see
 [fmesh-format.md](fmesh-format.md#measurements-and-decisions)).
 
 A missing asset fails with `asset <name> not found in the APK`.
+
+### Storage
+
+The app's own files (state, settings) go through a `StorageProvider` (see the README's
+*Storage*). On Android, `android_main` makes it from the `AndroidApp`:
+
+```rust
+let storage: Box<dyn StorageProvider> = Box::new(DirStorageProvider::android(&app)?);
+```
+
+It keeps the files in the app's **internal storage**, `AndroidApp::internal_data_path()`:
+`/data/data/<package>/files` (also seen as `/data/user/0/<package>/files`). Android's rules for
+it:
+
+- **Private**: only the app can read it; no permission is needed.
+- **Removed on uninstall** (and by *Clear storage* in the app's settings). An update
+  (`installDebug`, `adb install -r`) keeps it.
+- **Backed up**: the manifest doesn't turn off `android:allowBackup`, so Android's Auto Backup
+  copies these files to the user's Google account and restores them when the app is installed
+  again (e.g. on a new phone).
+- **The process may be killed in the background** without `on_destroy`: save in
+  `FeatherApp::on_suspended` or as soon as something changes.
+
+To see the files of a debug build:
+
+```powershell
+adb shell run-as com.kashikume.feather.testapp ls files
+adb shell run-as com.kashikume.feather.testapp cat files/state.json
+```
+
+(`run-as` works for debuggable APKs only.) To check that state survives the process being
+killed in the background: switch demos, press home, then
+
+```powershell
+adb shell am kill com.kashikume.feather.testapp
+```
+
+and open the app again: it shows the same demo.
 
 ### Touch
 

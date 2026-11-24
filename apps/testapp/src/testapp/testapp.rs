@@ -2,11 +2,12 @@ use anyhow::{anyhow, Result};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
-#[cfg(windows)]
-use feather::assetsprovider::create_assets_provider;
+use serde::{Deserialize, Serialize};
+
 use feather::assetsprovider::AssetsProvider;
 use feather::featherapp::{FeatherApp, FrameStats, SceneTextureTarget, Zoom};
 use feather::scene::Scene;
+use feather::storageprovider::{read_json, write_json, StorageProvider};
 
 use super::demo_000_viking_room::VikingRoomDemo;
 use super::demo_001_cuboid::CuboidDemo;
@@ -223,8 +224,21 @@ pub const DEMOS: &[DemoInfo] = &[
 /// wrapping around. Over every demo, a HUD (`TestHud`) shows the demo's number and name, the
 /// frame rate and those buttons. The mouse goes to the HUD first, and to the demo when the HUD
 /// doesn't take it.
+/// What the test app keeps between runs, in `STATE_FILE`.
+#[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
+#[serde(default)]
+struct TestAppState {
+    /// The demo shown last.
+    demo: Option<usize>,
+}
+
+/// The test app's state file in its storage.
+const STATE_FILE: &str = "state.json";
+
 pub struct TestApp {
     assets: Box<dyn AssetsProvider>,
+    /// Where `TestAppState` is kept.
+    storage: Box<dyn StorageProvider>,
     demo_index: usize,
     demo: Box<dyn Demo>,
     hud: TestHud,
@@ -258,6 +272,13 @@ impl FeatherApp for TestApp {
 
     fn on_destroy(&mut self) {
         log::trace!("on_destroy called");
+        self.save_state();
+    }
+
+    /// Android may end the process in the background without `on_destroy`.
+    fn on_suspended(&mut self) -> Result<()> {
+        self.save_state();
+        Ok(())
     }
 
     /// The demo's scenes, then the HUD.
@@ -370,19 +391,22 @@ pub fn demo_label(index: usize) -> String {
 }
 
 impl TestApp {
-    /// Creates the app showing demo `demo_index` (see `DEMOS`).
-    #[cfg(windows)]
-    pub fn new(demo_index: usize) -> Result<Self> {
-        let assets = create_assets_provider("assets")?;
-        Self::with_assets(assets, demo_index)
-    }
-
-    /// `new`, with the assets from `assets`.
-    pub fn with_assets(assets: Box<dyn AssetsProvider>, demo_index: usize) -> Result<Self> {
+    /// Creates the app with its `assets`, keeping its state in `storage`. It shows demo
+    /// `demo_index` (see `DEMOS`) when given, else the demo shown last time, else demo 0.
+    pub fn new(
+        assets: Box<dyn AssetsProvider>,
+        storage: Box<dyn StorageProvider>,
+        demo_index: Option<usize>,
+    ) -> Result<Self> {
+        if let Some(dir) = storage.get_base_dir() {
+            log::info!("The app's storage: {}", dir.display());
+        }
+        let demo_index = demo_index.unwrap_or_else(|| stored_demo(&*storage));
         let demo = create_demo(&*assets, demo_index)?;
         let hud = TestHud::new(&*assets)?;
         let mut app = Self {
             assets,
+            storage,
             demo_index,
             demo,
             hud,
@@ -418,7 +442,19 @@ impl TestApp {
         self.demo_index = index;
         self.demo_start = None;
         self.update_title();
+        // Saved at once, so that it is kept even if the process is killed.
+        self.save_state();
         Ok(())
+    }
+
+    /// Writes `TestAppState` to the storage; a failure is logged.
+    fn save_state(&self) {
+        let state = TestAppState {
+            demo: Some(self.demo_index),
+        };
+        if let Err(e) = write_json(&*self.storage, STATE_FILE, &state) {
+            log::error!("Saving the app's state failed: {e:#}");
+        }
     }
 
     /// Shows the next demo; after the last comes the first.
@@ -429,6 +465,26 @@ impl TestApp {
     /// Shows the previous demo; before the first comes the last.
     fn show_previous_demo(&mut self) -> Result<()> {
         self.show_demo((self.demo_index + DEMOS.len() - 1) % DEMOS.len())
+    }
+}
+
+/// The demo shown last, from the stored `TestAppState`; 0 when there is none, it can't be read,
+/// or that demo no longer exists.
+fn stored_demo(storage: &dyn StorageProvider) -> usize {
+    let state = match read_json::<TestAppState>(storage, STATE_FILE) {
+        Ok(state) => state.unwrap_or_default(),
+        Err(e) => {
+            log::warn!("Ignoring the stored state: {e:#}");
+            TestAppState::default()
+        }
+    };
+    match state.demo {
+        Some(demo) if demo < DEMOS.len() => demo,
+        Some(demo) => {
+            log::warn!("Ignoring the stored demo {demo}: there is no such demo");
+            0
+        }
+        None => 0,
     }
 }
 
@@ -453,9 +509,19 @@ mod tests {
     use super::*;
     use feather::atlas::ColorSpace;
     use feather::featherapp::SceneStats;
+    use feather::storageprovider::MemoryStorageProvider;
 
     /// The assets the app gets at runtime: `resources/` plus the shaders, atlases and meshes
     /// built by `build.rs`.
+    /// The app with the source assets and empty storage in memory.
+    fn test_app(demo_index: Option<usize>) -> Result<TestApp> {
+        TestApp::new(
+            Box::new(SourceAssets),
+            Box::new(MemoryStorageProvider::default()),
+            demo_index,
+        )
+    }
+
     struct SourceAssets;
 
     impl AssetsProvider for SourceAssets {
@@ -1843,9 +1909,87 @@ mod tests {
         )
     }
 
+    /// Storage in a fresh directory for one test, shared by the "runs" of the app in it.
+    fn temp_storage(test: &str) -> (std::path::PathBuf, impl Fn() -> Box<dyn StorageProvider>) {
+        let dir =
+            std::env::temp_dir().join(format!("feather-testapp-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let open = {
+            let dir = dir.clone();
+            move || -> Box<dyn StorageProvider> {
+                Box::new(feather::dirstorageprovider::DirStorageProvider::from_path(
+                    &dir,
+                ))
+            }
+        };
+        (dir, open)
+    }
+
+    #[test]
+    fn the_demo_is_remembered() {
+        let (dir, storage) = temp_storage("remembered");
+        // First run: demo 0, then 1, 2.
+        let mut app = TestApp::new(Box::new(SourceAssets), storage(), None).unwrap();
+        assert_eq!(app.demo_index, 0);
+        app.on_key_pressed(KeyCode::ArrowRight).unwrap();
+        app.on_key_pressed(KeyCode::ArrowRight).unwrap();
+        // Killed in the background: no `on_destroy`, the change was saved already.
+        drop(app);
+        let mut app = TestApp::new(Box::new(SourceAssets), storage(), None).unwrap();
+        assert_eq!(app.demo_index, 2);
+        // A demo given on the command line wins, and is saved on suspend.
+        let mut app2 = TestApp::new(Box::new(SourceAssets), storage(), Some(5)).unwrap();
+        assert_eq!(app2.demo_index, 5);
+        app2.on_suspended().unwrap();
+        let app3 = TestApp::new(Box::new(SourceAssets), storage(), None).unwrap();
+        assert_eq!(app3.demo_index, 5);
+        // And on destroy.
+        app.on_destroy();
+        let app4 = TestApp::new(Box::new(SourceAssets), storage(), None).unwrap();
+        assert_eq!(app4.demo_index, 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn bad_stored_state_shows_demo_0() {
+        let (dir, storage) = temp_storage("bad-state");
+        storage().write(STATE_FILE, b"{ broken").unwrap();
+        assert_eq!(
+            TestApp::new(Box::new(SourceAssets), storage(), None)
+                .unwrap()
+                .demo_index,
+            0
+        );
+        write_json(
+            &*storage(),
+            STATE_FILE,
+            &TestAppState {
+                demo: Some(DEMOS.len()),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            TestApp::new(Box::new(SourceAssets), storage(), None)
+                .unwrap()
+                .demo_index,
+            0
+        );
+        // Unknown fields (a newer app's) are ignored.
+        storage()
+            .write(STATE_FILE, br#"{ "demo": 3, "zoom": 2.0 }"#)
+            .unwrap();
+        assert_eq!(
+            TestApp::new(Box::new(SourceAssets), storage(), None)
+                .unwrap()
+                .demo_index,
+            3
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn hud_buttons_switch_demos() {
-        let mut app = TestApp::with_assets(Box::new(SourceAssets), 0).unwrap();
+        let mut app = test_app(Some(0)).unwrap();
         app.on_resized(1024, 768).unwrap();
         app.on_update(0.0).unwrap();
         let (previous, next) = app.hud.buttons();
@@ -1881,7 +2025,7 @@ mod tests {
 
     #[test]
     fn the_hud_is_drawn_after_the_demo_scenes() {
-        let mut app = TestApp::with_assets(Box::new(SourceAssets), 11).unwrap();
+        let mut app = test_app(Some(11)).unwrap();
         // Demo 11 has two scenes; the HUD is the third, with its own camera.
         assert_eq!(app.get_num_scenes_to_render(), 3);
         let hud = app.get_scene_to_render(2).get_id();

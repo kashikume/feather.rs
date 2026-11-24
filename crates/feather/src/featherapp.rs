@@ -104,6 +104,14 @@ pub trait FeatherApp {
         Ok(())
     }
 
+    /// The app goes to the background: on Android another app is in front or the screen is off;
+    /// in Windows debug builds, F9. Nothing is drawn until it is resumed. On Android the process
+    /// may be killed after this without `on_destroy`: save here the state that should survive
+    /// (e.g. through a `StorageProvider`). An error is logged; suspending goes on.
+    fn on_suspended(&mut self) -> Result<()> {
+        Ok(())
+    }
+
     /// Text for the window's title bar. `None` leaves the title the window was created with.
     /// The engine applies this at startup and after each key press or mouse click.
     fn window_title(&self) -> Option<String> {

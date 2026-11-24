@@ -1,4 +1,7 @@
-# App storage, like the assets provider but writable: plan
+# App storage, like the assets provider but writable: plan (done)
+
+Implemented on 2026-11-24; see *Done* at the end for what changed from the plan and what is
+still to check. The plan is kept as written.
 
 Goal: an API **like `AssetsProvider`, but for the app's own data**: files the app writes and
 reads back, so its state survives between runs. On Android the files go to the app's private
@@ -261,3 +264,29 @@ TestApp::new(Box::new(SourceAssets), Box::new(MemoryStorageProvider::default()),
 Explicit: the signature says what the app uses, and an app without storage doesn't take one.
 The cost, accepted: each later provider (clipboard, file dialogs, ...) adds an argument to the
 app's constructor, its entry points and its tests.
+
+## Done
+
+- `storageprovider.rs`: `StorageProvider`, `check_storage_name` / `check_storage_dir`,
+  `read_json` / `write_json`, `create_storage_provider` (Windows), `MemoryStorageProvider`.
+  `dirstorageprovider.rs`: `DirStorageProvider` with `from_path`, `local_app_data` (Windows,
+  `SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE)` through `windows-sys` 0.59) and
+  `android`.
+- Changed from the plan:
+  - `MemoryStorageProvider` is public, not test-only: the test app's tests (another crate) use
+    it, and so can other apps' tests.
+  - `on_suspended` is called from `App::suspend`, so F9 in Windows debug builds calls it too,
+    not only winit's `Suspended`.
+  - The storage's directory is logged at start (`The app's storage: ...`), not shown in the HUD.
+  - The entry points create the app before the window, and take the window's first title from
+    `FeatherApp::window_title`, so it names the stored demo from the start.
+- Tests: names, JSON round trip, broken JSON, memory storage; on disk: write, overwrite, remove,
+  subdirectories, `list` skipping a leftover `.tmp`, the next write replacing it, bad names
+  touching nothing, the Windows directory being the shell's local AppData; test app: the demo
+  kept across "runs" (on change, on suspend, on destroy, command line first), a broken or
+  out-of-range state giving demo 0, unknown fields ignored.
+- Checked on Windows: `testapp 9`, closed; `%LOCALAPPDATA%\FeatherTestApp\state.json` holds
+  `{"demo": 9}`; `testapp` alone starts with demo 9; a broken `state.json` is logged
+  (`Ignoring the stored state: ...`) and demo 0 shown, then saved. No validation errors.
+- The Android APK builds. **Still to check on the phone** (step 8): the demo kept after back,
+  after `adb shell am kill` in the background, and the `run-as` commands in `doc/android.md`.

@@ -8,9 +8,12 @@ use winit::window::Window;
 
 use feather::androidassetsprovider::AndroidAssetsProvider;
 use feather::app::App;
+use feather::dirstorageprovider::DirStorageProvider;
 use feather::AndroidApp;
 
-use crate::testapp::testapp::{demo_window_title, TestApp};
+use feather::featherapp::FeatherApp;
+
+use crate::testapp::testapp::TestApp;
 
 /// Called by `android-activity` on its own thread once the activity is created; the C++
 /// engine's `android_main` in GuitarPrompter. Runs the app until the activity is finished
@@ -45,13 +48,13 @@ extern "C" {
 
 fn run(app: AndroidApp) -> Result<()> {
     let event_loop = EventLoop::builder().with_android_app(app.clone()).build()?;
-    let window = Window::default_attributes().with_title(demo_window_title(0));
     let assets = Box::new(AndroidAssetsProvider::new(&app));
-    App::run(
-        event_loop,
-        window,
-        Box::new(TestApp::with_assets(assets, 0)?),
-    )
+    // The app's internal storage: the demo shown last is kept there.
+    let storage = Box::new(DirStorageProvider::android(&app)?);
+    let test_app = TestApp::new(assets, storage, None)?;
+    let window =
+        Window::default_attributes().with_title(test_app.window_title().unwrap_or_default());
+    App::run(event_loop, window, Box::new(test_app))
 }
 
 /// `MainActivity.nativeRequestExit()`: back was pressed and the activity is finishing. Ends the

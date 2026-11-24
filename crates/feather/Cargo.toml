@@ -25,5 +25,9 @@ mesh-converter.workspace = true
 [build-dependencies]
 feather-build.workspace = true
 
+# The local application data folder (`DirStorageProvider::local_app_data`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 raw-window-handle = "0.6"
