@@ -2,10 +2,12 @@ use anyhow::{anyhow, Result};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use feather::assetsprovider::AssetsProvider;
-use feather::featherapp::{FeatherApp, FrameStats, SceneTextureTarget, Zoom};
+use feather::featherapp::{FeatherApp, FrameStats, RenderSettings, SceneTextureTarget, Zoom};
 use feather::scene::Scene;
 use feather::storageprovider::{read_json, write_json, StorageProvider};
 
@@ -35,6 +37,7 @@ use super::demo_022_tennis_ball::TennisBallDemo;
 use super::demo_023_drive_in::DriveInDemo;
 use super::demo_024_drive_in_spider::DriveInSpiderDemo;
 use super::demo_025_zoom::ZoomDemo;
+use super::demo_026_city_benchmark::CityBenchmarkDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -103,119 +106,179 @@ pub trait Demo {
     fn on_zoom(&mut self, _zoom: Zoom) -> Result<()> {
         Ok(())
     }
+    /// A key the app doesn't use itself (the arrows switch demos).
+    fn on_key_pressed(&mut self, _key: KeyCode) -> Result<()> {
+        Ok(())
+    }
+    /// What the engine drew in the last frame (`FeatherApp::on_frame_stats`).
+    fn on_frame_stats(&mut self, _stats: &FrameStats) {}
+
+    /// The demo's settings, kept by the app between runs and given back to the demo when it
+    /// is created again (`DemoContext::settings`); `None` for demos without settings.
+    fn settings(&self) -> Option<serde_json::Value> {
+        None
+    }
+    /// What the demo asks the app to do, since the last call (after every update and input
+    /// event).
+    fn take_actions(&mut self) -> Vec<DemoAction> {
+        Vec::new()
+    }
+}
+
+/// What a demo asks the app to do (`Demo::take_actions`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum DemoAction {
+    /// Create the demo again, with the settings it gives now (`Demo::settings`).
+    Recreate,
+    /// Write `json` to the app's storage as `name` (e.g. a report).
+    WriteJson {
+        name: String,
+        json: serde_json::Value,
+    },
+    /// Use at most `samples` per pixel for MSAA from the next start of the app on
+    /// (`RenderSettings::max_msaa_samples`; the engine reads it once, at start).
+    SetMsaa(u32),
+}
+
+/// What a demo is created with.
+pub struct DemoContext<'a> {
+    pub assets: &'a dyn AssetsProvider,
+    /// The demo's settings, as it gave them last (`Demo::settings`), if any.
+    pub settings: Option<&'a serde_json::Value>,
+    /// The most MSAA samples per pixel the engine was started with, and the most it will be
+    /// started with next time (`DemoAction::SetMsaa`).
+    pub msaa: u32,
+    pub next_msaa: u32,
+}
+
+impl<'a> DemoContext<'a> {
+    /// A context with only the assets: no settings, the default MSAA.
+    pub fn new(assets: &'a dyn AssetsProvider) -> Self {
+        let msaa = RenderSettings::default().max_msaa_samples;
+        Self {
+            assets,
+            settings: None,
+            msaa,
+            next_msaa: msaa,
+        }
+    }
 }
 
 /// An entry of the demo list.
 pub struct DemoInfo {
     pub name: &'static str,
-    pub create: fn(&dyn AssetsProvider) -> Result<Box<dyn Demo>>,
+    pub create: fn(&DemoContext) -> Result<Box<dyn Demo>>,
 }
 
 /// All demos, by number.
 pub const DEMOS: &[DemoInfo] = &[
     DemoInfo {
         name: "Viking room",
-        create: |assets| Ok(Box::new(VikingRoomDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(VikingRoomDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Cuboid",
-        create: |assets| Ok(Box::new(CuboidDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(CuboidDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Atlas",
-        create: |assets| Ok(Box::new(AtlasDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(AtlasDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Waving atlas",
-        create: |assets| Ok(Box::new(WavingAtlasDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(WavingAtlasDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Lit cuboid",
-        create: |assets| Ok(Box::new(LitCuboidDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(LitCuboidDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Globe",
-        create: |assets| Ok(Box::new(GlobeDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(GlobeDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Vases",
-        create: |assets| Ok(Box::new(VasesDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(VasesDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Walker",
-        create: |assets| Ok(Box::new(WalkerDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(WalkerDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Spider",
-        create: |assets| Ok(Box::new(SpiderDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(SpiderDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Text",
-        create: |assets| Ok(Box::new(TextDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(TextDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Crawl",
-        create: |assets| Ok(Box::new(CrawlDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(CrawlDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Overlay",
-        create: |assets| Ok(Box::new(OverlayDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(OverlayDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Simple shadow",
-        create: |assets| Ok(Box::new(SimpleShadowDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(SimpleShadowDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Shadows",
-        create: |assets| Ok(Box::new(ShadowsDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(ShadowsDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "City",
-        create: |assets| Ok(Box::new(CityDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(CityDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "City (assets)",
-        create: |assets| Ok(Box::new(CityAssetsDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(CityAssetsDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Bouncing balls (shadows)",
-        create: |assets| Ok(Box::new(BouncingBallsShadowDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(BouncingBallsShadowDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Vases (shadows)",
-        create: |assets| Ok(Box::new(VasesShadowDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(VasesShadowDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Walker (shadows)",
-        create: |assets| Ok(Box::new(WalkerShadowDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(WalkerShadowDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Spider (shadows)",
-        create: |assets| Ok(Box::new(SpiderShadowDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(SpiderShadowDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Animation",
-        create: |assets| Ok(Box::new(AnimationDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(AnimationDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Scrolling",
-        create: |assets| Ok(Box::new(ScrollingDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(ScrollingDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Tennis ball",
-        create: |assets| Ok(Box::new(TennisBallDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(TennisBallDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Drive-in",
-        create: |assets| Ok(Box::new(DriveInDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(DriveInDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Drive-in (spider)",
-        create: |assets| Ok(Box::new(DriveInSpiderDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(DriveInSpiderDemo::new(cx.assets)?)),
     },
     DemoInfo {
         name: "Zoom",
-        create: |assets| Ok(Box::new(ZoomDemo::new(assets)?)),
+        create: |cx| Ok(Box::new(ZoomDemo::new(cx.assets)?)),
+    },
+    DemoInfo {
+        name: "City benchmark",
+        create: |cx| Ok(Box::new(CityBenchmarkDemo::new(cx)?)),
     },
 ];
 
@@ -225,11 +288,18 @@ pub const DEMOS: &[DemoInfo] = &[
 /// frame rate and those buttons. The mouse goes to the HUD first, and to the demo when the HUD
 /// doesn't take it.
 /// What the test app keeps between runs, in `STATE_FILE`.
-#[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Default, Debug, PartialEq, Clone)]
 #[serde(default)]
 struct TestAppState {
     /// The demo shown last.
     demo: Option<usize>,
+    /// The demos' settings (`Demo::settings`), by demo number.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    demo_settings: BTreeMap<usize, serde_json::Value>,
+    /// The most MSAA samples per pixel (`RenderSettings::max_msaa_samples`); the default when
+    /// not given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_msaa_samples: Option<u32>,
 }
 
 /// The test app's state file in its storage.
@@ -249,6 +319,10 @@ pub struct TestApp {
     demo_start: Option<f32>,
     /// The title the HUD shows: the demo's label and caption.
     title: String,
+    /// What is kept in `STATE_FILE` but the demo shown (`demo_index`).
+    state: TestAppState,
+    /// The most MSAA samples per pixel the engine is started with (`render_settings`).
+    msaa: u32,
 }
 
 impl FeatherApp for TestApp {
@@ -266,8 +340,16 @@ impl FeatherApp for TestApp {
         log::trace!("on_update called with time: {}", time);
         let start = *self.demo_start.get_or_insert(time);
         self.demo.update(time - start)?;
+        self.handle_demo_actions()?;
         self.update_title();
         self.hud.update(time)
+    }
+
+    fn render_settings(&self) -> RenderSettings {
+        RenderSettings {
+            max_msaa_samples: self.msaa,
+            ..RenderSettings::default()
+        }
     }
 
     fn on_destroy(&mut self) {
@@ -306,7 +388,12 @@ impl FeatherApp for TestApp {
         match key {
             KeyCode::ArrowRight => self.show_next_demo(),
             KeyCode::ArrowLeft => self.show_previous_demo(),
-            _ => Ok(()),
+            _ => {
+                self.demo.on_key_pressed(key)?;
+                self.handle_demo_actions()?;
+                self.update_title();
+                Ok(())
+            }
         }
     }
 
@@ -340,6 +427,7 @@ impl FeatherApp for TestApp {
         let taken = button == MouseButton::Left && self.hud.mouse_button(pressed, x, y)?;
         if !taken {
             self.demo.on_mouse_button(button, pressed, x, y)?;
+            self.handle_demo_actions()?;
             self.update_title();
         }
         for action in self.hud.take_actions() {
@@ -377,6 +465,7 @@ impl FeatherApp for TestApp {
     fn on_frame_stats(&mut self, stats: &FrameStats) {
         // The HUD is the last scene drawn (`get_scene_to_render`); show the demo's.
         self.hud.set_frame_stats(stats, 1);
+        self.demo.on_frame_stats(stats);
     }
 }
 
@@ -401,8 +490,12 @@ impl TestApp {
         if let Some(dir) = storage.get_base_dir() {
             log::info!("The app's storage: {}", dir.display());
         }
-        let demo_index = demo_index.unwrap_or_else(|| stored_demo(&*storage));
-        let demo = create_demo(&*assets, demo_index)?;
+        let state = stored_state(&*storage);
+        let demo_index = demo_index.unwrap_or_else(|| stored_demo(&state));
+        let msaa = state
+            .max_msaa_samples
+            .unwrap_or(RenderSettings::default().max_msaa_samples);
+        let demo = create_demo(&*assets, demo_index, &state, msaa)?;
         let hud = TestHud::new(&*assets)?;
         let mut app = Self {
             assets,
@@ -413,6 +506,8 @@ impl TestApp {
             window: None,
             demo_start: None,
             title: String::new(),
+            state,
+            msaa,
         };
         app.update_title();
         Ok(app)
@@ -434,7 +529,8 @@ impl TestApp {
     /// Replaces the current demo with demo `index`. If it can't be created, the current demo
     /// stays and the error is returned.
     fn show_demo(&mut self, index: usize) -> Result<()> {
-        let mut demo = create_demo(&*self.assets, index)?;
+        self.keep_demo_settings();
+        let mut demo = create_demo(&*self.assets, index, &self.state, self.msaa)?;
         if let Some((width, height)) = self.window {
             demo.on_resized(width, height)?;
         }
@@ -448,13 +544,46 @@ impl TestApp {
     }
 
     /// Writes `TestAppState` to the storage; a failure is logged.
-    fn save_state(&self) {
-        let state = TestAppState {
-            demo: Some(self.demo_index),
-        };
-        if let Err(e) = write_json(&*self.storage, STATE_FILE, &state) {
+    fn save_state(&mut self) {
+        self.keep_demo_settings();
+        self.state.demo = Some(self.demo_index);
+        if let Err(e) = write_json(&*self.storage, STATE_FILE, &self.state) {
             log::error!("Saving the app's state failed: {e:#}");
         }
+    }
+
+    /// Takes the current demo's settings into `state`.
+    fn keep_demo_settings(&mut self) {
+        if let Some(settings) = self.demo.settings() {
+            self.state.demo_settings.insert(self.demo_index, settings);
+        }
+    }
+
+    /// Does what the demo asks (`Demo::take_actions`).
+    fn handle_demo_actions(&mut self) -> Result<()> {
+        for action in self.demo.take_actions() {
+            match action {
+                DemoAction::Recreate => self.show_demo(self.demo_index)?,
+                DemoAction::WriteJson { name, json } => {
+                    match write_json(&*self.storage, &name, &json) {
+                        Ok(()) => match self.storage.get_base_dir() {
+                            Some(dir) => {
+                                let path =
+                                    dir.join(name.replace('/', std::path::MAIN_SEPARATOR_STR));
+                                log::info!("Written {}", path.display())
+                            }
+                            None => log::info!("Written {name}"),
+                        },
+                        Err(e) => log::error!("Writing {name} failed: {e:#}"),
+                    }
+                }
+                DemoAction::SetMsaa(samples) => {
+                    self.state.max_msaa_samples = Some(samples);
+                    self.save_state();
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Shows the next demo; after the last comes the first.
@@ -468,16 +597,20 @@ impl TestApp {
     }
 }
 
-/// The demo shown last, from the stored `TestAppState`; 0 when there is none, it can't be read,
-/// or that demo no longer exists.
-fn stored_demo(storage: &dyn StorageProvider) -> usize {
-    let state = match read_json::<TestAppState>(storage, STATE_FILE) {
+/// The stored `TestAppState`; the default when there is none or it can't be read.
+fn stored_state(storage: &dyn StorageProvider) -> TestAppState {
+    match read_json::<TestAppState>(storage, STATE_FILE) {
         Ok(state) => state.unwrap_or_default(),
         Err(e) => {
             log::warn!("Ignoring the stored state: {e:#}");
             TestAppState::default()
         }
-    };
+    }
+}
+
+/// The demo shown last, from the stored `TestAppState`; 0 when there is none, or that demo no
+/// longer exists.
+fn stored_demo(state: &TestAppState) -> usize {
     match state.demo {
         Some(demo) if demo < DEMOS.len() => demo,
         Some(demo) => {
@@ -488,12 +621,24 @@ fn stored_demo(storage: &dyn StorageProvider) -> usize {
     }
 }
 
-fn create_demo(assets: &dyn AssetsProvider, index: usize) -> Result<Box<dyn Demo>> {
+/// Creates demo `index` with its settings from `state`, the engine started with `msaa`.
+fn create_demo(
+    assets: &dyn AssetsProvider,
+    index: usize,
+    state: &TestAppState,
+    msaa: u32,
+) -> Result<Box<dyn Demo>> {
     let info = DEMOS
         .get(index)
         .ok_or_else(|| anyhow!("there is no demo {index}"))?;
     log::info!("Demo {index}: {}", info.name);
-    (info.create)(assets)
+    let context = DemoContext {
+        assets,
+        settings: state.demo_settings.get(&index),
+        msaa,
+        next_msaa: state.max_msaa_samples.unwrap_or(msaa),
+    };
+    (info.create)(&context)
         .map_err(|e| e.context(format!("Cannot create demo {index} ({})", info.name)))
 }
 
@@ -510,6 +655,9 @@ mod tests {
     use feather::atlas::ColorSpace;
     use feather::featherapp::SceneStats;
     use feather::storageprovider::MemoryStorageProvider;
+
+    use super::super::demo_015_city::{CityAssetsDemo, CityOptions};
+    use super::super::random::Random;
 
     /// The assets the app gets at runtime: `resources/` plus the shaders, atlases and meshes
     /// built by `build.rs`.
@@ -542,7 +690,7 @@ mod tests {
     }
 
     fn demo(index: usize) -> Box<dyn Demo> {
-        (DEMOS[index].create)(&SourceAssets).unwrap()
+        (DEMOS[index].create)(&DemoContext::new(&SourceAssets)).unwrap()
     }
 
     #[test]
@@ -1603,6 +1751,295 @@ mod tests {
         assert_eq!(demo.scene_count(), 1);
     }
 
+    /// The city benchmark with `settings` (JSON), as the app would create it.
+    fn city_benchmark(settings: serde_json::Value) -> CityBenchmarkDemo {
+        let context = DemoContext {
+            settings: Some(&settings),
+            ..DemoContext::new(&SourceAssets)
+        };
+        CityBenchmarkDemo::new(&context).unwrap()
+    }
+
+    fn children(scene: &Scene, name: &str) -> usize {
+        let group = scene.find_node(name).unwrap();
+        scene.get_node(group).unwrap().get_children().len()
+    }
+
+    #[test]
+    fn city_benchmark_starts_as_demo_15_with_extras() {
+        let mut demo = city_benchmark(serde_json::json!({}));
+        assert_eq!(demo.scene_count(), 2);
+        let scene = demo.scene();
+        // Medium: demo 15's city.
+        assert_eq!(children(scene, "Cars"), 144);
+        assert_eq!(children(scene, "People"), 125);
+        // The extras: furniture, billboards and shelters per block, a board per shelter.
+        assert_eq!(children(scene, "Boards"), 25);
+        assert!(children(scene, "Extras") > 25 * 20);
+        scene.build_missing_mesh_buffers().unwrap();
+        scene.update_nodes();
+        let items = scene.draw_items(None);
+        let glass = items
+            .iter()
+            .filter(|item| {
+                let node = scene.get_node(item.node).unwrap();
+                node.is_transparent() && node.uniforms().get("transparency").is_some()
+            })
+            .count();
+        assert_eq!(glass, 25 * 3);
+        assert!(scene.get_shadow_light().is_some());
+        let settings = demo.settings().unwrap();
+        assert_eq!(settings["level"], "medium");
+        assert_eq!(settings["shadows"], "4096");
+        assert_eq!(settings["start_run"], false);
+
+        // Boards count down every second: their meshes change.
+        let board_meshes = |demo: &mut CityBenchmarkDemo| -> Vec<Option<usize>> {
+            let scene = demo.scene();
+            let boards = scene.find_node("Boards").unwrap();
+            let mut nodes: Vec<usize> = scene
+                .get_node(boards)
+                .unwrap()
+                .get_children()
+                .iter()
+                .copied()
+                .collect();
+            nodes.sort();
+            nodes
+                .iter()
+                .map(|&n| scene.get_node(n).unwrap().get_mesh())
+                .collect()
+        };
+        demo.update(0.0).unwrap();
+        let before = board_meshes(&mut demo);
+        demo.update(0.5).unwrap();
+        demo.update(1.0).unwrap();
+        assert_ne!(board_meshes(&mut demo), before);
+    }
+
+    #[test]
+    fn city_benchmark_switches_and_keeps_its_settings() {
+        let mut demo = city_benchmark(serde_json::json!({ "extras": false }));
+        assert!(demo.scene().find_node("Extras").is_none());
+        // Shadows and culling change at once, without creating the demo again.
+        demo.on_key_pressed(KeyCode::KeyS).unwrap();
+        demo.update(0.0).unwrap();
+        assert!(demo.scene().get_shadow_light().is_none());
+        demo.on_key_pressed(KeyCode::KeyS).unwrap();
+        demo.update(0.1).unwrap();
+        assert_eq!(demo.scene().get_shadow_light().unwrap().map_size, 1024);
+        demo.on_key_pressed(KeyCode::KeyC).unwrap();
+        assert!(demo.scene().nodes.iter().all(|node| !node.is_culled()));
+        assert!(demo.take_actions().is_empty());
+        // The level asks for the demo again.
+        demo.on_key_pressed(KeyCode::KeyL).unwrap();
+        assert_eq!(demo.take_actions(), vec![DemoAction::Recreate]);
+        let settings = demo.settings().unwrap();
+        assert_eq!(settings["level"], "heavy");
+        assert_eq!(settings["shadows"], "1024");
+        assert_eq!(settings["culling"], false);
+        // Settings that don't fit give the defaults.
+        let demo = city_benchmark(serde_json::json!({ "level": "huge" }));
+        assert_eq!(demo.settings().unwrap()["level"], "medium");
+    }
+
+    #[test]
+    fn the_app_keeps_demo_settings_and_msaa() {
+        let (dir, storage) = temp_storage("demo-settings");
+        let mut app = TestApp::new(Box::new(SourceAssets), storage(), Some(26)).unwrap();
+        assert_eq!(app.render_settings().max_msaa_samples, 4);
+        // X: no extras, the demo created again.
+        app.on_key_pressed(KeyCode::KeyX).unwrap();
+        assert!(app.demo.scene().find_node("Extras").is_none());
+        assert_eq!(app.state.demo_settings[&26]["extras"], false);
+        // M: MSAA 1 from the next start.
+        app.on_key_pressed(KeyCode::KeyM).unwrap();
+        assert_eq!(app.render_settings().max_msaa_samples, 4);
+        drop(app);
+        let mut app = TestApp::new(Box::new(SourceAssets), storage(), None).unwrap();
+        assert_eq!(app.demo_index, 26);
+        assert_eq!(app.render_settings().max_msaa_samples, 1);
+        assert!(app.demo.scene().find_node("Extras").is_none());
+        // Other demos are untouched by the keys the app doesn't use.
+        app.on_key_pressed(KeyCode::ArrowLeft).unwrap();
+        app.on_key_pressed(KeyCode::KeyX).unwrap();
+        assert_eq!(app.demo_index, 25);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_benchmark_run_writes_a_report() {
+        let storage = MemoryStorageProvider::default();
+        let mut state = TestAppState {
+            demo: Some(26),
+            ..TestAppState::default()
+        };
+        state.demo_settings.insert(
+            26,
+            serde_json::json!({ "level": "light", "extras": false, "shadows": "off" }),
+        );
+        write_json(&storage, STATE_FILE, &state).unwrap();
+        let storage = std::rc::Rc::new(storage);
+        let mut app = TestApp::new(
+            Box::new(SourceAssets),
+            Box::new(SharedStorage(storage.clone())),
+            None,
+        )
+        .unwrap();
+        app.on_resized(800, 600).unwrap();
+        app.on_key_pressed(KeyCode::KeyB).unwrap();
+        let stats = FrameStats {
+            scenes: vec![
+                SceneStats {
+                    draws: 300,
+                    nodes: 900,
+                    ..SceneStats::default()
+                },
+                SceneStats::default(),
+                SceneStats::default(),
+            ],
+            texture_scenes: Vec::new(),
+            collect_time: 0.002,
+        };
+        let mut frames = 0;
+        while storage.list("bench").unwrap().is_empty() {
+            app.on_update(frames as f32 / 60.0).unwrap();
+            app.on_frame_stats(&stats);
+            frames += 1;
+            assert!(frames < 3000, "the run doesn't end");
+        }
+        // 2 s of warm-up and 4 cameras × 10 s, at 60 frames a second of the demo's clock.
+        assert!((frames as i32 - 42 * 60).abs() <= 2, "{frames} frames");
+        let name = format!("bench/{}", storage.list("bench").unwrap()[0]);
+        assert!(name.ends_with("_light.json"), "{name}");
+        let report: serde_json::Value = read_json(&*storage, &name).unwrap().unwrap();
+        assert_eq!(report["level"], "light");
+        assert!(report["shadow_map"].is_null());
+        assert_eq!(report["window"], serde_json::json!([800, 600]));
+        assert_eq!(report["views"].as_array().unwrap().len(), 4);
+        for view in report["views"].as_array().unwrap() {
+            let frames = view["frames"].as_u64().unwrap();
+            assert!((599..=601).contains(&frames), "{view}");
+            assert_eq!(view["draws"], 300.0);
+            assert!(view["frame_ms"]["p95"].as_f64().unwrap() > 0.0);
+        }
+        assert_eq!(report["total"]["view"], "All");
+        assert_eq!(report["nodes"], 900);
+        assert!(report["load"]["first_frame"].as_f64().unwrap() > 0.0);
+        // Not started again with the app.
+        assert_eq!(app.state.demo_settings[&26]["start_run"], false);
+    }
+
+    /// Storage the test keeps a handle to while the app owns it.
+    struct SharedStorage(std::rc::Rc<MemoryStorageProvider>);
+
+    impl StorageProvider for SharedStorage {
+        fn read(&self, name: &str) -> Result<Option<Vec<u8>>> {
+            self.0.read(name)
+        }
+        fn write(&self, name: &str, data: &[u8]) -> Result<()> {
+            self.0.write(name, data)
+        }
+        fn remove(&self, name: &str) -> Result<()> {
+            self.0.remove(name)
+        }
+        fn exists(&self, name: &str) -> Result<bool> {
+            self.0.exists(name)
+        }
+        fn list(&self, dir: &str) -> Result<Vec<String>> {
+            self.0.list(dir)
+        }
+        fn get_base_dir(&self) -> Option<&Path> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_tiled_city_has_one_ground_and_longer_lanes() {
+        let options = CityOptions {
+            tiles: 2,
+            cars_per_tile_lane: 1.0,
+            people_per_block: 0,
+            recreate_cars: false,
+        };
+        let mut demo =
+            CityAssetsDemo::with_options(&SourceAssets, Random::from_seed(1), options).unwrap();
+        let scene = demo.scene();
+        let named = |name: &str| {
+            scene
+                .nodes
+                .iter()
+                .filter(|node| node.get_name().as_deref() == Some(name))
+                .count()
+        };
+        assert_eq!(named("Roads"), 1);
+        assert_eq!(named("Grass"), 1);
+        assert_eq!(named("Intersections"), 1);
+        assert_eq!(named("Crosswalks"), 4);
+        assert_eq!(named("Tile 1 0"), 1);
+        // 11 streets, 4 lanes each, 610 m long: 2 cars a lane.
+        assert_eq!(children(scene, "Cars"), 11 * 4 * 2);
+        assert_eq!(scene.active_camera().unwrap().get_far(), 1040.0);
+        // Cars stay on the city's streets and the lanes' ends.
+        for _ in 0..20 {
+            for step in 0..30 {
+                demo.update(step as f32).unwrap();
+            }
+        }
+        let scene = demo.scene();
+        let cars = scene.find_node("Cars").unwrap();
+        for &car in scene.get_node(cars).unwrap().get_children() {
+            let p = scene.get_node(car).unwrap().get_transform().w;
+            assert!(p.x.abs() <= 305.0 && p.y.abs() <= 305.0, "{p:?}");
+            let on_street = |c: f32| ((c + 250.0).rem_euclid(50.0) - 25.0).abs() > 20.0;
+            assert!(on_street(p.x) || on_street(p.y), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn recreated_cars_get_new_nodes() {
+        let options = CityOptions {
+            recreate_cars: true,
+            people_per_block: 0,
+            ..CityOptions::default()
+        };
+        let mut demo =
+            CityAssetsDemo::with_options(&SourceAssets, Random::from_seed(1), options).unwrap();
+        let nodes = |demo: &mut CityAssetsDemo| -> Vec<usize> {
+            let scene = demo.scene();
+            let cars = scene.find_node("Cars").unwrap();
+            let mut nodes: Vec<usize> = scene
+                .get_node(cars)
+                .unwrap()
+                .get_children()
+                .iter()
+                .copied()
+                .collect();
+            nodes.sort();
+            nodes
+        };
+        // Node handles are reused: mark the first cars' nodes instead.
+        let before = nodes(&mut demo);
+        for &node in &before {
+            let node = demo.scene().get_node_mut(node).unwrap();
+            node.uniforms_mut().set("first", 1.0f32);
+        }
+        let count = demo.scene().nodes.len();
+        // A minute: every car comes round at least once.
+        for step in 0..=120 {
+            demo.update(step as f32 * 0.5).unwrap();
+        }
+        let after = nodes(&mut demo);
+        assert_eq!(after.len(), before.len());
+        let scene = demo.scene();
+        let new = after
+            .iter()
+            .filter(|&&n| scene.get_node(n).unwrap().uniforms().get("first").is_none())
+            .count();
+        assert!(new > before.len() / 2, "{new} cars recreated");
+        assert_eq!(demo.scene().nodes.len(), count);
+    }
+
     #[test]
     fn shadow_recreations_cast_real_shadows() {
         // Demos 16-19 have a shadow map: a light, casters, a floor that only receives, and no
@@ -1965,6 +2402,7 @@ mod tests {
             STATE_FILE,
             &TestAppState {
                 demo: Some(DEMOS.len()),
+                ..TestAppState::default()
             },
         )
         .unwrap();

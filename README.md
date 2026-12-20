@@ -142,6 +142,7 @@ doesn't take.
 | 23   | Drive-in    | A drive-in cinema at night: two of the city's cars parked before a big screen that shows demo 0's turning room, live: the room's scene is drawn into a scene texture every frame. The screen lights the lot and the cars with the movie's average colour (the texture's smallest mipmap); the camera sways behind the cars |
 | 24   | Drive-in (spider) | The drive-in again, showing demo 19's walking spider with its shadow (the movie has its own shadow pass) on a canvas screen hanging from a beam and waving in the wind like demo 3's plates; its folds turn brighter or darker towards the projector |
 | 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
+| 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards changing colour every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back), and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -153,6 +154,34 @@ images packed into atlases `atlases/images/<subject>/<name>.png`. Demos are list
 
 Everything the app loads comes from the `assets/` directory next to the executable, so it can be
 started from any directory.
+
+### The city benchmark
+
+Demo 26 is the standard load for measuring the engine (its plan:
+[doc/todo/city-benchmark-plan.md](doc/todo/city-benchmark-plan.md)). A panel at the top shows the
+load, the switches, how long the demo took to load, the last frames' times as a graph, and a
+run's progress or results. Keys, or a long press on a touch screen for a menu with the same:
+
+| Key | What it does |
+| --- | ------------ |
+| `L` | Next load level: Light, Medium (demo 15's city), Heavy (2×2 tiles of it, about 9,000 nodes), Extreme (3×3, about 25,000) |
+| `S` | Next shadow setting: off, 1024, 2048, 4096 (demo 15's) |
+| `C` | Culling on or off |
+| `X` | The extras on or off |
+| `M` | MSAA 1 or 4, from the next start of the app (the engine reads it once) |
+| `B` | Start a run, or stop the one going on |
+
+A tap or click switches cameras, as in demo 15 (not during a run). A run creates the demo again,
+so that every run starts from the same state, then advances the demo's clock 1/60 s per frame
+whatever the wall clock does (so every run draws the same frames): 2 s of warm-up, then 10 s on
+each camera. For each camera it measures the frame time (mean, p50, p95, p99, worst), the frame
+rate, the engine's collect time, the demo's own update time and the draws, culled nodes and
+shadow draws. The results are shown, logged, and written with the settings, the platform and
+the load times to the app's storage as `bench/<unix time>_<level>.json`
+(`%LOCALAPPDATA%\FeatherTestApp\bench\` on Windows; on Android see
+[doc/android.md](doc/android.md#storage)). Measure release builds (`cargo run --release -- 26`).
+
+The load level and switches are kept in `state.json` with the demo shown last.
 
 ### Android
 
@@ -345,7 +374,9 @@ When to save is the app's choice. On Android the process may be killed while in 
 without `on_destroy` being called, so save in `FeatherApp::on_suspended` (called when the app
 goes to the background) as well as in `on_destroy`, or as soon as something changes. The test
 app keeps the demo shown last in `state.json`, saved whenever the demo changes, and starts with
-it when no demo is given on the command line.
+it when no demo is given on the command line. The same file keeps the demos' own settings
+(`Demo::settings`, e.g. the city benchmark's load level) and the MSAA samples the app starts
+with.
 
 ## Logging
 

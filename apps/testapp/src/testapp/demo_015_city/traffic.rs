@@ -52,9 +52,11 @@ pub struct Lane {
     pub direction: f32,
     /// From the start (-direction * length / 2) along the lane: where cars must stop at red.
     pub stop_lines: Vec<f32>,
+    /// The lane's length; cars leave at one end and come back at the other.
+    pub length: f32,
 }
 
-/// The length of every lane; cars leave at one end and come back at the other.
+/// The length of the lanes of a city of one tile (demo 15's): the city's width and 110 m.
 pub const LANE_LENGTH: f32 = 360.0;
 /// Space kept to the car ahead when stopped.
 const GAP: f32 = 2.5;
@@ -63,12 +65,20 @@ const BRAKING: f32 = 4.0;
 const MAX_BRAKING: f32 = 9.0;
 
 impl Lane {
-    /// The lane along `axis` at `offset`, driven in `direction`, with intersections whose
-    /// stop lines are `stop_back` before the crossing streets' centres at `crossings`.
-    pub fn new(axis: Axis, offset: f32, direction: f32, crossings: &[f32], stop_back: f32) -> Self {
+    /// The lane along `axis` at `offset`, `length` long and centred on the origin, driven in
+    /// `direction`, with intersections whose stop lines are `stop_back` before the crossing
+    /// streets' centres at `crossings`.
+    pub fn new(
+        axis: Axis,
+        offset: f32,
+        direction: f32,
+        crossings: &[f32],
+        stop_back: f32,
+        length: f32,
+    ) -> Self {
         let mut stop_lines: Vec<f32> = crossings
             .iter()
-            .map(|&c| (c * direction + LANE_LENGTH / 2.0 - stop_back).rem_euclid(LANE_LENGTH))
+            .map(|&c| (c * direction + length / 2.0 - stop_back).rem_euclid(length))
             .collect();
         stop_lines.sort_by(f32::total_cmp);
         Self {
@@ -76,12 +86,13 @@ impl Lane {
             offset,
             direction,
             stop_lines,
+            length,
         }
     }
 
     /// The world (x, y) of `distance` along the lane, and the heading (radians).
     pub fn place(&self, distance: f32) -> (f32, f32, f32) {
-        let along = (distance - LANE_LENGTH / 2.0) * self.direction;
+        let along = (distance - self.length / 2.0) * self.direction;
         match self.axis {
             Axis::X => (
                 along,
@@ -108,7 +119,7 @@ impl Lane {
     fn next_stop(&self, distance: f32) -> Option<f32> {
         self.stop_lines
             .iter()
-            .map(|&line| (line - distance).rem_euclid(LANE_LENGTH))
+            .map(|&line| (line - distance).rem_euclid(self.length))
             .min_by(f32::total_cmp)
     }
 }
@@ -134,21 +145,23 @@ impl Traffic {
     /// Moves every car by `dt` seconds at `time`: towards its cruising speed, braking for the
     /// car ahead and for lights that aren't green (unless too close to stop at yellow).
     pub fn step(&mut self, time: f32, dt: f32) {
+        // Every lane's cars, in order along it.
+        let mut by_lane: Vec<Vec<usize>> = vec![Vec::new(); self.lanes.len()];
+        for (index, car) in self.cars.iter().enumerate() {
+            by_lane[car.lane].push(index);
+        }
         // How far each car's way is free: to the car ahead in its lane, and to a red light.
         let mut free = vec![f32::MAX; self.cars.len()];
-        for (lane_index, lane) in self.lanes.iter().enumerate() {
-            let mut cars: Vec<usize> = (0..self.cars.len())
-                .filter(|&c| self.cars[c].lane == lane_index)
-                .collect();
+        for (lane, cars) in self.lanes.iter().zip(&mut by_lane) {
             cars.sort_by(|&a, &b| self.cars[a].distance.total_cmp(&self.cars[b].distance));
+            let state = signal(lane.axis, time);
             for (k, &car) in cars.iter().enumerate() {
                 if cars.len() > 1 {
                     let ahead = cars[(k + 1) % cars.len()];
                     let gap = (self.cars[ahead].distance - self.cars[car].distance)
-                        .rem_euclid(LANE_LENGTH);
+                        .rem_euclid(lane.length);
                     free[car] = free[car].min(gap - self.cars[ahead].length - GAP);
                 }
-                let state = signal(lane.axis, time);
                 if let (Some(stop), true) = (
                     lane.next_stop(self.cars[car].distance),
                     state != Signal::Green,
@@ -166,7 +179,7 @@ impl Traffic {
             let target = car.cruise.min(safe);
             let change = (target - car.speed).clamp(-MAX_BRAKING * dt, ACCELERATION * dt);
             car.speed = (car.speed + change).max(0.0);
-            car.distance = (car.distance + car.speed * dt).rem_euclid(LANE_LENGTH);
+            car.distance = (car.distance + car.speed * dt).rem_euclid(self.lanes[car.lane].length);
         }
     }
 }
@@ -198,7 +211,7 @@ mod tests {
 
     #[test]
     fn lanes_place_cars_along_their_streets() {
-        let lane = Lane::new(Axis::Y, 3.0, -1.0, &[0.0], 5.0);
+        let lane = Lane::new(Axis::Y, 3.0, -1.0, &[0.0], 5.0, LANE_LENGTH);
         let (x, y, heading) = lane.place(LANE_LENGTH / 2.0 + 10.0);
         assert_eq!((x, y), (3.0, -10.0));
         assert!((heading + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
@@ -209,7 +222,7 @@ mod tests {
 
     #[test]
     fn cars_stop_at_red_and_keep_their_distance() {
-        let lane = Lane::new(Axis::X, 0.0, 1.0, &[0.0], 5.0);
+        let lane = Lane::new(Axis::X, 0.0, 1.0, &[0.0], 5.0, LANE_LENGTH);
         let stop = lane.stop_lines[0];
         let mut traffic = Traffic {
             lanes: vec![lane],

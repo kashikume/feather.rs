@@ -932,6 +932,19 @@ adb shell am kill com.kashikume.feather.testapp
 
 and open the app again: it shows the same demo.
 
+The city benchmark (demo 26) writes each run's report there, as `bench/<unix time>_<level>.json`.
+To list and fetch them:
+
+```powershell
+adb shell run-as com.kashikume.feather.testapp ls files/bench
+adb exec-out run-as com.kashikume.feather.testapp cat files/bench/<name>.json > <name>.json
+```
+
+(`exec-out` passes the file through unchanged; `adb shell` may change line ends.) The debug APK
+is the one to measure: its Rust code is optimized (see *A release APK*), and `run-as` works for
+it. The summary is in the log too: `adb logcat -s feather:V` shows it after
+`Benchmark run done`.
+
 ### Touch
 
 On Android, the engine passes touches to the app as the mouse with its left button, as

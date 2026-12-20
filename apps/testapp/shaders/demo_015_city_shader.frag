@@ -26,6 +26,9 @@ layout(binding = 4) uniform Lighting {
     float shininess;
     float specularStrength;
     float reflectivity;
+    // 0 for opaque surfaces; glass (drawn as transparent nodes) lets some of what is behind
+    // show through.
+    float transparency;
 } lighting;
 
 layout(location = 0) in vec3 fragNormal;
@@ -105,5 +108,5 @@ void main() {
     color = mix(color, sky(-toCamera), fog);
 
     color = vec3(1.0) - exp(-color * 1.35);
-    outColor = vec4(color, 1.0);
+    outColor = vec4(color, 1.0 - lighting.transparency);
 }
