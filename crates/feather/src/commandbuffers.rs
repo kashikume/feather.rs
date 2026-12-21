@@ -4,7 +4,7 @@ use anyhow::Result;
 use vulkanalia::prelude::v1_0::*;
 
 use super::appdata::AppData;
-use super::pipeline::PipelineKey;
+use super::pipeline::{DescriptorSets, PipelineKey, SamplerBindings};
 use super::scenetexture::{record_texture_pass, TexturePass};
 use super::shadowpass::{record_shadow_pass, ShadowPass};
 
@@ -22,12 +22,12 @@ pub struct GpuDraw {
     /// drawn over everything before (the first draw of every scene but the first).
     pub clear_depth: bool,
     /// Image view and sampler bound to each sampler of the shader.
-    pub textures: Vec<(vk::ImageView, vk::Sampler)>,
+    pub textures: SamplerBindings,
     pub pipeline: vk::Pipeline,
     pub pipeline_layout: vk::PipelineLayout,
     /// The pipeline's descriptor sets for this draw (set 0, 1, ...); filled in once the
     /// frame's uniform buffer is ready.
-    pub descriptor_sets: Vec<vk::DescriptorSet>,
+    pub descriptor_sets: DescriptorSets,
     /// Offsets of the draw's uniform blocks in the frame's uniform buffer.
     pub dynamic_offsets: Vec<u32>,
     pub push_constants: Vec<u8>,
@@ -161,13 +161,13 @@ pub unsafe fn record_draws(
             bound_pipeline = Some(draw.pipeline);
         }
 
-        if !draw.descriptor_sets.is_empty() {
+        if !draw.descriptor_sets.as_slice().is_empty() {
             device.cmd_bind_descriptor_sets(
                 command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
                 draw.pipeline_layout,
                 0,
-                &draw.descriptor_sets,
+                draw.descriptor_sets.as_slice(),
                 &draw.dynamic_offsets,
             );
         }

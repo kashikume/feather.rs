@@ -60,7 +60,9 @@ use super::material::MAX_MATERIAL_TEXTURES;
 use super::math::Mat4;
 use super::object::Object;
 use super::physicaldevice::{pick_physical_device, DeviceFeatures};
-use super::pipeline::{create_render_pass, PipelineKey, PipelineTarget, ShaderPipeline};
+use super::pipeline::{
+    create_render_pass, DescriptorSets, PipelineKey, PipelineTarget, SamplerBindings, ShaderPipeline,
+};
 use super::queuefamilyindices::QueueFamilyIndices;
 use super::scene::{sort_for_rendering, Culling, Scene};
 use super::scenetexture::{SceneTextureGpu, TexturePass};
@@ -689,7 +691,7 @@ impl App {
                 textures,
                 pipeline: pipeline.pipeline,
                 pipeline_layout: pipeline.layout,
-                descriptor_sets: Vec::new(),
+                descriptor_sets: DescriptorSets::default(),
                 dynamic_offsets: packed.block_offsets,
                 push_constants: packed.push_constants,
                 push_constant_stages: pipeline.push_constant_stages,
@@ -737,7 +739,16 @@ impl App {
         let buffer = slot.as_ref().unwrap();
         buffer.write(arena.bytes());
 
+        // Draws come grouped by shader, often by material: one with the same pipeline and
+        // textures as the draw before it takes its sets without a lookup.
+        let mut last: Option<(u64, PipelineKey, SamplerBindings, DescriptorSets)> = None;
         for draw in draws {
+            if let Some((scene, key, textures, sets)) = &last {
+                if *scene == draw.scene && *key == draw.pipeline_key && *textures == draw.textures {
+                    draw.descriptor_sets = *sets;
+                    continue;
+                }
+            }
             let pipeline = self
                 .data
                 .scenes
@@ -751,6 +762,7 @@ impl App {
                 buffer.buffer,
                 buffer.id,
             )?;
+            last = Some((draw.scene, draw.pipeline_key, draw.textures, draw.descriptor_sets));
         }
         Ok(())
     }

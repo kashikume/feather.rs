@@ -89,6 +89,13 @@ small inline array.
 
 **Check**: the "uniforms" part of the frame in the text measurement setup.
 
+**Done** (2026-12-21): a draw's textures are `SamplerBindings` and its sets `DescriptorSets`
+(`pipeline.rs`), inline arrays of at most `MAX_SAMPLERS` (8) and `MAX_SETS` (4), copied, compared
+and hashed without allocating (`ShaderPipeline::create` refuses shaders with more); the cache key
+is (swapchain image, `SamplerBindings`) and `descriptor_sets` returns the sets by value.
+`upload_uniforms` gives a draw the previous draw's sets without a lookup when its scene, pipeline
+and textures are the same. Measured with demo 26 rather than the text setup, see `doc/perf/`.
+
 ### 6. Sort keys computed once
 
 **Problem**: `sort_for_rendering` (`scene.rs:57`) computes each transparent item's depth inside

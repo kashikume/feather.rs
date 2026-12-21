@@ -149,9 +149,80 @@ pub struct PipelineKey {
     pub transparent: bool,
 }
 
+/// The most samplers a shader may have: the material's textures and the shadow map, with room
+/// to spare.
+pub const MAX_SAMPLERS: usize = 8;
+/// The most descriptor sets a shader may use (Vulkan guarantees 4 bound at once).
+pub const MAX_SETS: usize = 4;
+
+/// The image view and sampler bound to each sampler of a draw's shader, in
+/// `ShaderLayout::samplers` order: a small inline array, so a draw's textures are kept, compared
+/// and hashed (to find its descriptor sets) without allocating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SamplerBindings {
+    items: [(vk::ImageView, vk::Sampler); MAX_SAMPLERS],
+    len: u8,
+}
+
+impl Default for SamplerBindings {
+    fn default() -> Self {
+        Self {
+            items: [(vk::ImageView::null(), vk::Sampler::null()); MAX_SAMPLERS],
+            len: 0,
+        }
+    }
+}
+
+impl SamplerBindings {
+    pub fn as_slice(&self) -> &[(vk::ImageView, vk::Sampler)] {
+        &self.items[..self.len as usize]
+    }
+}
+
+impl FromIterator<(vk::ImageView, vk::Sampler)> for SamplerBindings {
+    /// Panics past `MAX_SAMPLERS` (`ShaderPipeline::create` refuses such shaders).
+    fn from_iter<I: IntoIterator<Item = (vk::ImageView, vk::Sampler)>>(iter: I) -> Self {
+        let mut bindings = Self::default();
+        for item in iter {
+            bindings.items[bindings.len as usize] = item;
+            bindings.len += 1;
+        }
+        bindings
+    }
+}
+
+/// A draw's descriptor sets (set 0, 1, ...): a small inline array, copied without allocating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DescriptorSets {
+    sets: [vk::DescriptorSet; MAX_SETS],
+    len: u8,
+}
+
+impl Default for DescriptorSets {
+    fn default() -> Self {
+        Self {
+            sets: [vk::DescriptorSet::null(); MAX_SETS],
+            len: 0,
+        }
+    }
+}
+
+impl DescriptorSets {
+    fn new(sets: &[vk::DescriptorSet]) -> Self {
+        let mut all = Self::default();
+        all.sets[..sets.len()].copy_from_slice(sets);
+        all.len = sets.len() as u8;
+        all
+    }
+
+    pub fn as_slice(&self) -> &[vk::DescriptorSet] {
+        &self.sets[..self.len as usize]
+    }
+}
+
 /// Descriptor sets for one swapchain image and one combination of textures.
 struct CachedSets {
-    sets: Vec<vk::DescriptorSet>,
+    sets: DescriptorSets,
     /// The uniform buffer the sets' uniform blocks point at (`FrameUniformBuffer::id`: handles
     /// may be reused for a new buffer).
     uniform_buffer_id: u64,
@@ -180,7 +251,7 @@ pub struct ShaderPipeline {
     /// `SET_GROUPS_PER_POOL`.
     groups_in_last_pool: u32,
     /// Descriptor sets (set 0, 1, ...) by (swapchain image, image view of each sampler).
-    descriptor_sets: HashMap<(usize, Vec<(vk::ImageView, vk::Sampler)>), CachedSets>,
+    descriptor_sets: HashMap<(usize, SamplerBindings), CachedSets>,
 }
 
 impl ShaderPipeline {
@@ -225,6 +296,13 @@ impl ShaderPipeline {
         transparent: bool,
     ) -> Result<()> {
         let shader_layout = shader.get_layout();
+        anyhow::ensure!(
+            shader_layout.set_count() as usize <= MAX_SETS
+                && shader_layout.samplers.len() <= MAX_SAMPLERS,
+            "the shader uses {} descriptor sets and {} samplers; at most {MAX_SETS} and {MAX_SAMPLERS} are supported",
+            shader_layout.set_count(),
+            shader_layout.samplers.len()
+        );
 
         // Descriptor set layouts
 
@@ -298,41 +376,41 @@ impl ShaderPipeline {
         &mut self,
         device: &Device,
         image: usize,
-        textures: &[(vk::ImageView, vk::Sampler)],
+        textures: &SamplerBindings,
         uniform_buffer: vk::Buffer,
         uniform_buffer_id: u64,
-    ) -> Result<Vec<vk::DescriptorSet>> {
+    ) -> Result<DescriptorSets> {
         if self.set_layouts.is_empty() {
-            return Ok(Vec::new());
+            return Ok(DescriptorSets::default());
         }
-        let key = (image, textures.to_vec());
+        let key = (image, *textures);
         if let Some(cached) = self.descriptor_sets.get_mut(&key) {
             if cached.uniform_buffer_id != uniform_buffer_id {
                 // The frame's uniform buffer was replaced (it grew).
                 write_descriptor_sets(
                     device,
                     &self.layout_info,
-                    &cached.sets,
+                    cached.sets.as_slice(),
                     uniform_buffer,
                     None,
                 );
                 cached.uniform_buffer_id = uniform_buffer_id;
             }
-            return Ok(cached.sets.clone());
+            return Ok(cached.sets);
         }
 
-        let sets = self.allocate_sets(device)?;
+        let sets = DescriptorSets::new(&self.allocate_sets(device)?);
         write_descriptor_sets(
             device,
             &self.layout_info,
-            &sets,
+            sets.as_slice(),
             uniform_buffer,
-            Some(textures),
+            Some(textures.as_slice()),
         );
         self.descriptor_sets.insert(
             key,
             CachedSets {
-                sets: sets.clone(),
+                sets,
                 uniform_buffer_id,
             },
         );
@@ -619,4 +697,37 @@ unsafe fn create_shader_module(device: &Device, bytecode: &[u8]) -> Result<vk::S
         .code(bytecode.code());
 
     Ok(device.create_shader_module(&info, None)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use vulkanalia::vk::Handle;
+
+    fn binding(k: u64) -> (vk::ImageView, vk::Sampler) {
+        (vk::ImageView::from_raw(k), vk::Sampler::from_raw(100 + k))
+    }
+
+    #[test]
+    fn sampler_bindings_keep_their_items_and_key_by_them() {
+        let a: SamplerBindings = [binding(1), binding(2)].into_iter().collect();
+        assert_eq!(a.as_slice(), [binding(1), binding(2)]);
+        let b: SamplerBindings = [binding(1), binding(2)].into_iter().collect();
+        let c: SamplerBindings = [binding(1)].into_iter().collect();
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        let keys: HashSet<_> = [(0, a), (0, b), (0, c), (1, a)].into_iter().collect();
+        assert_eq!(keys.len(), 3);
+        assert!(SamplerBindings::default().as_slice().is_empty());
+    }
+
+    #[test]
+    fn descriptor_sets_hold_up_to_four() {
+        let sets = [1, 2, 3].map(vk::DescriptorSet::from_raw);
+        assert_eq!(DescriptorSets::new(&sets).as_slice(), sets);
+        assert!(DescriptorSets::default().as_slice().is_empty());
+        let all = [1, 2, 3, 4].map(vk::DescriptorSet::from_raw);
+        assert_eq!(DescriptorSets::new(&all).as_slice(), all);
+    }
 }
