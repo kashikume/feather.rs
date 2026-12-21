@@ -122,3 +122,71 @@ On Windows (release, camera moving): demo 15 draws 175–210 of about 1150 nodes
 draws), collected in 0.35–0.7 ms; demo 16 draws 110–150 of about 720 (190–235 shadow draws),
 0.3–0.4 ms. **Not measured yet** on the Galaxy S25 (frame rate and GPU time before and after),
 nor checked by eye for popping and for shadows from out of view.
+
+## CPU per frame
+
+### 5. Don't rebuild already-reported uniform issues
+
+**Problem**: every draw, every frame, `unused_uniforms` (`uniformdata.rs:246`) makes a `String`
+for each node uniform the shader doesn't use, and `collect_scene_draws` (`app.rs:435-441`) clones
+and hashes every issue to find it was already reported.
+
+**Proposal**: make `UniformIssue` hold `UniformName` instead of `String` (copy, compare and hash
+as integers), turning names into strings only when logging. Better still, check the issues once
+per (shader, list of uniform names) and skip the check for draws already seen.
+
+**Check**: collect time for a scene whose nodes carry uniforms their shader doesn't use.
+
+**Done** (2026-12-21): `UniformIssue` holds `UniformName`s and is `Copy`; `unused_uniforms` adds
+to the draw's list instead of returning a new one; `collect_scene_draws` inserts the issue itself
+(no clone) into the reported set. No `String` is made unless an issue is new and logged. The
+check per (shader, list of names) was left out: finding the draw's list of names costs about as
+much as the check, which now allocates nothing. Measured with demo 26 on Windows, see
+[../perf/2026-12-21_1608_3abe079.md](../perf/2026-12-21_1608_3abe079.md): collect time unchanged
+within the noise (Light 2.32 → 2.38 ms, Extreme 53.7 → 52.3 ms).
+
+### 6. Fewer descriptor set lookups
+
+**Problem**: `ShaderPipeline::descriptor_sets` builds its key with `textures.to_vec()`
+(`pipeline.rs:277`) and returns `cached.sets.clone()` (`pipeline.rs:284`): two allocations and the
+hashing of a vector per draw.
+
+**Proposal**: in `upload_uniforms`, reuse the previous draw's sets when its pipeline and textures
+are the same (draws are grouped by shader, often by material). Make the key hashable without
+allocating (a small fixed array, or a texture-combination id), and return the sets as a slice or a
+small inline array.
+
+**Check**: the "uniforms" part of the frame in the text measurement setup.
+
+**Done** (2026-12-21): a draw's textures are `SamplerBindings` and its sets `DescriptorSets`
+(`pipeline.rs`), inline arrays of at most `MAX_SAMPLERS` (8) and `MAX_SETS` (4), copied, compared
+and hashed without allocating (`ShaderPipeline::create` refuses shaders with more); the cache key
+is (swapchain image, `SamplerBindings`) and `descriptor_sets` returns the sets by value.
+`upload_uniforms` gives a draw the previous draw's sets without a lookup when its scene, pipeline
+and textures are the same. Measured with demo 26 rather than the text setup, on Windows, see
+[../perf/2026-12-21_1620_f6fd059.md](../perf/2026-12-21_1620_f6fd059.md): collect time within
+the noise (Light 2.38 → 2.20 ms, Extreme 52.3 → 53.6 ms).
+
+### 7. Sort keys computed once
+
+**Problem**: `sort_for_rendering` (`scene.rs:57`) computes each transparent item's depth inside
+the comparator, a matrix-vector product per comparison. Opaque items are grouped by shader only.
+
+**Proposal**: compute one key per item before sorting (depth for transparent items) and use
+`sort_unstable_by_key` where order among equal items doesn't matter. Group opaque items by
+(shader, material, mesh buffer) to cut descriptor set and vertex buffer binds.
+
+**Check**: same image; fewer binds per frame (count them in `record_command_buffer`).
+
+**Done** (2026-12-21): `sort_for_rendering` uses `sort_by_cached_key`, one key per item
+(opaque: shader, material, mesh buffer; transparent: the depth's bits, ordered like
+`f32::total_cmp`, farthest first). The sort stays stable: items with the same key keep the
+order the scene gave them, which the tests rely on. `record_draws` counts what it binds;
+`FrameStats::binds` (`BindCounts`: pipelines, changes of descriptor sets, mesh buffers) gives
+them to the app, and demo 26's reports have them per camera. In demo 26 the old order already
+bound no more than the new: with the shader-only order, Light and Medium bound 22–51 pipelines,
+as many descriptor set changes and 17–46 mesh buffers per frame, because the city's materials
+share their atlases and the scene has two mesh buffers. Little was left to save there. Measured
+on Windows, see [../perf/2026-12-21_1634_a0b7329.md](../perf/2026-12-21_1634_a0b7329.md): collect
+time within the noise (Light 2.20 → 2.30 ms, Extreme 53.6 → 53.1 ms), binds per camera the
+same as with the old order.
