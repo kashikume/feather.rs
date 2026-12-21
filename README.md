@@ -144,7 +144,7 @@ goes to the demo alone.
 | 23   | Drive-in    | A drive-in cinema at night: two of the city's cars parked before a big screen that shows demo 0's turning room, live: the room's scene is drawn into a scene texture every frame. The screen lights the lot and the cars with the movie's average colour (the texture's smallest mipmap); the camera sways behind the cars |
 | 24   | Drive-in (spider) | The drive-in again, showing demo 19's walking spider with its shadow (the movie has its own shadow pass) on a canvas screen hanging from a beam and waving in the wind like demo 3's plates; its folds turn brighter or darker towards the projector |
 | 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
-| 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards showing screenshots of other demos, changing picture every few seconds and brightness every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back, people standing in twos and threes talking and waiting in the shelters, walkers stopping now and then at the shop windows), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
+| 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards showing screenshots of other demos, changing picture every few seconds and brightness every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back, people standing in twos and threes talking and waiting in the shelters, walkers stopping now and then at the shop windows), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, a free camera the user flies (`F`), and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -174,8 +174,17 @@ run's progress or results. Keys, or a long press on a touch screen for a menu wi
 | `W` | The rooms behind the buildings' windows, and the shops, on (the default) or off |
 | `M` | MSAA 1 or 4, from the next start of the app (the engine reads it once) |
 | `B` | Start a run, or stop the one going on |
+| `F` | The free camera, or back to the camera before it |
 
-A tap or click switches cameras, as in demo 15 (not during a run). A run creates the demo again,
+A tap or click switches cameras, as in demo 15 (not during a run), with a fifth one after
+`Above`: **the free camera** (`Free`), which the user flies through the city. It starts where the
+camera before it was. While it is active `W` `S` fly it forward and back where it looks, `A` `D`
+sideways, `E` (or `Space`) up, `Q` (or `Ctrl`) down, `Shift` four times as fast (8 m/s, 32);
+those keys then don't change the settings (the menu still does). Dragging with the mouse or a
+finger turns it (across the window's shorter side: half a turn); the wheel or a pinch flies it
+forward and back. It flies through buildings, but stays between 1.6 m and 300 m up and within
+100 m of the city's edge. Runs don't use it. Plan:
+[doc/todo/free-camera-plan.md](doc/todo/free-camera-plan.md). A run creates the demo again,
 so that every run starts from the same state, then advances the demo's clock 1/60 s per frame
 whatever the wall clock does (so every run draws the same frames): 2 s of warm-up, then 10 s on
 each camera. For each camera it measures the frame time (mean, p50, p95, p99, worst), the frame
@@ -588,8 +597,10 @@ pub trait FeatherApp {
     fn get_num_scenes_to_render(&self) -> usize;
     fn get_scene_to_render(&mut self, scene_index: usize) -> &mut Scene;
 
-    /// Optional: called when a key is pressed.
+    /// Optional: called when a key is pressed, and when it is let go (also, for the keys
+    /// still down, when the window loses the focus).
     fn on_key_pressed(&mut self, key: KeyCode) -> Result<()> { Ok(()) }
+    fn on_key_released(&mut self, key: KeyCode) -> Result<()> { Ok(()) }
 
     /// Optional: the window's size in pixels, at startup and when it changes.
     fn on_resized(&mut self, width: u32, height: u32) -> Result<()> { Ok(()) }

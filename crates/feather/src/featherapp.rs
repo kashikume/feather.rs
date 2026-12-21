@@ -51,6 +51,12 @@ pub trait FeatherApp {
         Ok(())
     }
 
+    /// Called when a key `on_key_pressed` was called for is let go; also, for every key still
+    /// down, when the window loses the focus (the key may be let go in another window).
+    fn on_key_released(&mut self, _key: KeyCode) -> Result<()> {
+        Ok(())
+    }
+
     /// Called with the size of the window's drawing area in pixels: once before the first
     /// frame, whenever it changes (not while the window is minimized), and after the engine
     /// resumes from `Suspended` (Android: back from the background).

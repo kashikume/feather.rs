@@ -6,9 +6,15 @@
 //! vehicles' interiors, `W` the rooms behind the buildings' windows, `M` MSAA (from the next
 //! start), `B` start or stop a run. On a touch screen a long press opens a menu with the same;
 //! a tap switches cameras, as in demo 15.
+//!
+//! A fifth camera, `Free`, after `Above` (or `F`, and `F` again back), is flown by the user
+//! (`free_camera.rs`): while it is active `W` `A` `S` `D` `Q` `E` move it (the settings are then
+//! in the menu), dragging turns it, the wheel or a pinch flies it forward and back. The runs
+//! don't use it.
 
 mod bench;
 mod extras;
+mod free_camera;
 mod overlay;
 
 use std::collections::VecDeque;
@@ -19,14 +25,15 @@ use serde::{Deserialize, Serialize};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
-use feather::featherapp::FrameStats;
+use feather::featherapp::{FrameStats, Zoom, ZoomPhase};
 use feather::scene::Scene;
 
-use super::demo_015_city::{CityAssetsDemo, CityOptions, View, SHADOW_MAP_SIZE};
+use super::demo_015_city::{CityAssetsDemo, CityOptions, View, PITCH, SHADOW_MAP_SIZE};
 use super::random::Random;
 use super::testapp::{Demo, DemoAction, DemoContext};
 use bench::{LoadTimes, Phase, Report, Run, Sample, ViewResult};
 use extras::Extras;
+use free_camera::FreeCamera;
 use overlay::{MenuItem, Overlay};
 
 /// The seed of the city's random placement: every run builds the same city.
@@ -87,6 +94,7 @@ impl Level {
             interiors,
             rooms,
             behaviours: extras,
+            free_camera: true,
         }
     }
 }
@@ -215,6 +223,11 @@ pub struct CityBenchmarkDemo {
     recent: VecDeque<f32>,
     window: (u32, u32),
     press: Option<Press>,
+    /// The free camera, while it is the active one, the camera before it (for `F`), and where
+    /// a drag turning it was last.
+    free: Option<FreeCamera>,
+    before_free: View,
+    drag: Option<(f32, f32)>,
     actions: Vec<DemoAction>,
     /// The demo scene's node count, from the last frame's stats.
     nodes: usize,
@@ -281,6 +294,9 @@ impl CityBenchmarkDemo {
             recent: VecDeque::new(),
             window: (0, 0),
             press: None,
+            free: None,
+            before_free: View::Street,
+            drag: None,
             actions: Vec::new(),
             nodes: 0,
         };
@@ -304,6 +320,35 @@ impl CityBenchmarkDemo {
             on_off(self.settings.rooms),
             self.msaa
         )
+    }
+
+    /// The free camera's state made or dropped as the city's camera is `Free` or not.
+    fn sync_free(&mut self) {
+        match (self.city.view() == View::Free, self.free.is_some()) {
+            (true, false) => {
+                let (eye, target) = self.city.camera_view(View::Free);
+                let half = self.city.blocks() as f32 * PITCH / 2.0;
+                self.free = Some(FreeCamera::new(eye, target, half));
+            }
+            (false, true) => self.free = None,
+            _ => {}
+        }
+    }
+
+    /// `F`: to the free camera, or back to the camera before it; not during a run.
+    fn toggle_free(&mut self) -> Result<()> {
+        if self.run.is_some() {
+            return Ok(());
+        }
+        if self.city.view() == View::Free {
+            self.city.show_view(self.before_free)?;
+        } else {
+            self.before_free = self.city.view();
+            self.city.show_view(View::Free)?;
+        }
+        self.sync_free();
+        self.update_overlay();
+        Ok(())
     }
 
     /// Changes the settings: those the city is built with recreate the demo, the others apply
@@ -505,8 +550,15 @@ impl CityBenchmarkDemo {
             }
             None => {}
         }
+        let free = self.city.view() == View::Free;
         lines.push(if cfg!(target_os = "android") {
-            "Hold: menu   Tap: next camera".to_string()
+            match free {
+                true => "Drag: look   Pinch: fly   Hold: menu   Tap: next camera".to_string(),
+                false => "Hold: menu   Tap: next camera".to_string(),
+            }
+        } else if free {
+            "WASD move  Q/E down/up  Shift fast  Drag: look  Wheel: fly  F back  Hold: menu"
+                .to_string()
         } else {
             "L load  S shadows  C culling  X extras  I interiors  W rooms  M MSAA  B run  Hold: menu"
                 .to_string()
@@ -625,10 +677,17 @@ impl Demo for CityBenchmarkDemo {
             self.clock += wall_step;
         }
 
+        // A run shows its cameras: not the free one.
+        self.sync_free();
         let update_start = Instant::now();
         self.city.update(self.clock)?;
         if let Some(extras) = &mut self.extras {
             extras.update(self.city.scene(), self.clock)?;
+        }
+        if let Some(free) = &mut self.free {
+            free.update(wall_step);
+            let (eye, target) = free.view();
+            self.city.set_free_view(eye, target);
         }
         let update = update_start.elapsed().as_secs_f32();
         if let Some(run) = &mut self.run {
@@ -672,7 +731,13 @@ impl Demo for CityBenchmarkDemo {
     }
 
     fn on_key_pressed(&mut self, key: KeyCode) -> Result<()> {
+        if let Some(free) = &mut self.free {
+            if free.key(key, true) {
+                return Ok(());
+            }
+        }
         match key {
+            KeyCode::KeyF => self.toggle_free()?,
             KeyCode::KeyL => self.change(|s| s.level = s.level.next()),
             KeyCode::KeyS => self.change(|s| s.shadows = s.shadows.next()),
             KeyCode::KeyC => self.change(|s| s.culling = !s.culling),
@@ -686,8 +751,32 @@ impl Demo for CityBenchmarkDemo {
         Ok(())
     }
 
+    fn on_key_released(&mut self, key: KeyCode) -> Result<()> {
+        if let Some(free) = &mut self.free {
+            free.key(key, false);
+        }
+        Ok(())
+    }
+
+    /// The wheel or a pinch flies the free camera.
+    fn on_zoom(&mut self, zoom: Zoom) -> Result<()> {
+        if let Some(free) = &mut self.free {
+            if zoom.phase == ZoomPhase::Changed {
+                free.zoom(zoom.factor);
+            }
+        }
+        Ok(())
+    }
+
     fn on_mouse_moved(&mut self, x: f32, y: f32) -> Result<()> {
         self.overlay.mouse_move(x, y)?;
+        if let (Some(free), Some((lx, ly))) = (&mut self.free, self.drag) {
+            let side = self.window.0.min(self.window.1).max(1) as f32;
+            free.drag(x - lx, y - ly, side);
+        }
+        if self.drag.is_some() {
+            self.drag = Some((x, y));
+        }
         let slop = TAP_SLOP * self.window.0.min(self.window.1).max(1) as f32;
         if let Some(press) = &self.press {
             if (x - press.x).hypot(y - press.y) > slop {
@@ -699,6 +788,7 @@ impl Demo for CityBenchmarkDemo {
 
     fn on_mouse_left(&mut self) -> Result<()> {
         self.press = None;
+        self.drag = None;
         self.overlay.mouse_left()
     }
 
@@ -730,14 +820,21 @@ impl Demo for CityBenchmarkDemo {
                 y,
                 time: self.last_time.unwrap_or(0.0),
             });
-        } else if self.press.take().is_some() && self.run.is_none() {
-            self.city.next_view()?;
+            self.drag = Some((x, y));
+        } else {
+            self.drag = None;
+            if self.press.take().is_some() && self.run.is_none() {
+                self.city.next_view()?;
+                self.sync_free();
+                self.update_overlay();
+            }
         }
         Ok(())
     }
 
     fn on_mouse_cancelled(&mut self) -> Result<()> {
         self.press = None;
+        self.drag = None;
         self.overlay.mouse_cancel()?;
         Ok(())
     }

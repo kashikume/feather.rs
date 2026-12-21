@@ -1160,6 +1160,7 @@ impl App {
             engine: None,
             minimized: false,
             cursor: (0.0, 0.0),
+            keys_down: Vec::new(),
             touch: TouchAsMouse::default(),
             wheel_zoom: WheelZoom::default(),
             error: None,
@@ -1187,6 +1188,8 @@ struct Runner {
     touch: TouchAsMouse,
     /// The mouse wheel as zoom gestures.
     wheel_zoom: WheelZoom,
+    /// The keys the app was told are down (`on_key_pressed`) and not yet let go.
+    keys_down: Vec<KeyCode>,
     /// The first error that ended the loop.
     error: Option<anyhow::Error>,
 }
@@ -1371,10 +1374,39 @@ impl Runner {
                     },
                 ..
             } => {
+                if !self.keys_down.contains(&key) {
+                    self.keys_down.push(key);
+                }
                 if let Err(e) = engine.data.app.on_key_pressed(key) {
                     log::error!("Handling key {key:?} failed: {e:#}");
                 }
                 engine.apply_window_title(window);
+            }
+            // And their releases, of the keys it was told are down.
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(key),
+                        state: ElementState::Released,
+                        ..
+                    },
+                ..
+            } => {
+                if let Some(k) = self.keys_down.iter().position(|&down| down == key) {
+                    self.keys_down.remove(k);
+                    if let Err(e) = engine.data.app.on_key_released(key) {
+                        log::error!("Handling the release of key {key:?} failed: {e:#}");
+                    }
+                    engine.apply_window_title(window);
+                }
+            }
+            // Keys let go in another window: released for the app when the focus goes.
+            WindowEvent::Focused(false) => {
+                for key in std::mem::take(&mut self.keys_down) {
+                    if let Err(e) = engine.data.app.on_key_released(key) {
+                        log::error!("Handling the release of key {key:?} failed: {e:#}");
+                    }
+                }
             }
             // Leave the loop; the engine is destroyed in `exiting`.
             WindowEvent::CloseRequested => event_loop.exit(),

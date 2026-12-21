@@ -110,6 +110,10 @@ pub trait Demo {
     fn on_key_pressed(&mut self, _key: KeyCode) -> Result<()> {
         Ok(())
     }
+    /// A key passed to `on_key_pressed` let go (`FeatherApp::on_key_released`).
+    fn on_key_released(&mut self, _key: KeyCode) -> Result<()> {
+        Ok(())
+    }
     /// What the engine drew in the last frame (`FeatherApp::on_frame_stats`).
     fn on_frame_stats(&mut self, _stats: &FrameStats) {}
 
@@ -405,6 +409,17 @@ impl FeatherApp for TestApp {
                 Ok(())
             }
         }
+    }
+
+    fn on_key_released(&mut self, key: KeyCode) -> Result<()> {
+        // The app's own keys aren't the demo's.
+        if matches!(key, KeyCode::ArrowRight | KeyCode::ArrowLeft | KeyCode::KeyH) {
+            return Ok(());
+        }
+        self.demo.on_key_released(key)?;
+        self.handle_demo_actions()?;
+        self.update_title();
+        Ok(())
     }
 
     fn on_resized(&mut self, width: u32, height: u32) -> Result<()> {
@@ -1927,6 +1942,90 @@ mod tests {
     }
 
     #[test]
+    fn city_benchmark_free_camera_is_flown_by_the_user() {
+        use cgmath::InnerSpace;
+        use feather::featherapp::{Zoom, ZoomPhase};
+        use feather::math::Point3;
+        let mut demo = city_benchmark(serde_json::json!({"level": "light", "extras": false}));
+        demo.on_resized(1000, 800).unwrap();
+        let eye = |demo: &mut CityBenchmarkDemo| -> Point3 {
+            demo.scene().active_camera().unwrap().get_eye_position()
+        };
+        let forward = |demo: &mut CityBenchmarkDemo| {
+            let camera = demo.scene().active_camera().unwrap();
+            (camera.get_target_position() - camera.get_eye_position()).normalize()
+        };
+        let mut time = 0.0;
+        let mut run = |demo: &mut CityBenchmarkDemo, seconds: f32| {
+            for _ in 0..(seconds * 20.0) as usize {
+                time += 0.05;
+                demo.update(time).unwrap();
+            }
+        };
+        run(&mut demo, 0.5);
+        let settings = demo.settings();
+        // `F`: the free camera, where the street camera was.
+        let street = eye(&mut demo);
+        demo.on_key_pressed(KeyCode::KeyF).unwrap();
+        assert_eq!(demo.caption(), Some("Free"));
+        assert!((eye(&mut demo) - street).magnitude() < 0.01);
+        // Holding `W` a second flies it about 8 m where it looks; `W` doesn't switch the rooms.
+        let (start, ahead) = (eye(&mut demo), forward(&mut demo));
+        demo.on_key_pressed(KeyCode::KeyW).unwrap();
+        run(&mut demo, 1.0);
+        demo.on_key_released(KeyCode::KeyW).unwrap();
+        let flown = eye(&mut demo) - start;
+        assert!((6.5..8.5).contains(&flown.dot(ahead)), "{flown:?}");
+        assert_eq!(demo.settings(), settings);
+        assert!(demo.take_actions().is_empty());
+        // Let go, it stops.
+        run(&mut demo, 0.5);
+        let stopped = eye(&mut demo);
+        run(&mut demo, 0.5);
+        assert!((eye(&mut demo) - stopped).magnitude() < 0.01);
+        // Dragging turns it, and isn't a tap.
+        let before = forward(&mut demo);
+        demo.on_mouse_button(MouseButton::Left, true, 400.0, 400.0).unwrap();
+        demo.on_mouse_moved(500.0, 400.0).unwrap();
+        demo.on_mouse_button(MouseButton::Left, false, 500.0, 400.0).unwrap();
+        run(&mut demo, 0.1);
+        assert_eq!(demo.caption(), Some("Free"));
+        let after = forward(&mut demo);
+        // An eighth of the window's shorter side (800 px) to the right: 22.5 degrees right.
+        let yaw = |v: feather::math::Vec3| v.y.atan2(v.x).to_degrees();
+        let turned = (yaw(after) - yaw(before) + 540.0).rem_euclid(360.0) - 180.0;
+        assert!((-23.0..-22.0).contains(&turned), "{turned}");
+        // Dragging down looks down.
+        let level = forward(&mut demo).z;
+        demo.on_mouse_button(MouseButton::Left, true, 400.0, 400.0).unwrap();
+        demo.on_mouse_moved(400.0, 500.0).unwrap();
+        demo.on_mouse_button(MouseButton::Left, false, 400.0, 500.0).unwrap();
+        run(&mut demo, 0.1);
+        assert!(forward(&mut demo).z < level - 0.2);
+        // The wheel flies it forward.
+        let start = eye(&mut demo);
+        demo.on_zoom(Zoom::new(ZoomPhase::Changed, 1.25, 0.0, 0.0)).unwrap();
+        run(&mut demo, 1.0);
+        assert!(((eye(&mut demo) - start).magnitude() - 1.25f32.ln() * 25.0).abs() < 0.2);
+        // Never below eye height.
+        demo.on_key_pressed(KeyCode::KeyQ).unwrap();
+        run(&mut demo, 3.0);
+        demo.on_key_released(KeyCode::KeyQ).unwrap();
+        assert!((eye(&mut demo).z - 1.6).abs() < 1e-3);
+        // `F` again: back to the street camera; then a tap goes through the cameras to it.
+        demo.on_key_pressed(KeyCode::KeyF).unwrap();
+        assert_eq!(demo.caption(), Some("Street"));
+        for name in ["Crossroads", "Chase", "Above", "Free", "Street"] {
+            demo.on_mouse_button(MouseButton::Left, true, 300.0, 300.0).unwrap();
+            demo.on_mouse_button(MouseButton::Left, false, 300.0, 300.0).unwrap();
+            assert_eq!(demo.caption(), Some(name));
+        }
+        // Outside the free camera, `W` switches the rooms again.
+        demo.on_key_pressed(KeyCode::KeyW).unwrap();
+        assert_ne!(demo.settings(), settings);
+    }
+
+    #[test]
     fn city_benchmark_starts_as_demo_15_with_extras() {
         let mut demo = city_benchmark(serde_json::json!({}));
         assert_eq!(demo.scene_count(), 2);
@@ -2183,6 +2282,7 @@ mod tests {
             interiors: false,
             rooms: false,
             behaviours: false,
+            free_camera: false,
         };
         let mut demo =
             CityAssetsDemo::with_options(&SourceAssets, Random::from_seed(1), options).unwrap();

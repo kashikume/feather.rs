@@ -91,6 +91,8 @@ pub struct CityOptions {
     /// buildings' side of the sidewalk (where demo 26's extras put people standing and
     /// talking).
     pub behaviours: bool,
+    /// A fifth camera, `Free`, after `Above` (`View::Free`): flown by demo 26.
+    pub free_camera: bool,
 }
 
 impl Default for CityOptions {
@@ -103,6 +105,7 @@ impl Default for CityOptions {
             interiors: false,
             rooms: false,
             behaviours: false,
+            free_camera: false,
         }
     }
 }
@@ -262,7 +265,7 @@ pub struct CityAssetsDemo {
     /// The shopkeepers in the shops (`CityOptions::rooms`).
     shopkeepers: usize,
     /// The cameras, in `View` order (named as the views in the scene file).
-    cameras: [usize; View::ALL.len()],
+    cameras: [usize; View::COUNT],
     /// What the active camera shows.
     view: View,
     /// The car the `Chase` camera follows (an index into `traffic.cars`).
@@ -292,10 +295,15 @@ pub(super) enum View {
     Chase,
     /// Circling high over the city.
     Above,
+    /// Where the user flies it (demo 26, `CityOptions::free_camera`): not moved by the city.
+    Free,
 }
 
 impl View {
+    /// The cameras that move by themselves, in the scene file (`Free` is made in code).
     pub(super) const ALL: [View; 4] = [View::Street, View::Crossroads, View::Chase, View::Above];
+    /// All the cameras.
+    const COUNT: usize = 5;
 
     /// Also the camera's name in the scene file.
     pub(super) fn name(self) -> &'static str {
@@ -304,11 +312,17 @@ impl View {
             View::Crossroads => "Crossroads",
             View::Chase => "Chase",
             View::Above => "Above",
+            View::Free => "Free",
         }
     }
 
-    fn next(self) -> View {
-        View::ALL[(self as usize + 1) % View::ALL.len()]
+    /// The next camera of `ALL`, or `Free` after the last with `free` (and `Street` after it).
+    fn next(self, free: bool) -> View {
+        match self {
+            View::Above if free => View::Free,
+            View::Free => View::Street,
+            _ => View::ALL[(self as usize + 1) % View::ALL.len()],
+        }
     }
 }
 
@@ -399,12 +413,15 @@ impl CityAssetsDemo {
         };
         let city = find("node `City`", scene.find_node("City"))?;
         let sky = find("node `Sky`", scene.find_node("Sky"))?;
-        let mut cameras = [0; View::ALL.len()];
+        let mut cameras = [0; View::COUNT];
         for (camera, view) in cameras.iter_mut().zip(View::ALL) {
             *camera = scene
                 .find_camera(view.name())
                 .ok_or_else(|| anyhow!("the scene has no camera `{}`", view.name()))?;
         }
+        // The free camera: as the street one, placed by whoever flies it.
+        let street_camera = scene.get_camera(cameras[View::Street as usize]).unwrap().clone();
+        cameras[View::Free as usize] = scene.add_camera(street_camera);
         scene.set_active_camera(cameras[View::Street as usize])?;
         let statics = find("node `Static`", scene.find_node("Static"))?;
         if tiles > 1 {
@@ -964,11 +981,16 @@ impl CityAssetsDemo {
 
     /// Switches to the next camera; the `Chase` camera follows another car each time.
     pub(super) fn next_view(&mut self) -> Result<()> {
-        self.show_view(self.view.next())
+        self.show_view(self.view.next(self.options.free_camera))
     }
 
     /// Switches to camera `view`; the `Chase` camera follows another car each time.
     pub(super) fn show_view(&mut self, view: View) -> Result<()> {
+        if view == View::Free && self.view != View::Free {
+            // It starts where the camera before it is, looking where it looks.
+            let (eye, target) = self.camera_view(self.view);
+            self.set_view(View::Free, eye, target);
+        }
         self.view = view;
         if self.view == View::Chase {
             self.chased = self.pick_chased(self.chased);
@@ -986,6 +1008,27 @@ impl CityAssetsDemo {
 impl CityAssetsDemo {
     pub(super) fn options(&self) -> CityOptions {
         self.options
+    }
+
+    /// Where camera `view` is and what it looks at.
+    pub(super) fn camera_view(&self, view: View) -> (Point3, Point3) {
+        let camera = self.scene.get_camera(self.cameras[view as usize]).unwrap();
+        (camera.get_eye_position(), camera.get_target_position())
+    }
+
+    /// Puts the `Free` camera at `eye` looking at `target`; the sky and the shadows follow it
+    /// when it is the active camera.
+    pub(super) fn set_free_view(&mut self, eye: Point3, target: Point3) {
+        self.set_view(View::Free, eye, target);
+        if self.view == View::Free {
+            let scale = self.options.tiles as f32;
+            follow_active_camera(
+                &mut self.scene,
+                self.sky,
+                SKY_RADIUS * scale,
+                self.shadow_map_size,
+            );
+        }
     }
 
     /// Blocks along each side of the whole city.
