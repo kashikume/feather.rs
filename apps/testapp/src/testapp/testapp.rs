@@ -2764,6 +2764,7 @@ mod tests {
             draw_calls: draws,
             culled: 205,
             shadow_draws: 40,
+            shadow_draw_calls: 40,
             nodes,
             meshes: 170,
             mesh_buffers: 1,

@@ -1,30 +1,49 @@
 //! The shadow pass on the GPU: drawing shadow casters from a scene's shadow light into its
 //! shadow map, before the frame's main render pass. See `shadow` for how shaders use it.
 
+use std::collections::HashMap;
+
 use anyhow::{anyhow, Result};
 use vulkanalia::bytecode::Bytecode;
 use vulkanalia::prelude::v1_0::*;
 
 use super::images::{create_image, create_image_view};
 use super::math::Mat4;
+use super::shaderlayout::MAX_INSTANCES_PER_DRAW;
+use super::uniformdata::UniformArena;
 use super::vertex::Vertex;
 
 /// The shadow pass's vertex shader (`shaders/shadow.vert`).
 const SHADOW_VERT: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/engine_shaders/shadow.vert.spv"));
 
-/// Size of the shadow pass's push constants: the light's matrix and the caster's model matrix.
-const PUSH_CONSTANTS_SIZE: u32 = 2 * 64;
+/// Size of the shadow pass's push constants: the light's matrix.
+const PUSH_CONSTANTS_SIZE: u32 = 64;
+
+/// Bytes of one caster's model matrix in the frame's buffer.
+const MODEL_SIZE: usize = 64;
+
+/// Bytes the model matrices' descriptor covers from a draw's offset.
+const MODELS_RANGE: usize = MODEL_SIZE * MAX_INSTANCES_PER_DRAW as usize;
+
+/// Most swapchain images the shadow pass has descriptor sets for.
+const MAX_FRAME_SETS: u32 = 16;
 
 /// What every shadow pass uses: the depth format, the render pass, the depth-only pipeline and
 /// the sampler shaders read shadow maps with. Independent of the swapchain.
 pub struct ShadowRenderer {
     pub format: vk::Format,
     pub render_pass: vk::RenderPass,
+    /// One storage buffer, dynamic: the casters' model matrices in the frame's buffer.
+    set_layout: vk::DescriptorSetLayout,
     pub layout: vk::PipelineLayout,
     pub pipeline: vk::Pipeline,
     /// Nearest filtering, and a white border: places outside the map are lit.
     pub sampler: vk::Sampler,
+    descriptor_pool: vk::DescriptorPool,
+    /// The descriptor set of each swapchain image, and the id of the frame buffer it points
+    /// at (`FrameUniformBuffer::id`).
+    sets: HashMap<usize, (vk::DescriptorSet, u64)>,
 }
 
 impl ShadowRenderer {
@@ -38,9 +57,12 @@ impl ShadowRenderer {
         let mut renderer = Self {
             format,
             render_pass: vk::RenderPass::null(),
+            set_layout: vk::DescriptorSetLayout::null(),
             layout: vk::PipelineLayout::null(),
             pipeline: vk::Pipeline::null(),
             sampler: vk::Sampler::null(),
+            descriptor_pool: vk::DescriptorPool::null(),
+            sets: HashMap::new(),
         };
         if let Err(e) = renderer.create_objects(device, cache) {
             renderer.destroy(device);
@@ -57,8 +79,27 @@ impl ShadowRenderer {
             .offset(0)
             .size(PUSH_CONSTANTS_SIZE)
             .build()];
-        let info = vk::PipelineLayoutCreateInfo::builder().push_constant_ranges(ranges);
+        let bindings = &[vk::DescriptorSetLayoutBinding::builder()
+            .binding(0)
+            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER_DYNAMIC)
+            .descriptor_count(1)
+            .stage_flags(vk::ShaderStageFlags::VERTEX)
+            .build()];
+        let info = vk::DescriptorSetLayoutCreateInfo::builder().bindings(bindings);
+        self.set_layout = device.create_descriptor_set_layout(&info, None)?;
+        let set_layouts = &[self.set_layout];
+        let info = vk::PipelineLayoutCreateInfo::builder()
+            .set_layouts(set_layouts)
+            .push_constant_ranges(ranges);
         self.layout = device.create_pipeline_layout(&info, None)?;
+        let sizes = &[vk::DescriptorPoolSize::builder()
+            .type_(vk::DescriptorType::STORAGE_BUFFER_DYNAMIC)
+            .descriptor_count(MAX_FRAME_SETS)
+            .build()];
+        let info = vk::DescriptorPoolCreateInfo::builder()
+            .pool_sizes(sizes)
+            .max_sets(MAX_FRAME_SETS);
+        self.descriptor_pool = device.create_descriptor_pool(&info, None)?;
         self.pipeline = create_shadow_pipeline(device, self.render_pass, self.layout, cache)?;
 
         let info = vk::SamplerCreateInfo::builder()
@@ -76,7 +117,53 @@ impl ShadowRenderer {
         Ok(())
     }
 
+    /// The descriptor set of swapchain image `image`, pointing at `buffer` (the frame's
+    /// buffer, whose `id` tells it apart): created on first use, rewritten when the buffer was
+    /// replaced. The image's previous frame must be finished.
+    pub unsafe fn descriptor_set(
+        &mut self,
+        device: &Device,
+        image: usize,
+        buffer: vk::Buffer,
+        id: u64,
+    ) -> Result<vk::DescriptorSet> {
+        let set = match self.sets.get(&image) {
+            Some(&(set, written)) if written == id => return Ok(set),
+            Some(&(set, _)) => set,
+            None => {
+                anyhow::ensure!(
+                    self.sets.len() < MAX_FRAME_SETS as usize,
+                    "the shadow pass supports at most {MAX_FRAME_SETS} swapchain images"
+                );
+                let layouts = &[self.set_layout];
+                let info = vk::DescriptorSetAllocateInfo::builder()
+                    .descriptor_pool(self.descriptor_pool)
+                    .set_layouts(layouts);
+                device.allocate_descriptor_sets(&info)?[0]
+            }
+        };
+        let buffer_info = &[vk::DescriptorBufferInfo::builder()
+            .buffer(buffer)
+            .offset(0)
+            .range(MODELS_RANGE as u64)
+            .build()];
+        let write = vk::WriteDescriptorSet::builder()
+            .dst_set(set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER_DYNAMIC)
+            .buffer_info(buffer_info);
+        device.update_descriptor_sets(&[write], &[] as &[vk::CopyDescriptorSet]);
+        self.sets.insert(image, (set, id));
+        Ok(set)
+    }
+
     pub unsafe fn destroy(&self, device: &Device) {
+        if self.descriptor_pool != vk::DescriptorPool::null() {
+            device.destroy_descriptor_pool(self.descriptor_pool, None);
+        }
+        if self.set_layout != vk::DescriptorSetLayout::null() {
+            device.destroy_descriptor_set_layout(self.set_layout, None);
+        }
         if self.sampler != vk::Sampler::null() {
             device.destroy_sampler(self.sampler, None);
         }
@@ -301,14 +388,30 @@ impl ShadowMap {
     }
 }
 
-/// One shadow caster to draw.
-pub struct ShadowDraw {
+/// One shadow caster: its model matrix and its mesh range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowCaster {
     pub model: Mat4,
+    pub mesh: ShadowMesh,
+}
+
+/// What a shadow draw draws: casters with the same one are drawn together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ShadowMesh {
     pub vertex_buffer: vk::Buffer,
     pub index_buffer: vk::Buffer,
     pub first_index: u32,
     pub index_count: u32,
     pub vertex_offset: i32,
+}
+
+/// One draw call of the shadow pass: `instance_count` casters with the same mesh, whose model
+/// matrices start at `models_offset` in the frame's buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShadowDraw {
+    pub mesh: ShadowMesh,
+    pub models_offset: u32,
+    pub instance_count: u32,
 }
 
 /// The shadow pass of one scene.
@@ -317,6 +420,56 @@ pub struct ShadowPass {
     pub size: u32,
     pub light: Mat4,
     pub draws: Vec<ShadowDraw>,
+    /// Points at the frame's buffer; filled in once it is ready.
+    pub descriptor_set: vk::DescriptorSet,
+}
+
+/// Turns `casters` into the shadow pass's draws, writing their model matrices into `arena`.
+/// With `instancing`, casters with the same mesh are drawn together (in any order: the pass
+/// only writes depth), up to `MAX_INSTANCES_PER_DRAW` a draw; without it, one draw a caster.
+pub fn shadow_draws(
+    mut casters: Vec<ShadowCaster>,
+    instancing: bool,
+    arena: &mut UniformArena,
+) -> Vec<ShadowDraw> {
+    if instancing {
+        casters.sort_unstable_by_key(|c| {
+            let m = &c.mesh;
+            (
+                m.vertex_buffer.as_raw(),
+                m.index_buffer.as_raw(),
+                m.first_index,
+                m.index_count,
+                m.vertex_offset,
+            )
+        });
+    }
+    let mut draws = Vec::new();
+    let mut start = 0;
+    while start < casters.len() {
+        let mesh = casters[start].mesh;
+        let mut end = start + 1;
+        while instancing
+            && end < casters.len()
+            && casters[end].mesh == mesh
+            && end - start < MAX_INSTANCES_PER_DRAW as usize
+        {
+            end += 1;
+        }
+        let size = (end - start) * MODEL_SIZE;
+        let offset = arena.alloc_instances(size, MODELS_RANGE);
+        let bytes = arena.bytes_mut(offset, size);
+        for (chunk, caster) in bytes.chunks_exact_mut(MODEL_SIZE).zip(&casters[start..end]) {
+            write_matrix(chunk, &caster.model);
+        }
+        draws.push(ShadowDraw {
+            mesh,
+            models_offset: offset as u32,
+            instance_count: (end - start) as u32,
+        });
+        start = end;
+    }
+    draws
 }
 
 /// Records `pass` into `command_buffer`, outside any render pass.
@@ -361,33 +514,41 @@ pub unsafe fn record_shadow_pass(
     device.cmd_set_scissor(command_buffer, 0, &[render_area]);
 
     let mut push_constants = [0u8; PUSH_CONSTANTS_SIZE as usize];
-    write_matrix(&mut push_constants[..64], &pass.light);
+    write_matrix(&mut push_constants, &pass.light);
+    device.cmd_push_constants(
+        command_buffer,
+        renderer.layout,
+        vk::ShaderStageFlags::VERTEX,
+        0,
+        &push_constants,
+    );
     let mut bound_buffers = None;
     for draw in &pass.draws {
-        write_matrix(&mut push_constants[64..], &draw.model);
-        device.cmd_push_constants(
+        device.cmd_bind_descriptor_sets(
             command_buffer,
+            vk::PipelineBindPoint::GRAPHICS,
             renderer.layout,
-            vk::ShaderStageFlags::VERTEX,
             0,
-            &push_constants,
+            &[pass.descriptor_set],
+            &[draw.models_offset],
         );
-        if bound_buffers != Some((draw.vertex_buffer, draw.index_buffer)) {
-            device.cmd_bind_vertex_buffers(command_buffer, 0, &[draw.vertex_buffer], &[0]);
+        let mesh = &draw.mesh;
+        if bound_buffers != Some((mesh.vertex_buffer, mesh.index_buffer)) {
+            device.cmd_bind_vertex_buffers(command_buffer, 0, &[mesh.vertex_buffer], &[0]);
             device.cmd_bind_index_buffer(
                 command_buffer,
-                draw.index_buffer,
+                mesh.index_buffer,
                 0,
                 vk::IndexType::UINT32,
             );
-            bound_buffers = Some((draw.vertex_buffer, draw.index_buffer));
+            bound_buffers = Some((mesh.vertex_buffer, mesh.index_buffer));
         }
         device.cmd_draw_indexed(
             command_buffer,
-            draw.index_count,
-            1,
-            draw.first_index,
-            draw.vertex_offset,
+            mesh.index_count,
+            draw.instance_count,
+            mesh.first_index,
+            mesh.vertex_offset,
             0,
         );
     }
@@ -410,6 +571,68 @@ mod tests {
     #[test]
     fn the_shadow_shader_is_valid_spirv() {
         assert!(Bytecode::new(SHADOW_VERT).is_ok());
+    }
+
+    fn caster(x: f32, first_index: u32) -> ShadowCaster {
+        ShadowCaster {
+            model: Mat4::from_translation(crate::math::Vec3::new(x, 0.0, 0.0)),
+            mesh: ShadowMesh {
+                vertex_buffer: vk::Buffer::null(),
+                index_buffer: vk::Buffer::null(),
+                first_index,
+                index_count: 6,
+                vertex_offset: 0,
+            },
+        }
+    }
+
+    fn model_x(arena: &UniformArena, offset: usize) -> f32 {
+        // The translation's x is the 13th float of the matrix.
+        let at = offset + 12 * 4;
+        f32::from_ne_bytes(arena.bytes()[at..at + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn casters_with_the_same_mesh_are_drawn_together() {
+        let casters = vec![caster(1.0, 0), caster(2.0, 6), caster(3.0, 0), caster(4.0, 0)];
+        let mut arena = UniformArena::new(256);
+        let draws = shadow_draws(casters.clone(), true, &mut arena);
+        assert_eq!(draws.len(), 2);
+        assert_eq!(
+            draws.iter().map(|d| (d.mesh.first_index, d.instance_count)).collect::<Vec<_>>(),
+            [(0, 3), (6, 1)]
+        );
+        // Each draw's model matrices one after the other, at aligned offsets.
+        assert_eq!(draws[0].models_offset, 0);
+        assert_eq!(draws[1].models_offset, 256);
+        let mut first: Vec<f32> = (0..3).map(|i| model_x(&arena, i * 64)).collect();
+        first.sort_by(f32::total_cmp);
+        assert_eq!(first, [1.0, 3.0, 4.0]);
+        assert_eq!(model_x(&arena, 256), 2.0);
+        assert_eq!(arena.required_size(), 256 + MODELS_RANGE);
+
+        // Without instancing: one draw a caster, in their order.
+        let mut arena = UniformArena::new(256);
+        let draws = shadow_draws(casters, false, &mut arena);
+        assert_eq!(draws.len(), 4);
+        assert!(draws.iter().all(|d| d.instance_count == 1));
+        let xs: Vec<f32> = draws
+            .iter()
+            .map(|d| model_x(&arena, d.models_offset as usize))
+            .collect();
+        assert_eq!(xs, [1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn a_draw_takes_at_most_max_instances() {
+        let n = MAX_INSTANCES_PER_DRAW as usize + 5;
+        let casters = (0..n).map(|i| caster(i as f32, 0)).collect();
+        let mut arena = UniformArena::new(64);
+        let draws = shadow_draws(casters, true, &mut arena);
+        assert_eq!(
+            draws.iter().map(|d| d.instance_count).collect::<Vec<_>>(),
+            [MAX_INSTANCES_PER_DRAW, 5]
+        );
     }
 
     #[test]

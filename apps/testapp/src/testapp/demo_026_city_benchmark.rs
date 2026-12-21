@@ -736,6 +736,7 @@ impl Demo for CityBenchmarkDemo {
                 sample.draw_calls = scene.draw_calls;
                 sample.culled = scene.culled;
                 sample.shadow_draws = scene.shadow_draws;
+                sample.shadow_draw_calls = scene.shadow_draw_calls;
                 sample.binds = stats.binds;
                 sample.timings = stats.timings;
             }

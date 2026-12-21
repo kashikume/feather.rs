@@ -69,7 +69,9 @@ use super::pipeline::{
 use super::queuefamilyindices::QueueFamilyIndices;
 use super::scene::{sort_for_rendering, Culling, Scene};
 use super::scenetexture::{SceneTextureGpu, TexturePass};
-use super::shadowpass::{ShadowDraw, ShadowMap, ShadowPass, ShadowRenderer};
+use super::shadowpass::{
+    shadow_draws, ShadowCaster, ShadowMap, ShadowMesh, ShadowPass, ShadowRenderer,
+};
 use super::surface;
 use super::swapchain::Swapchain;
 use super::syncobjects::create_sync_objects;
@@ -647,22 +649,27 @@ impl App {
                 .filter(|item| item.casts_shadow)
                 .filter_map(|item| {
                     let buffer = gpu.gpu_mesh_buffers.get(&item.mesh_buffer)?;
-                    Some(ShadowDraw {
+                    Some(ShadowCaster {
                         model: item.model,
-                        vertex_buffer: buffer.vertex_buffer,
-                        index_buffer: buffer.index_buffer,
-                        first_index: item.first_index,
-                        index_count: item.index_count,
-                        vertex_offset: item.vertex_offset,
+                        mesh: ShadowMesh {
+                            vertex_buffer: buffer.vertex_buffer,
+                            index_buffer: buffer.index_buffer,
+                            first_index: item.first_index,
+                            index_count: item.index_count,
+                            vertex_offset: item.vertex_offset,
+                        },
                     })
                 })
                 .collect::<Vec<_>>();
             stats.shadow_draws = casters.len();
+            let draws = shadow_draws(casters, instancing, arena);
+            stats.shadow_draw_calls = draws.len();
             shadow_passes.push(ShadowPass {
                 framebuffer: map.framebuffer,
                 size: map.size,
                 light,
-                draws: casters,
+                draws,
+                descriptor_set: vk::DescriptorSet::null(),
             });
         }
         let shadow_view = gpu
@@ -875,6 +882,7 @@ impl App {
         image_index: usize,
         arena: &UniformArena,
         draws: &mut [GpuDraw],
+        shadow_passes: &mut [ShadowPass],
     ) -> Result<()> {
         let needed = arena.required_size() as u64;
         let slot = &mut self.data.frame_uniforms[image_index];
@@ -925,6 +933,15 @@ impl App {
                 buffer.id,
             )?;
             last = Some((draw.scene, draw.pipeline_key, draw.textures, draw.descriptor_sets));
+        }
+        if !shadow_passes.is_empty() {
+            let set = self.data.shadow_renderer.as_mut().unwrap().descriptor_set(
+                &self.device,
+                image_index,
+                buffer.buffer,
+                buffer.id,
+            )?;
+            shadow_passes.iter_mut().for_each(|p| p.descriptor_set = set);
         }
         Ok(())
     }
@@ -1178,7 +1195,12 @@ impl App {
         stats.collect_time = lap();
         stats.timings.pack =
             (stats.collect_time - stats.timings.draw_items - stats.timings.sort).max(0.0);
-        self.upload_uniforms(image_index, &frame.arena, &mut frame.draws)?;
+        self.upload_uniforms(
+            image_index,
+            &frame.arena,
+            &mut frame.draws,
+            &mut frame.shadow_passes,
+        )?;
         stats.timings.upload = lap();
         stats.binds = record_command_buffer(
             &self.device,

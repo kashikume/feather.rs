@@ -293,8 +293,10 @@ pub struct SceneStats {
     /// Nodes left out of the main pass because their mesh is outside the camera's view
     /// (frustum culling, see `bounds`).
     pub culled: usize,
-    /// Draw calls into the scene's shadow map.
+    /// Shadow casters drawn into the scene's shadow map.
     pub shadow_draws: usize,
+    /// Draw calls issued for them: casters with the same mesh are drawn together.
+    pub shadow_draw_calls: usize,
     /// Nodes in the scene (`Scene::nodes`), visible or not.
     pub nodes: usize,
     /// Meshes in the scene (`Scene::meshes`).
@@ -322,6 +324,7 @@ impl SceneStats {
                 draw_calls: a.draw_calls + b.draw_calls,
                 culled: a.culled + b.culled,
                 shadow_draws: a.shadow_draws + b.shadow_draws,
+                shadow_draw_calls: a.shadow_draw_calls + b.shadow_draw_calls,
                 nodes: a.nodes + b.nodes,
                 meshes: a.meshes + b.meshes,
                 mesh_buffers: a.mesh_buffers + b.mesh_buffers,

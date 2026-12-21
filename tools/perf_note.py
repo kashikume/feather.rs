@@ -194,14 +194,17 @@ def main():
         w("")
         calls = all("set_calls" in v for r in reports.values() for v in r["views"])
         draw_calls = all("draw_calls" in v for r in reports.values() for v in r["views"])
+        shadow_calls = all("shadow_draw_calls" in v for r in reports.values() for v in r["views"])
         w("| Level | Camera | city draws |" + (" draw calls |" if draw_calls else "")
+          + (" shadow casters | shadow calls |" if shadow_calls else "")
           + " pipelines | descriptor sets |" + (" set binds issued |" if calls else "") + " mesh buffers |")
-        w("| --- | --- | --- |" + (" --- |" if draw_calls else "") + " --- | --- |" + (" --- |" if calls else "")
-          + " --- |")
+        w("| --- | --- | --- |" + (" --- |" if draw_calls else "") + (" --- | --- |" if shadow_calls else "")
+          + " --- | --- |" + (" --- |" if calls else "") + " --- |")
         for level, r in reports.items():
             for v in r["views"]:
                 w(f"| {level.capitalize()} | {v['view']} | {v['draws']:,.0f} |"
                   + (f" {v['draw_calls']:,.0f} |" if draw_calls else "")
+                  + (f" {v['shadow_draws']:,.0f} | {v['shadow_draw_calls']:,.0f} |" if shadow_calls else "")
                   + f" {fmt(v['pipeline_binds'])} | "
                   f"{v['set_binds']:,.0f} |" + (f" {v['set_calls']:,.0f} |" if calls else "")
                   + f" {v['buffer_binds']:,.0f} |")

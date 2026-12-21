@@ -285,8 +285,13 @@ impl TestHud {
                             } else {
                                 String::new()
                             };
+                            let shadow_calls = if s.shadow_draw_calls < s.shadow_draws {
+                                format!(" ({} calls)", s.shadow_draw_calls)
+                            } else {
+                                String::new()
+                            };
                             let draws = format!(
-                                "{name}: {} draws{calls}  {} culled  {} shadow",
+                                "{name}: {} draws{calls}  {} culled  {} shadow{shadow_calls}",
                                 s.draws, s.culled, s.shadow_draws
                             );
                             let counts = format!(

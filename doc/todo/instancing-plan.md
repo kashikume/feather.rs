@@ -311,3 +311,16 @@ Each step is its own commit, with tests:
     model and colour per instance, the same picture, no validation messages; with the colour
     left in a uniform block the balls are drawn apart and the log names `color`. Demo 26 draws
     as before (no instanced shader yet).
+- **Step 5 done** (2026-12-21).
+  - `shaders/shadow.vert` takes the light's matrix as a push constant and the casters' model
+    matrices from a dynamic storage buffer (`mat4 models[]`, indexed by `gl_InstanceIndex`)
+    in the frame's buffer. `ShadowRenderer` has its set layout, a pool and one descriptor set
+    per swapchain image, rewritten when the frame's buffer is replaced.
+  - `shadow_draws` sorts a scene's casters by mesh range (the pass only writes depth, so the
+    order doesn't matter) and draws each run as one call, up to `MAX_INSTANCES_PER_DRAW`;
+    with `FeatherApp::instancing` off, one call a caster. Every application with shadows
+    gains, with no change to its shaders.
+  - `SceneStats::shadow_draw_calls` counts the calls; the HUD shows "N shadow (K calls)",
+    demo 26's reports and `tools/perf_note.py` have it.
+  - Checked in the debug build with validation on: demo 26 at Light draws its 883 casters in
+    41 calls, demo 16 its 11 balls in 1; shadows as before, with instancing on and off.
