@@ -38,6 +38,14 @@ instanced shadow pass (automatic). Instancing in the main pass needs one documen
 the shader. For scale: demo 26 at Heavy draws 4,947 nodes in 93 groups of the same mesh and
 material.
 
+**Done on Windows** (2026-12-21): all eight steps of the plan. Shaders opt in with an instance
+block (`doc/scene-format.md`, "Instanced shaders"); the shadow pass is instanced for every
+shader; the engine logs a hint for shaders that would gain. Demo 26 against the instanced
+shadow pass alone ([2026-12-21_2349_3d6f6b6](../perf/2026-12-21_2349_3d6f6b6.md)): Light
++3.4 %, Medium +6.0 %, Heavy +14.8 %, Extreme +17.8 % fps; at Extreme 1,021 draw calls for
+18,716 nodes and *pack* 25.97 → 19.50 ms, after removing per-value allocations and linear name
+lookups from uniform packing. Not measured on Android yet (no phone was connected).
+
 ## Pipelines and swapchain
 
 ### 2. Keep pipelines across resizes
@@ -155,6 +163,6 @@ application with no work on its side come first, and demo 26 is one measurement 
 2. Items 2 and 3: pipelines kept across resizes and a pipeline cache matter most for Android
    resume and rotation, and need nothing from applications.
 3. The rest of item 1: the instanced shadow pass (automatic), then main-pass instancing (one
-   documented pattern in the shader).
+   documented pattern in the shader). Done on Windows; Android still to measure.
 4. Items 4–6, small and local, each measured before and after with the timing split.
 5. Item 7 is larger and needs its own design.

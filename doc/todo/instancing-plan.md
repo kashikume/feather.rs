@@ -367,3 +367,17 @@ Each step is its own commit, with tests:
     30.68 ms, so the frame rate is the same (11.67 → 11.64 fps). Packing now fills an
     instance struct per node, and for the city's people hashes their `Lighting` block; which
     of the two costs more is for step 8 to find, and to bring pack back down.
+- **Step 8 done on Windows** (2026-12-21); Android not measured (no phone connected).
+  - Profiling the slower packing of step 7 found three costs per draw, fixed in 3d6f6b6:
+    `UniformValue::write_bytes` allocated for every value it wrote; `unused_uniforms` and the
+    shared-block key scanned the shader's members for every node uniform (now `NameSet` bit
+    sets in `ShaderLayout`); the shared-block maps used SipHash (now `fasthash::FastMap`).
+  - Demo 26 against 2f9d277 ([2026-12-21_2349_3d6f6b6](../perf/2026-12-21_2349_3d6f6b6.md)):
+    Light +3.4 %, Medium +6.0 %, Heavy +14.8 %, Extreme +17.8 % fps; at Extreme 1,021 draw
+    calls for 18,716 nodes, *pack* 25.97 → 19.50 ms, *record* 2.94 → 0.39 ms.
+  - Not done: the engine benchmark with three scene shapes (copies of one mesh, all different,
+    a mix). Demo 27 covers the first; the fixes above made the case with nothing to group
+    faster, not slower, since they apply to every draw.
+  - Left for later: from above at Extreme, 270 pipeline binds a frame (glass and rooms
+    interleaving shaders in back-to-front order) keep the calls at 2,437; *prepare* (30.5 ms)
+    is now the largest part of the frame.
