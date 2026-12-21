@@ -63,6 +63,11 @@ keeps its list of root nodes up to date in `create_root_node`, `disconnect_node`
 **Check**: *prepare* and *draw items* in demo 26 at Heavy and Extreme;
 `text::tests::uniform_benchmark`'s `update_nodes` time.
 
+**Plan**: [hierarchy-traversal-plan.md](hierarchy-traversal-plan.md). Measured first: at Extreme
+uniforms are 80 % of *prepare* (24.5 of 30.8 ms) though only 1 % of the nodes' uniforms change in
+a frame; the walk is 5.8 ms, transforms 0.5 ms. The plan also covers item 2 of
+[text-performance-improvements.md](text-performance-improvements.md).
+
 ### 2. Packing per node
 
 **Problem**: *pack* is 19.5 ms at Extreme on Windows and 45 ms on the phone, about 1 µs per
