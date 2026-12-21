@@ -40,9 +40,10 @@ pub struct AppData {
     pub render_pass_format: vk::Format,
     /// The device's pipeline cache, kept between runs (`pipelinecache.rs`).
     pub pipeline_cache: vk::PipelineCache,
-    /// `minUniformBufferOffsetAlignment` of the device: uniform blocks of a frame start at
+    /// The larger of the device's `minUniformBufferOffsetAlignment` and
+    /// `minStorageBufferOffsetAlignment`: uniform blocks and instance data of a frame start at
     /// multiples of it.
-    pub min_uniform_alignment: u64,
+    pub min_dynamic_alignment: u64,
     // Framebuffers
     pub framebuffers: Vec<vk::Framebuffer>,
     // Command Pool

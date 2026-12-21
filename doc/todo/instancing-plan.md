@@ -271,3 +271,19 @@ Each step is its own commit, with tests:
     change (`BindCounts::descriptor_set_calls`, `set_calls` in demo 26's reports).
   - Measured in [../perf/](../perf/).
 - The other steps are not started.
+- **Step 3 done** (2026-12-21).
+  - Reflection (`shaderlayout.rs`): `ShaderLayout::instances` (`InstanceBlock`) is a `readonly`
+    storage buffer whose only member is a runtime array of structs; its members are found by
+    name like uniform block members (`UniformLocation::Instance`). Anything else in a storage
+    buffer, or a writable one, is refused with a message.
+  - Descriptor: `STORAGE_BUFFER_DYNAMIC`, in the set layouts, pool sizes and writes. Dynamic
+    offsets are in (set, binding) order (`ShaderLayout::instance_offset_index`).
+  - GPU data: the instance data goes into the frame's existing buffer, which is now both a
+    uniform and a storage buffer, instead of a second buffer per image: one growth path, one
+    id for the descriptor sets. Offsets are aligned to the larger of the two offset
+    alignments. The descriptor covers `MAX_INSTANCES_PER_DRAW` (1024) instances from a draw's
+    offset, and the arena keeps the buffer large enough for that (`required_size`).
+  - Until step 4, `pack_draw` writes one instance per draw, so an instanced shader already
+    draws correctly, one node per draw call. Checked by converting demo 16's shader for a
+    run (model and colour per instance, the instance block between two uniform blocks): the
+    same picture, no validation messages; demo 26 unchanged.

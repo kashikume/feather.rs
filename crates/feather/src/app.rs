@@ -154,7 +154,7 @@ impl App {
             render_pass: vk::RenderPass::default(),
             render_pass_format: vk::Format::UNDEFINED,
             pipeline_cache: vk::PipelineCache::null(),
-            min_uniform_alignment: 1,
+            min_dynamic_alignment: 1,
             framebuffers: Vec::new(),
             command_pool: vk::CommandPool::default(),
             color_image: vk::Image::default(),
@@ -181,7 +181,11 @@ impl App {
         let queue_families =
             QueueFamilyIndices::get(&instance, data.surface, data.physical_device)?;
         let properties = instance.get_physical_device_properties(data.physical_device);
-        data.min_uniform_alignment = properties.limits.min_uniform_buffer_offset_alignment;
+        // Both are powers of two: the larger is a multiple of the other.
+        data.min_dynamic_alignment = properties
+            .limits
+            .min_uniform_buffer_offset_alignment
+            .max(properties.limits.min_storage_buffer_offset_alignment);
         let device = create_logical_device(&entry, &instance, &mut data)?;
         data.pipeline_cache = create_pipeline_cache(
             &device,
@@ -391,7 +395,7 @@ impl App {
             shadow_passes: Vec::new(),
             texture_passes: Vec::new(),
             window_draws: 0..0,
-            arena: UniformArena::new(self.data.min_uniform_alignment as usize),
+            arena: UniformArena::new(self.data.min_dynamic_alignment as usize),
         };
         let window_scenes: Vec<u64> = (0..self.data.app.get_num_scenes_to_render())
             .map(|i| self.data.app.get_scene_to_render(i).get_id())
@@ -757,7 +761,7 @@ impl App {
                 pipeline: pipeline.pipeline,
                 pipeline_layout: pipeline.layout,
                 descriptor_sets: DescriptorSets::default(),
-                dynamic_offsets: packed.block_offsets,
+                dynamic_offsets: packed.dynamic_offsets,
                 push_constants: packed.push_constants,
                 push_constant_stages: pipeline.push_constant_stages,
                 vertex_buffer,
@@ -779,7 +783,7 @@ impl App {
         arena: &UniformArena,
         draws: &mut [GpuDraw],
     ) -> Result<()> {
-        let needed = arena.bytes().len() as u64;
+        let needed = arena.required_size() as u64;
         let slot = &mut self.data.frame_uniforms[image_index];
         if slot.as_ref().map_or(true, |b| b.size < needed) {
             let old_handle = slot.as_ref().map(|b| b.buffer);

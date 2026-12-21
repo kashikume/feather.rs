@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use anyhow::{anyhow, bail, Context, Result};
 use spirq::prelude::*;
 use spirq::spirv::{Dim, ExecutionModel};
-use spirq::ty::{MatrixAxisOrder, ScalarType, Type};
+use spirq::ty::{AccessType, MatrixAxisOrder, ScalarType, Type};
 
 use super::uniform::UniformValue;
 use super::uniformname::{UniformKey, UniformName};
@@ -155,6 +155,40 @@ pub struct PushConstantBlock {
     pub members: Vec<UniformMember>,
 }
 
+/// Most instances one draw reads from an instance block: the instance block's descriptor
+/// covers this many entries from the draw's offset.
+pub const MAX_INSTANCES_PER_DRAW: u32 = 1024;
+
+/// Largest storage buffer range every Vulkan device supports (`maxStorageBufferRange`).
+const GUARANTEED_STORAGE_RANGE: u64 = 1 << 27;
+
+/// The per-instance values of an instanced shader: a read-only storage buffer whose only member
+/// is a runtime array of structs, indexed with `gl_InstanceIndex`:
+///
+/// ```glsl
+/// struct Instance { mat4 model; vec4 tint; };
+/// layout(std430, set = 0, binding = 5) readonly buffer Instances { Instance instances[]; };
+/// ```
+///
+/// The struct's members are filled by name for every node drawn, like uniform block members.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceBlock {
+    pub set: u32,
+    pub binding: u32,
+    /// Bytes from one instance to the next (the array's stride).
+    pub stride: u32,
+    pub stages: ShaderStages,
+    /// The struct's members; offsets are within one instance.
+    pub members: Vec<UniformMember>,
+}
+
+impl InstanceBlock {
+    /// Bytes the instance block's descriptor covers from a draw's offset.
+    pub fn range(&self) -> u64 {
+        self.stride as u64 * MAX_INSTANCES_PER_DRAW as u64
+    }
+}
+
 /// A combined image sampler (`layout(set = S, binding = B) uniform sampler2D name;`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SamplerBinding {
@@ -172,6 +206,8 @@ pub enum UniformLocation<'a> {
         member: &'a UniformMember,
     },
     PushConstant(&'a UniformMember),
+    /// A member of the instance block's struct.
+    Instance(&'a UniformMember),
     Sampler(&'a SamplerBinding),
 }
 
@@ -180,8 +216,8 @@ pub enum UniformLocation<'a> {
 /// Uniform names are the GLSL names of block members and samplers; the block names
 /// themselves don't matter. Names must be unique across the whole shader. Supported:
 /// uniform blocks with members of the types in `UniformType`, one push constant block,
-/// and `sampler2D` samplers. Anything else (arrays, nested structs, storage buffers,
-/// row-major matrices, ...) makes reflection fail.
+/// `sampler2D` samplers and one instance block (`InstanceBlock`). Anything else (arrays,
+/// nested structs, other storage buffers, row-major matrices, ...) makes reflection fail.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShaderLayout {
     /// Sorted by (set, binding).
@@ -189,6 +225,8 @@ pub struct ShaderLayout {
     pub push_constants: Option<PushConstantBlock>,
     /// Sorted by (set, binding).
     pub samplers: Vec<SamplerBinding>,
+    /// The per-instance values of an instanced shader.
+    pub instances: Option<InstanceBlock>,
 }
 
 impl ShaderLayout {
@@ -220,6 +258,11 @@ impl ShaderLayout {
                 return Some(UniformLocation::PushConstant(member));
             }
         }
+        if let Some(instances) = &self.instances {
+            if let Some(member) = instances.members.iter().find(|m| m.name == name) {
+                return Some(UniformLocation::Instance(member));
+            }
+        }
         self.samplers
             .iter()
             .find(|s| s.name == name)
@@ -230,15 +273,36 @@ impl ShaderLayout {
     pub fn set_count(&self) -> u32 {
         let blocks = self.uniform_blocks.iter().map(|b| b.set);
         let samplers = self.samplers.iter().map(|s| s.set);
-        blocks.chain(samplers).max().map_or(0, |s| s + 1)
+        let instances = self.instances.iter().map(|i| i.set);
+        blocks.chain(samplers).chain(instances).max().map_or(0, |s| s + 1)
+    }
+
+    /// Number of dynamic descriptors: the uniform blocks and the instance block.
+    pub fn dynamic_count(&self) -> usize {
+        self.uniform_blocks.len() + self.instances.is_some() as usize
+    }
+
+    /// Where the instance block's offset goes among a draw's dynamic offsets, which Vulkan
+    /// takes in (set, binding) order: after the uniform blocks before it.
+    pub fn instance_offset_index(&self) -> Option<usize> {
+        let instances = self.instances.as_ref()?;
+        let key = (instances.set, instances.binding);
+        Some(
+            self.uniform_blocks
+                .iter()
+                .take_while(|b| (b.set, b.binding) < key)
+                .count(),
+        )
     }
 
     fn check_unique_names(&self) -> Result<()> {
         let mut seen = std::collections::HashSet::new();
         let block_names = self.uniform_blocks.iter().flat_map(|b| &b.members);
         let push_names = self.push_constants.iter().flat_map(|p| &p.members);
+        let instance_names = self.instances.iter().flat_map(|i| &i.members);
         let names = block_names
             .chain(push_names)
+            .chain(instance_names)
             .map(|m| &m.name)
             .chain(self.samplers.iter().map(|s| &s.name));
         for name in names {
@@ -255,6 +319,7 @@ struct LayoutBuilder {
     blocks: BTreeMap<(u32, u32), UniformBlock>,
     samplers: BTreeMap<(u32, u32), SamplerBinding>,
     push_constants: Option<PushConstantBlock>,
+    instances: Option<InstanceBlock>,
 }
 
 impl LayoutBuilder {
@@ -322,6 +387,29 @@ impl LayoutBuilder {
                             };
                             merge_sampler(&mut self.samplers, sampler)?;
                         }
+                        DescriptorType::StorageBuffer(access) => {
+                            if *access != AccessType::ReadOnly {
+                                bail!(
+                                    "{}: an instance block must be `readonly`",
+                                    what()
+                                );
+                            }
+                            let (stride, members) =
+                                instance_members(ty).with_context(|| what())?;
+                            let block = InstanceBlock {
+                                set,
+                                binding,
+                                stride,
+                                stages: stage,
+                                members,
+                            };
+                            self.instances = Some(match self.instances.take() {
+                                None => block,
+                                Some(existing) => {
+                                    merge_instances(existing, block).with_context(|| what())?
+                                }
+                            });
+                        }
                         other => bail!("{}: unsupported descriptor type {other:?}", what()),
                     }
                 }
@@ -348,6 +436,7 @@ impl LayoutBuilder {
             uniform_blocks: self.blocks.into_values().collect(),
             push_constants: self.push_constants,
             samplers: self.samplers.into_values().collect(),
+            instances: self.instances,
         }
     }
 }
@@ -395,6 +484,47 @@ fn struct_members(ty: &Type) -> Result<(u32, Vec<UniformMember>)> {
         })
         .collect::<Result<Vec<_>>>()?;
     Ok((size, members))
+}
+
+/// Stride and members of an instance block: a block whose only member is a runtime array of
+/// structs.
+fn instance_members(ty: &Type) -> Result<(u32, Vec<UniformMember>)> {
+    const SHAPE: &str = "an instance block must hold only a runtime array of structs, \
+                         e.g. `Instance instances[];`";
+    let Type::Struct(s) = ty else {
+        bail!("expected a block, found {ty:?}");
+    };
+    let [member] = s.members.as_slice() else {
+        bail!("{SHAPE}");
+    };
+    let Type::Array(array) = &member.ty else {
+        bail!("{SHAPE}");
+    };
+    if array.nelement.is_some() || !matches!(*array.element_ty, Type::Struct(_)) {
+        bail!("{SHAPE}");
+    }
+    let stride = array
+        .stride
+        .ok_or_else(|| anyhow!("the instance array has no stride"))? as u32;
+    let (_, members) = struct_members(&array.element_ty).context("instance struct")?;
+    if stride as u64 * MAX_INSTANCES_PER_DRAW as u64 > GUARANTEED_STORAGE_RANGE {
+        bail!("the instance struct is {stride} bytes, too large");
+    }
+    Ok((stride, members))
+}
+
+/// The instance block of two stages: the same block at the same binding.
+fn merge_instances(a: InstanceBlock, b: InstanceBlock) -> Result<InstanceBlock> {
+    if (a.set, a.binding) != (b.set, b.binding) {
+        bail!("only one instance block is supported");
+    }
+    if a.members != b.members || a.stride != b.stride {
+        bail!("the stages declare different instance blocks");
+    }
+    Ok(InstanceBlock {
+        stages: a.stages.union(b.stages),
+        ..a
+    })
 }
 
 fn merge_block(blocks: &mut BTreeMap<(u32, u32), UniformBlock>, block: UniformBlock) -> Result<()> {
@@ -635,6 +765,50 @@ mod tests {
                 stages: ShaderStages::FRAGMENT,
             }]
         );
+    }
+
+    const WRITABLE_INSTANCES_VERT: &[u8] =
+        include_bytes!(concat!(env!("OUT_DIR"), "/shaders/writable_instances.vert.spv"));
+
+    #[test]
+    fn reflects_the_instance_block_with_std430_offsets() {
+        use crate::shader::tests::{INSTANCED_FRAG, INSTANCED_VERT};
+        let layout = ShaderLayout::reflect(INSTANCED_VERT, INSTANCED_FRAG).unwrap();
+        let instances = layout.instances.as_ref().unwrap();
+        assert_eq!((instances.set, instances.binding), (0, 1));
+        assert_eq!(
+            instances.stages,
+            ShaderStages {
+                vertex: true,
+                fragment: true
+            }
+        );
+        // std430: the vec3 is followed directly by the float; the struct is 80 bytes.
+        assert_eq!(instances.stride, 80);
+        assert_eq!(
+            instances.members,
+            vec![
+                mat4("model", 0),
+                member("tint", 64, UniformType::Vec3),
+                member("transparency", 76, UniformType::Float),
+            ]
+        );
+        assert_eq!(instances.range(), 80 * MAX_INSTANCES_PER_DRAW as u64);
+        assert!(matches!(
+            layout.find("tint"),
+            Some(UniformLocation::Instance(m)) if m.offset == 64
+        ));
+        assert_eq!(layout.set_count(), 1);
+        assert_eq!(layout.dynamic_count(), 3);
+        // Bindings 0 (Camera), 1 (instances), 2 (Lighting).
+        assert_eq!(layout.instance_offset_index(), Some(1));
+        assert_eq!(ShaderLayout::reflect(VERT, FRAG).unwrap().instance_offset_index(), None);
+    }
+
+    #[test]
+    fn writable_instance_blocks_are_refused() {
+        let err = ShaderLayout::reflect(WRITABLE_INSTANCES_VERT, FRAG).unwrap_err();
+        assert!(format!("{err:#}").contains("readonly"), "{err:#}");
     }
 
     #[test]

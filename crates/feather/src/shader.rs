@@ -330,6 +330,7 @@ fn check_uniform_type(layout: &ShaderLayout, name: &str, expected: UniformType) 
     let ty = match layout.find(name) {
         Some(UniformLocation::Block { member, .. }) => member.ty,
         Some(UniformLocation::PushConstant(member)) => member.ty,
+        Some(UniformLocation::Instance(member)) => member.ty,
         Some(UniformLocation::Sampler(_)) => {
             bail!("uniform `{name}` is a sampler, not a {expected:?}")
         }
@@ -369,6 +370,12 @@ pub(crate) mod tests {
         include_bytes!(concat!(env!("OUT_DIR"), "/shaders/two_textures.frag.spv"));
     const TYPES_VERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/types.vert.spv"));
     const TYPES_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/types.frag.spv"));
+    /// An instanced shader: uniform blocks at bindings 0 and 2, the instance block (`model`,
+    /// `tint`, `transparency`) at 1, used by both stages, and a sampler at 3.
+    pub(crate) const INSTANCED_VERT: &[u8] =
+        include_bytes!(concat!(env!("OUT_DIR"), "/shaders/instanced.vert.spv"));
+    pub(crate) const INSTANCED_FRAG: &[u8] =
+        include_bytes!(concat!(env!("OUT_DIR"), "/shaders/instanced.frag.spv"));
 
     /// Names for `VERT` + `FRAG`: no matrices, its one sampler `texSampler` samples slot 0.
     pub(crate) fn basic_names() -> ShaderUniformNames {

@@ -331,8 +331,20 @@ impl ShaderPipeline {
                         s.stages,
                     )
                 });
+            let instances = shader_layout
+                .instances
+                .iter()
+                .filter(|i| i.set == set)
+                .map(|i| {
+                    (
+                        i.binding,
+                        vk::DescriptorType::STORAGE_BUFFER_DYNAMIC,
+                        i.stages,
+                    )
+                });
             let bindings: Vec<_> = blocks
                 .chain(samplers)
+                .chain(instances)
                 .map(|(binding, descriptor_type, stages)| {
                     vk::DescriptorSetLayoutBinding::builder()
                         .binding(binding)
@@ -370,7 +382,8 @@ impl ShaderPipeline {
     }
 
     /// The descriptor sets (set 0, 1, ...) for a draw on swapchain image `image`: uniform
-    /// blocks point at `uniform_buffer` (draws add their dynamic offsets), sampler `i` at
+    /// blocks and the instance block point at `uniform_buffer` (draws add their dynamic
+    /// offsets), sampler `i` at
     /// image view and sampler `textures[i]`. Sets are created on first use and reused
     /// afterwards. The image's previous frame must be finished, and the sets must be fetched
     /// before recording the frame.
@@ -445,6 +458,10 @@ impl ShaderPipeline {
                 vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
                 self.layout_info.samplers.len() as u32,
             ),
+            (
+                vk::DescriptorType::STORAGE_BUFFER_DYNAMIC,
+                self.layout_info.instances.is_some() as u32,
+            ),
         ]
         .into_iter()
         .filter(|(_, count)| *count > 0)
@@ -486,8 +503,9 @@ impl ShaderPipeline {
     }
 }
 
-/// Points the uniform blocks of `sets` at `uniform_buffer` and, when `textures` is given,
-/// sampler `i` at image view and sampler `textures[i]`.
+/// Points the uniform blocks and the instance block of `sets` at `uniform_buffer` (the frame's
+/// buffer holds both) and, when `textures` is given, sampler `i` at image view and sampler
+/// `textures[i]`.
 unsafe fn write_descriptor_sets(
     device: &Device,
     layout: &ShaderLayout,
@@ -519,6 +537,23 @@ unsafe fn write_descriptor_sets(
                 .build()
         })
         .collect();
+    let instance_info = layout.instances.as_ref().map(|i| {
+        [vk::DescriptorBufferInfo::builder()
+            .buffer(uniform_buffer)
+            .offset(0)
+            .range(i.range())
+            .build()]
+    });
+    if let (Some(instances), Some(info)) = (&layout.instances, &instance_info) {
+        writes.push(
+            vk::WriteDescriptorSet::builder()
+                .dst_set(sets[instances.set as usize])
+                .dst_binding(instances.binding)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER_DYNAMIC)
+                .buffer_info(info)
+                .build(),
+        );
+    }
 
     let image_infos: Vec<_> = textures
         .map(|textures| {

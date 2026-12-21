@@ -11,8 +11,8 @@ use super::other::{begin_single_time_commands, end_single_time_commands, get_mem
 // Buffers
 //================================================
 
-/// A host-visible uniform buffer, mapped for its whole life. Each swapchain image has one,
-/// holding the uniform blocks of every draw of its frame.
+/// A host-visible buffer, mapped for its whole life. Each swapchain image has one, holding the
+/// uniform blocks and the instance data of every draw of its frame.
 pub struct FrameUniformBuffer {
     pub buffer: vk::Buffer,
     /// Tells this buffer apart from every other one, for the lifetime of the process. The
@@ -40,7 +40,7 @@ impl FrameUniformBuffer {
             device,
             physical_device,
             size,
-            vk::BufferUsageFlags::UNIFORM_BUFFER,
+            vk::BufferUsageFlags::UNIFORM_BUFFER | vk::BufferUsageFlags::STORAGE_BUFFER,
             vk::MemoryPropertyFlags::HOST_COHERENT | vk::MemoryPropertyFlags::HOST_VISIBLE,
         )?;
         let mapped = match device.map_memory(memory, 0, size, vk::MemoryMapFlags::empty()) {
