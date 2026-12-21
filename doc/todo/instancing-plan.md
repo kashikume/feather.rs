@@ -324,3 +324,9 @@ Each step is its own commit, with tests:
     demo 26's reports and `tools/perf_note.py` have it.
   - Checked in the debug build with validation on: demo 26 at Light draws its 883 casters in
     41 calls, demo 16 its 11 balls in 1; shadows as before, with instancing on and off.
+  - Measured on Windows at every level ([2026-12-21_2000_2f9d277](../perf/2026-12-21_2000_2f9d277.md)),
+    against shared uniform blocks: Light +1.6 %, Medium +10.5 %, Heavy +9.6 %, Extreme +0.8 %
+    fps, with about 40 shadow calls a frame instead of one per caster. The first run
+    ([2026-12-21_1945_f18f402](../perf/2026-12-21_1945_f18f402.md)) found Extreme 8 % slower:
+    step 4 sorted every shader's nodes by mesh, which made packing visit nodes out of order.
+    Since 2f9d277 only instanced shaders' nodes are sorted by mesh.
