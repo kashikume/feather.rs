@@ -852,8 +852,8 @@ def sky_dome():
 def make_scene_files(mesh_names, demo_026):
     stems = ["glass_facade", "brick_facade", "concrete_facade", "stone_facade", "roof", "road", "intersection", "crosswalk", "sidewalk", "concrete", "grass", "bark", "leaves", "metal", "signal", "vehicles", "person"]
     # The atlas also holds demo 26's vehicle interiors (made by import_demo_015_city_vehicles.py),
-    # its window frames, rooms and shops.
-    demo_026_stems = ["vehicle_interior"] + [f"{style}_window" for style in WINDOWS] + ["rooms", "shop"]
+    # its window frames, rooms and shops, and its billboards' pictures (tools/make_billboards.py).
+    demo_026_stems = ["vehicle_interior"] + [f"{style}_window" for style in WINDOWS] + ["rooms", "shop", "billboards"]
     with open(ATLAS_DIR / "demo_015_city_atlas.atlist", "w", encoding="ascii", newline="\n") as f:
         f.write("\n".join(f"images/city/{s}.png" for s in stems + demo_026_stems) + "\n")
     mats = []

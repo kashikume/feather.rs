@@ -113,7 +113,8 @@ draws, i.e. nodes drawn, nodes culled as out of view and shadow draws, and the s
 meshes, mesh buffers and atlases; from `FeatherApp::on_frame_stats`). All are the app's own HUD
 (`apps/testapp/src/testapp/testapp_hud.rs`), made with [`feather-ui`](#ui) and drawn after the
 demo's scenes, so it shows in full screen too. It takes the mouse first; demos get what it
-doesn't take.
+doesn't take. **H** hides it (and shows it again), e.g. for screenshots; while hidden, the mouse
+goes to the demo alone.
 
 | Demo | Name        | What it shows                                                        |
 | ---- | ----------- | -------------------------------------------------------------------- |
@@ -143,7 +144,7 @@ doesn't take.
 | 23   | Drive-in    | A drive-in cinema at night: two of the city's cars parked before a big screen that shows demo 0's turning room, live: the room's scene is drawn into a scene texture every frame. The screen lights the lot and the cars with the movie's average colour (the texture's smallest mipmap); the camera sways behind the cars |
 | 24   | Drive-in (spider) | The drive-in again, showing demo 19's walking spider with its shadow (the movie has its own shadow pass) on a canvas screen hanging from a beam and waving in the wind like demo 3's plates; its folds turn brighter or darker towards the projector |
 | 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
-| 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards changing colour every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
+| 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards showing screenshots of other demos, changing picture every few seconds and brightness every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -196,6 +197,32 @@ come from `tools/import_demo_015_city_vehicles.py` and `tools/vehicle_interiors.
 scene file from `tools/generate_demo_015_city_assets.py`; demo 15 keeps its own vehicles. With
 `I` off the cars are demo 15's, so a run compares with runs made before the interiors (reports
 say `interiors` and `riders`). Plan: [doc/todo/car-interiors-plan.md](doc/todo/car-interiors-plan.md).
+
+**The billboards.** One of the extras: a panel on a pole on each side of every block (100 on
+Medium), showing pictures: screenshots of 12 other demos, in `billboards.png` in the city atlas
+(a 4 × 3 grid of 512 × 320). Each shows a picture for 6 to 10 s, then wipes in the next, in an
+order of its own; its brightness pulses every frame (and goes off for a moment now and then), so
+every billboard's uniforms change every frame. The pictures are drawn by
+`demo_026_city_billboard_shader.frag`, lit from behind, not by the sun. To take the pictures
+again (after a demo changed), with a release build:
+
+```powershell
+cargo build -p testapp --release
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\capture_billboards.ps1
+```
+
+```powershell
+python tools\make_billboards.py
+```
+
+The first starts the test app on each demo, hides the HUD (`H`) and captures the window's
+drawing area into `target\billboards\` (leave the mouse and keyboard alone while it runs; the
+app's `state.json` is put back afterwards); the second crops them to 16:10, scales and puts
+them into `apps/testapp/atlases/images/city/billboards.png`. Plan:
+[doc/todo/billboard-images-plan.md](doc/todo/billboard-images-plan.md).
 
 **The buildings' rooms.** With `W` on, every window (about 20,000 a tile) shows a room behind it:
 the panes are meshes of their own, drawn by `demo_026_city_window_shader.frag`, which goes on

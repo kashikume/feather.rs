@@ -161,7 +161,9 @@ report. The check for the pipeline cache (item 3) and fewer allocations and wait
    hundreds to thousands of identical static nodes. The per-node cost alone (items 1, 7, 8).
 2. **Blinking billboards**: panels on poles on the sidewalks whose `emissive` changes every
    frame: many nodes with changing uniforms. Uniform packing and descriptor set lookups
-   (items 4, 5).
+   (items 4, 5). Later (2026-12-21) they show pictures, screenshots of other demos,
+   and their brightness changes every frame instead of their colour
+   ([billboard-images-plan.md](billboard-images-plan.md)).
 3. **Glass bus shelters**: transparent panels (the city shader gets a `transparency` uniform,
    0 by default, so demo 15 looks the same). Sorting transparent items (item 6).
 4. **Departure boards**: a one-mesh text on every shelter, counting down every second. The GPU

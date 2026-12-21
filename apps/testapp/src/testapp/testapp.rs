@@ -286,7 +286,7 @@ pub const DEMOS: &[DemoInfo] = &[
 /// buttons on the left and right edges of the window, switch to the previous and next demo,
 /// wrapping around. Over every demo, a HUD (`TestHud`) shows the demo's number and name, the
 /// frame rate and those buttons. The mouse goes to the HUD first, and to the demo when the HUD
-/// doesn't take it.
+/// doesn't take it. `H` hides the HUD (and shows it again).
 /// What the test app keeps between runs, in `STATE_FILE`.
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq, Clone)]
 #[serde(default)]
@@ -312,6 +312,9 @@ pub struct TestApp {
     demo_index: usize,
     demo: Box<dyn Demo>,
     hud: TestHud,
+    /// `H` hides the HUD (its texts and buttons), e.g. for screenshots; the mouse then goes to
+    /// the demo alone.
+    hud_hidden: bool,
     /// The size of the window's drawing area, once known (`on_resized`).
     window: Option<(u32, u32)>,
     /// App time (as passed to `on_update`) when the current demo started; `None` until its
@@ -363,9 +366,9 @@ impl FeatherApp for TestApp {
         Ok(())
     }
 
-    /// The demo's scenes, then the HUD.
+    /// The demo's scenes, then the HUD (unless hidden).
     fn get_num_scenes_to_render(&self) -> usize {
-        self.demo.scene_count() + 1
+        self.demo.scene_count() + usize::from(!self.hud_hidden)
     }
 
     fn get_scene_to_render(&mut self, scene_index: usize) -> &mut Scene {
@@ -388,6 +391,13 @@ impl FeatherApp for TestApp {
         match key {
             KeyCode::ArrowRight => self.show_next_demo(),
             KeyCode::ArrowLeft => self.show_previous_demo(),
+            KeyCode::KeyH => {
+                self.hud_hidden = !self.hud_hidden;
+                if self.hud_hidden {
+                    self.hud.mouse_cancel()?;
+                }
+                Ok(())
+            }
             _ => {
                 self.demo.on_key_pressed(key)?;
                 self.handle_demo_actions()?;
@@ -404,7 +414,7 @@ impl FeatherApp for TestApp {
     }
 
     fn on_mouse_moved(&mut self, x: f32, y: f32) -> Result<()> {
-        if self.hud.mouse_move(x, y)? {
+        if !self.hud_hidden && self.hud.mouse_move(x, y)? {
             return Ok(());
         }
         self.demo.on_mouse_moved(x, y)
@@ -424,7 +434,9 @@ impl FeatherApp for TestApp {
         x: f32,
         y: f32,
     ) -> Result<()> {
-        let taken = button == MouseButton::Left && self.hud.mouse_button(pressed, x, y)?;
+        let taken = button == MouseButton::Left
+            && !self.hud_hidden
+            && self.hud.mouse_button(pressed, x, y)?;
         if !taken {
             self.demo.on_mouse_button(button, pressed, x, y)?;
             self.handle_demo_actions()?;
@@ -440,7 +452,7 @@ impl FeatherApp for TestApp {
     }
 
     fn on_mouse_wheel(&mut self, delta_x: f32, delta_y: f32, x: f32, y: f32) -> Result<()> {
-        if self.hud.mouse_wheel(delta_x, delta_y, x, y)? {
+        if !self.hud_hidden && self.hud.mouse_wheel(delta_x, delta_y, x, y)? {
             return Ok(());
         }
         self.demo.on_mouse_wheel(delta_x, delta_y, x, y)
@@ -503,6 +515,7 @@ impl TestApp {
             demo_index,
             demo,
             hud,
+            hud_hidden: false,
             window: None,
             demo_start: None,
             title: String::new(),
@@ -1830,6 +1843,36 @@ mod tests {
         demo.update(0.5).unwrap();
         demo.update(1.0).unwrap();
         assert_ne!(board_meshes(&mut demo), before);
+
+        // The billboards show pictures: their brightness changes every frame, their picture
+        // every 6 to 10 s.
+        let pictures = |demo: &mut CityBenchmarkDemo| -> Vec<(f32, f32)> {
+            let scene = demo.scene();
+            let material = scene.find_material("billboard").unwrap();
+            let float = |node: &Node, name: &str| match node.uniforms().get(name) {
+                Some(UniformValue::Float(value)) => *value,
+                other => panic!("{name}: {other:?}"),
+            };
+            scene
+                .nodes
+                .iter()
+                .filter(|node| node.get_material() == Some(material))
+                .map(|node| (float(node, "slide"), float(node, "brightness")))
+                .collect()
+        };
+        demo.update(2.0).unwrap();
+        let before = pictures(&mut demo);
+        assert_eq!(before.len(), 25 * 4);
+        assert!(before.iter().all(|&(slide, _)| (0.0..12.0).contains(&slide)));
+        demo.update(2.1).unwrap();
+        let after = pictures(&mut demo);
+        assert!(before.iter().zip(&after).filter(|(b, a)| b.1 != a.1).count() > 90);
+        // The demo's clock moves on by at most a step a frame.
+        for k in 1..=220 {
+            demo.update(2.1 + k as f32 * 0.05).unwrap();
+        }
+        let later = pictures(&mut demo);
+        assert!(before.iter().zip(&later).all(|(b, l)| b.0 != l.0));
     }
 
     #[test]
@@ -2599,6 +2642,16 @@ mod tests {
             }
         };
         (dir, open)
+    }
+
+    #[test]
+    fn h_hides_the_hud() {
+        let mut app = test_app(Some(0)).unwrap();
+        let scenes = app.get_num_scenes_to_render();
+        app.on_key_pressed(KeyCode::KeyH).unwrap();
+        assert_eq!(app.get_num_scenes_to_render(), scenes - 1);
+        app.on_key_pressed(KeyCode::KeyH).unwrap();
+        assert_eq!(app.get_num_scenes_to_render(), scenes);
     }
 
     #[test]

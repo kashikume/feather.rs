@@ -2,7 +2,8 @@
 //! engine the city alone doesn't (see `doc/todo/city-benchmark-plan.md`, *More scene parts*):
 //!
 //! - street furniture, benches and bins, as separate static nodes: the cost per node;
-//! - billboards whose `emissive` changes every frame: packing uniforms that change;
+//! - billboards showing pictures (screenshots of other demos, `billboards.png`) that change
+//!   every few seconds, their brightness changing every frame: packing uniforms that change;
 //! - glass bus shelters: transparent nodes to sort;
 //! - a departure board on every shelter, one-mesh text changing every second.
 //!
@@ -16,10 +17,13 @@ use cgmath::Rad;
 
 use feather::assetsprovider::AssetsProvider;
 use feather::atlas::ColorSpace;
-use feather::math::{Mat4, Vec3, Vec4};
+use feather::math::{Mat4, Vec2, Vec3, Vec4};
+use feather::mesh::Mesh;
 use feather::meshbuildercuboid::MeshBuilderCuboid;
 use feather::scene::Scene;
-use feather::shader::ShaderUniformNames;
+use feather::shader::{ShaderUniformNames, TextureRectNames};
+use feather::uniform::UniformValue;
+use feather::vertex::Vertex;
 use feather::text::{create_text_material, HorizontalAlign, Text, TextBuilder, VerticalAlign};
 
 use super::super::demo_015_city::{block_centre, BLOCK, CURB, SIDEWALK};
@@ -35,10 +39,48 @@ const DESTINATIONS: [&str; 8] = [
     "Centrum", "Dworzec", "Lotnisko", "Stadion", "Port", "Uczelnia", "Szpital", "Zoo",
 ];
 
+/// The pictures in `billboards.png` (a 4 × 3 grid, `tools/make_billboards.py`).
+pub(super) const PICTURES: u32 = 12;
+/// How long the next picture takes to wipe in, in seconds.
+const WIPE: f32 = 0.6;
+
+/// A billboard's picture node and what it shows when.
+struct Billboard {
+    picture: usize,
+    /// `0.0..1.0`: where it is in its brightness pulse and its blinks.
+    phase: f32,
+    /// The first picture, the step to the next (prime to `PICTURES`, so every picture comes),
+    /// and the seconds each is shown.
+    first: u32,
+    step: u32,
+    period: f32,
+}
+
+impl Billboard {
+    /// The picture shown at `time`, the next one and how far it has wiped in (`0.0..1.0`).
+    fn slides(&self, time: f32) -> (u32, u32, f32) {
+        let t = time + self.phase * self.period;
+        let k = (t / self.period).floor().max(0.0) as u32;
+        let slide = (self.first + k * self.step) % PICTURES;
+        let next = (slide + self.step) % PICTURES;
+        let into = t - k as f32 * self.period;
+        let blend = ((into - (self.period - WIPE)) / WIPE).clamp(0.0, 1.0);
+        (slide, next, blend)
+    }
+
+    /// The picture's brightness at `time`: a slow pulse, off for a moment now and then.
+    fn brightness(&self, time: f32) -> f32 {
+        if (time * 0.23 + self.phase).fract() > 0.985 {
+            0.08
+        } else {
+            1.6 + 0.25 * (time * 2.1 + self.phase * 6.3).sin()
+        }
+    }
+}
+
 /// The extras, as built, with what changes every frame.
 pub struct Extras {
-    /// Billboard panels and their phase (`0.0..1.0`) in the colour cycle.
-    billboards: Vec<(usize, f32)>,
+    billboards: Vec<Billboard>,
     boards: Vec<Board>,
     /// The second the boards show (`None` before the first update).
     shown_second: Option<i64>,
@@ -62,6 +104,8 @@ struct Meshes {
     bin: usize,
     billboard_pole: usize,
     billboard_panel: usize,
+    /// The picture on both sides of the panel.
+    billboard_picture: usize,
     shelter_roof: usize,
     shelter_back: usize,
     shelter_side: usize,
@@ -70,6 +114,7 @@ struct Meshes {
 
 impl Meshes {
     fn build(scene: &mut Scene) -> Result<Self> {
+        let billboard_picture = scene.add_mesh(picture_mesh());
         let mut cuboid = |name: &str, x: (f32, f32), y: (f32, f32), z: (f32, f32)| {
             MeshBuilderCuboid::new_same_walls(x, y, z).build(scene, Some(name.to_string()))
         };
@@ -79,6 +124,7 @@ impl Meshes {
             bin: cuboid("bin", (-0.22, 0.22), (-0.22, 0.22), (0.0, 0.85))?,
             billboard_pole: cuboid("billboard pole", (-0.07, 0.07), (-0.07, 0.07), (0.0, 2.3))?,
             billboard_panel: cuboid("billboard panel", (-1.2, 1.2), (-0.08, 0.08), (2.3, 3.8))?,
+            billboard_picture,
             shelter_roof: cuboid("shelter roof", (-2.0, 2.0), (-0.95, 0.95), (2.45, 2.55))?,
             shelter_back: cuboid("shelter back", (-2.0, 2.0), (-0.95, -0.9), (0.0, 2.45))?,
             shelter_side: cuboid("shelter side", (-0.025, 0.025), (-0.9, 0.5), (0.0, 2.45))?,
@@ -87,14 +133,61 @@ impl Meshes {
     }
 }
 
-/// The materials of the city (`demo_015_city_scene.json`) the extras use.
+/// The materials of the city (`demo_015_city_scene.json`) the extras use, and the
+/// billboards' (made here, as the city's scene file has it with or without demo 26's parts).
 struct Materials {
     metal: usize,
     concrete: usize,
+    billboard: usize,
 }
 
-/// The tint making metal nearly black: the billboards' panels (lit by their `emissive`) and
-/// the departure boards.
+/// The pictures' face, on both sides of a billboard's panel, a little in front of it: 2.24 ×
+/// 1.4 m (16:10), texture coordinates over the picture (v down), seen the right way round
+/// from either side.
+fn picture_mesh() -> Mesh {
+    let (x, y, z0, z1) = (1.12, 0.085, 2.35, 3.75);
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for (side, normal) in [(1.0, Vec3::new(0.0, 1.0, 0.0)), (-1.0, Vec3::new(0.0, -1.0, 0.0))] {
+        let base = vertices.len() as u32;
+        // Seen from the side the normal points to, the picture's left is at +X for the front
+        // (+Y) and at -X for the back.
+        let left = x * side;
+        for (px, z, u, v) in [(left, z0, 0.0, 1.0), (-left, z0, 1.0, 1.0), (-left, z1, 1.0, 0.0), (left, z1, 0.0, 0.0)] {
+            vertices.push(Vertex::new(Vec3::new(px, y * side, z), normal, Vec2::new(u, v)));
+        }
+        indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    Mesh::new(Some("billboard picture".into()), vertices, indices)
+}
+
+/// The billboards' material: the pictures from the city atlas, drawn by the billboard shader.
+fn billboard_material(scene: &mut Scene, assets: &dyn AssetsProvider) -> Result<usize> {
+    let pictures = scene
+        .find_atlas("City")
+        .and_then(|atlas| scene.get_atlas(atlas))
+        .and_then(|atlas| atlas.get_texture("billboards"))
+        .ok_or_else(|| anyhow!("the city atlas has no `billboards` picture"))?;
+    let shader = scene.create_shader(
+        Some("Billboard".into()),
+        &assets.get_asset("demo_015_city_shader.vert.spv")?,
+        &assets.get_asset("demo_026_city_billboard_shader.frag.spv")?,
+        ShaderUniformNames::matrices("model", "view", "proj")
+            .with_texture_sampler(
+                "picture",
+                Some(TextureRectNames::new("umin", "umax", "vmin", "vmax")),
+            )
+            .with_shadow("lightViewProj", "shadowMap"),
+    )?;
+    let material = scene.create_material(Some("billboard".into()), shader)?;
+    scene
+        .get_material_mut(material)
+        .unwrap()
+        .set_texture(Some(pictures));
+    Ok(material)
+}
+
+/// The tint making metal nearly black: the billboards' panels and the departure boards.
 const DARK: Vec3 = Vec3::new(0.12, 0.12, 0.13);
 
 impl Extras {
@@ -117,6 +210,7 @@ impl Extras {
         let materials = Materials {
             metal: material(scene, "metal")?,
             concrete: material(scene, "concrete")?,
+            billboard: billboard_material(scene, assets)?,
         };
         let (text_material, font) = text_material(scene, assets)?;
         let boards_root = scene.create_root_node(Some("Boards".into()));
@@ -178,7 +272,23 @@ impl Extras {
                     )?;
                     let uniforms = scene.get_node_mut(panel).unwrap().uniforms_mut();
                     uniforms.set("tint", DARK);
-                    extras.billboards.push((panel, random.next()));
+                    let picture = part(
+                        scene,
+                        billboard,
+                        meshes.billboard_picture,
+                        materials.billboard,
+                        false,
+                    )?;
+                    // Which pictures, in what order and how fast, from its phase.
+                    let phase = random.next();
+                    let mut own = Random::from_seed((phase * u32::MAX as f32) as u32 | 1);
+                    extras.billboards.push(Billboard {
+                        picture,
+                        phase,
+                        first: (own.next() * PICTURES as f32) as u32 % PICTURES,
+                        step: [1, 5, 7, 11][(own.next() * 4.0) as usize % 4],
+                        period: own.range(6.0, 10.0),
+                    });
                     if side == 0 {
                         let shelter = at(-6.0, SHELTER_DISTANCE);
                         extras.add_shelter(
@@ -259,17 +369,17 @@ impl Extras {
         Ok(())
     }
 
-    /// Billboards change colour every frame (and blink); boards count down every second.
+    /// Billboards change their brightness every frame and their picture every few seconds;
+    /// boards count down every second.
     pub fn update(&mut self, scene: &mut Scene, time: f32) -> Result<()> {
-        for &(panel, phase) in &self.billboards {
-            let lit = (time * 0.7 + phase).fract() < 0.85;
-            let colour = if lit {
-                hue((time * 0.08 + phase).fract()) * 1.3
-            } else {
-                Vec3::new(0.0, 0.0, 0.0)
-            };
-            if let Some(node) = scene.get_node_mut(panel) {
-                node.uniforms_mut().set("emissive", colour);
+        for billboard in &self.billboards {
+            let (slide, next, blend) = billboard.slides(time);
+            if let Some(node) = scene.get_node_mut(billboard.picture) {
+                let uniforms = node.uniforms_mut();
+                uniforms.set("slide", UniformValue::Float(slide as f32));
+                uniforms.set("next", UniformValue::Float(next as f32));
+                uniforms.set("blend", UniformValue::Float(blend));
+                uniforms.set("brightness", UniformValue::Float(billboard.brightness(time)));
             }
         }
         let second = time.floor() as i64;
@@ -309,13 +419,4 @@ fn text_material(scene: &mut Scene, assets: &dyn AssetsProvider) -> Result<(usiz
     )?;
     let material = create_text_material(scene, Some("Board text".into()), shader, font)?;
     Ok((material, font))
-}
-
-/// A bright colour of hue `h` (`0.0..1.0`), linear.
-fn hue(h: f32) -> Vec3 {
-    let channel = |offset: f32| {
-        let x = ((h + offset).fract() * 6.0 - 3.0).abs() - 1.0;
-        x.clamp(0.0, 1.0)
-    };
-    Vec3::new(channel(0.0), channel(2.0 / 3.0), channel(1.0 / 3.0))
 }
