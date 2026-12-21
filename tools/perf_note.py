@@ -38,8 +38,12 @@ def hardware() -> list[tuple[str, str]]:
     gpu = powershell("$g = Get-CimInstance Win32_VideoController | Select-Object -First 1; \"$($g.Name)|$($g.DriverVersion)|$($g.DriverDate.ToString('yyyy-MM-dd'))|$($g.CurrentHorizontalResolution)|$($g.CurrentVerticalResolution)|$($g.CurrentRefreshRate)\"").split("|")
     os = powershell("$o = Get-CimInstance Win32_OperatingSystem; \"$($o.Caption)|$($o.Version)\"").split("|")
     power = powershell("$b = Get-CimInstance Win32_Battery; if ($b) { \"$($b.BatteryStatus)|$($b.EstimatedChargeRemaining)\" } else { 'none|' }").split("|")
-    # powercfg writes in the console's code page.
-    scheme = subprocess.run(["powercfg", "/getactivescheme"], capture_output=True, check=True).stdout.decode("oem").strip()
+    # powercfg writes UTF-8 into a pipe, or else the console's code page.
+    raw = subprocess.run(["powercfg", "/getactivescheme"], capture_output=True, check=True).stdout
+    try:
+        scheme = raw.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        scheme = raw.decode("oem").strip()
     scheme = scheme[scheme.find("(") + 1:scheme.rfind(")")] if "(" in scheme else scheme
     plugged = "on the charger" if power[0] == "2" else "on battery" if power[0] == "1" else f"battery status {power[0]}"
     memory = int(system[2])
