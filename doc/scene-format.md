@@ -353,8 +353,9 @@ by the GLSL member name.
 
 A shader can let the engine draw many nodes with one draw call. Nodes are drawn together when
 they use the same shader, material and mesh and differ only in values the shader reads per
-instance. Nothing in the scene file changes: the shader declares those values, and the engine
-finds them in its SPIR-V.
+instance (nodes with different materials are drawn together too when their materials differ
+only in such values and have the same textures). Nothing in the scene file changes: the shader
+declares those values, and the engine finds them in its SPIR-V.
 
 The per-instance values are an array of structs in a `readonly` storage buffer, indexed with
 `gl_InstanceIndex`:
@@ -396,6 +397,10 @@ void main() {
   shader.
 - **Shadows** need nothing from the shader: the shadow pass draws casters with the same mesh
   together for every shader.
+
+Demo 27 of the test app (`demo_027_instancing_shader.vert`) is the shortest example; the city's
+shaders (`demo_015_city_shader.vert`, used by demos 15 and 26) and the test app HUD's
+(`testapp_hud_text_shader.vert`) are larger ones.
 
 `FeatherApp::instancing` turns it off at run time (one call per node, the same picture), to
 compare. The HUD of the test app shows the draw calls next to the nodes drawn.

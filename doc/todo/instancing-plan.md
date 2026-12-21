@@ -339,3 +339,31 @@ Each step is its own commit, with tests:
     `INSTANCING_HINT_COUNT` (32) the engine logs a hint once per shader at `info`. Counting
     only every 60th frame keeps its hash map out of most frames. Demo 26 at Medium names Lit
     (75), Panel (61), Text (286) and Billboard (38): the shaders step 7 converts.
+- **Step 7 done** (2026-12-21).
+  - Demo 27, "Instancing": 64 × 64 cubes with a colour each, rising and falling in a ripple;
+    the model matrix and the colour in an instance block (`demo_027_instancing_shader.vert`).
+    `N` or a click switches instancing. In the debug build: 3,596 cubes drawn in 4 calls (up
+    to 1,024 a call), the same picture with instancing off, no validation messages.
+  - The city's shaders converted: `Lit` and `Window` share `demo_015_city_shader.vert`, whose
+    instance struct holds the model, `tint`, `reflectivity`, `emissive` and `transparency`
+    (people's shirts, car paint, glass, traffic lights); `Billboard` has its own vertex
+    shader with `slide`, `next`, `blend` and `brightness`. The sun, sky and fog stay in the
+    `Lighting` blocks.
+  - The test app HUD's shaders too: `Text` (colour and the character's rectangle of the font
+    atlas) and `Panel` (colour) have vertex shaders of their own,
+    `testapp_hud_text_shader.vert` and `testapp_hud_panel_shader.vert`; demo 21 uses them as
+    well. The HUD draws about 230–330 nodes in 5–6 calls.
+  - Found by the city: people's parts inherit their lighting through the person's root node
+    (which sets the shirt's `tint`), so the shared-block key, which includes the ancestor the
+    inherited values come from, gave every person a `Lighting` block of its own, and no two
+    people were drawn together. HUD buttons with different materials had the same problem
+    with the camera block. Blocks of instanced shaders that miss the key are now also looked
+    up by their bytes (`SharedBlocks`), so equal blocks get one offset whatever the node's
+    ancestors or material. Test for it.
+  - Demo 26 at Medium in the debug build: 1,133 nodes in 128 calls, the overlay's 126 in 11,
+    no splits logged and no hints. Other demos keep their shaders and test the old path.
+  - Demo 26 at Extreme, release, Windows, against the run before this step (same nodes,
+    18,716 a frame): draw calls 18,716 → 1,023, record 2.94 → 0.41 ms, but pack 25.97 →
+    30.68 ms, so the frame rate is the same (11.67 → 11.64 fps). Packing now fills an
+    instance struct per node, and for the city's people hashes their `Lighting` block; which
+    of the two costs more is for step 8 to find, and to bring pack back down.

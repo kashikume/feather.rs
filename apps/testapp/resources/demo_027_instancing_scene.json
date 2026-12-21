@@ -1,0 +1,38 @@
+{
+  "meshes": [
+    { "name": "Cube", "cuboid": {} }
+  ],
+  "shaders": [
+    {
+      "name": "Instanced",
+      "vertex": "demo_027_instancing_shader.vert.spv",
+      "fragment": "demo_027_instancing_shader.frag.spv",
+      "model_uniform": "model",
+      "view_uniform": "view",
+      "projection_uniform": "proj"
+    }
+  ],
+  "materials": [
+    { "name": "Cube", "shader": "Instanced" }
+  ],
+  "cameras": [
+    {
+      "name": "Camera",
+      "perspective": { "fov": 45 },
+      "eye": [0, -82, 58],
+      "target": [0, 0, 0],
+      "up": [0, 0, 1],
+      "near": 0.5,
+      "far": 200
+    }
+  ],
+  "root": {
+    "name": "Scene root",
+    "uniforms": {
+      "light": { "vec3": [0.4, -0.6, 1.0] }
+    },
+    "children": [
+      { "name": "Cubes" }
+    ]
+  }
+}

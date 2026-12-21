@@ -200,7 +200,7 @@ fn billboard_material(scene: &mut Scene, assets: &dyn AssetsProvider) -> Result<
         .ok_or_else(|| anyhow!("the city atlas has no `billboards` picture"))?;
     let shader = scene.create_shader(
         Some("Billboard".into()),
-        &assets.get_asset("demo_015_city_shader.vert.spv")?,
+        &assets.get_asset("demo_026_city_billboard_shader.vert.spv")?,
         &assets.get_asset("demo_026_city_billboard_shader.frag.spv")?,
         ShaderUniformNames::matrices("model", "view", "proj")
             .with_texture_sampler(

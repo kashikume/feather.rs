@@ -172,9 +172,19 @@ pub struct PackedDraw {
 /// Uniform blocks already packed for a scene's draws in this frame, which later draws may
 /// share instead of packing their own copy: by (shader, block index, material, the ancestor
 /// the block's inherited values come from).
+///
+/// For instanced shaders also by their bytes: nodes are drawn together only when their blocks
+/// have the same offset, and a key misses blocks with the same bytes, e.g. those of nodes that
+/// inherit the same lighting through different ancestors (each person's parts inherit from the
+/// person, who sets a tint read from the instance struct). So a block of an instanced shader
+/// that isn't found by its key is packed, then looked up by its bytes.
 #[derive(Debug, Default)]
 pub struct SharedBlocks {
     offsets: HashMap<(usize, usize, usize, Option<usize>), u32>,
+    /// By (shader, block index), then bytes.
+    by_bytes: HashMap<(usize, usize), HashMap<Vec<u8>, u32>>,
+    /// The bytes of the block being packed.
+    scratch: Vec<u8>,
 }
 
 impl SharedBlocks {
@@ -236,9 +246,10 @@ impl Sharing<'_> {
 /// Packs the uniforms of one draw: every uniform block goes into `arena`, push constants into
 /// the result. The instance data of an instanced shader is packed by `pack_instance`; its
 /// dynamic offset is left 0. Samplers are not handled here. With `sharing`, a block that holds
-/// the same
-/// bytes for every draw of its shader and material (see `Sharing`) is packed only the first
-/// time and its offset reused afterwards; its issues are found that first time.
+/// the same bytes for every draw of its shader and material (see `Sharing`) is packed only the
+/// first time and its offset reused afterwards; its issues are found that first time. For an
+/// instanced shader, a block with the same bytes as one packed before is also reused (see
+/// `SharedBlocks`).
 pub fn pack_draw(
     layout: &ShaderLayout,
     values: &UniformValues,
@@ -256,13 +267,34 @@ pub fn pack_draw(
             }
         }
         let size = block.size as usize;
-        let offset = arena.alloc(size);
-        fill_members(
-            arena.bytes_mut(offset, size),
-            &block.members,
-            values,
-            issues,
-        );
+        let offset = match &mut sharing {
+            Some(s) if layout.instances.is_some() => {
+                let blocks = &mut *s.blocks;
+                blocks.scratch.clear();
+                blocks.scratch.resize(size, 0);
+                fill_members(&mut blocks.scratch, &block.members, values, issues);
+                let same = blocks.by_bytes.entry((s.shader, index)).or_default();
+                match same.get(blocks.scratch.as_slice()) {
+                    Some(&offset) => offset as usize,
+                    None => {
+                        let offset = arena.alloc(size);
+                        arena.bytes_mut(offset, size).copy_from_slice(&blocks.scratch);
+                        same.insert(blocks.scratch.clone(), offset as u32);
+                        offset
+                    }
+                }
+            }
+            _ => {
+                let offset = arena.alloc(size);
+                fill_members(
+                    arena.bytes_mut(offset, size),
+                    &block.members,
+                    values,
+                    issues,
+                );
+                offset
+            }
+        };
         packed.dynamic_offsets.push(offset as u32);
         if let (Some(key), Some(s)) = (shared_key, &mut sharing) {
             s.blocks.offsets.insert(key, offset as u32);
@@ -573,6 +605,54 @@ mod tests {
         assert_eq!(arena.required_size(), 512 + 80 * 1024);
         assert!(arena.bytes().len() < arena.required_size());
         assert_eq!(issues, []);
+    }
+
+    #[test]
+    fn blocks_of_instanced_shaders_with_the_same_bytes_are_shared() {
+        use crate::shader::tests::{INSTANCED_FRAG, INSTANCED_VERT};
+        // Camera (binding 0), the instances (1), Lighting (2).
+        let layout = ShaderLayout::reflect(INSTANCED_VERT, INSTANCED_FRAG).unwrap();
+        let engine = named([
+            ("model", UniformValue::Mat4(translation(1.0))),
+            ("view", UniformValue::Mat4(translation(2.0))),
+            ("proj", UniformValue::Mat4(translation(3.0))),
+        ]);
+        let model = [UniformName::new("model")];
+        let none = Uniforms::new();
+        let mut lit = Uniforms::new();
+        lit.set("sunDirection", Vec4::new(0.0, 1.0, 0.0, 0.0));
+        let mut other = Uniforms::new();
+        other.set("sunDirection", Vec4::new(1.0, 0.0, 0.0, 0.0));
+        let mut arena = UniformArena::new(256);
+        let mut shared = SharedBlocks::default();
+        let mut issues = Vec::new();
+        // A node inheriting `inherited` from `ancestor`.
+        let mut pack = |arena: &mut UniformArena,
+                        shared: &mut SharedBlocks,
+                        inherited: &Uniforms,
+                        ancestor: usize| {
+            let values = UniformValues {
+                engine: &engine,
+                node: inherited,
+            };
+            let sharing = Sharing {
+                blocks: shared,
+                shader: 3,
+                material: 1,
+                per_node: &model,
+                own: &none,
+                inherited,
+                inherited_from: Some(ancestor),
+            };
+            pack_draw(&layout, &values, arena, &mut issues, Some(sharing)).dynamic_offsets
+        };
+
+        // The same lighting through two ancestors: one Lighting block.
+        assert_eq!(pack(&mut arena, &mut shared, &lit, 5), [0, 0, 256]);
+        assert_eq!(pack(&mut arena, &mut shared, &lit, 6), [0, 0, 256]);
+        // Other lighting: a block of its own.
+        assert_eq!(pack(&mut arena, &mut shared, &other, 7), [0, 0, 512]);
+        assert_eq!(pack(&mut arena, &mut shared, &lit, 8), [0, 0, 256]);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 // are a 4 x 3 grid in one texture (`billboards.png`, tools/make_billboards.py); the node's
 // `slide` says which one is shown and `next` which comes next, wiped in from the left as
 // `blend` goes from 0 to 1. `brightness` changes every frame (a pulse, and off now and then).
+// These four are per instance (see the vertex shader), in `fragSlides`.
 // The picture's colours are light, not lit by the sun; a little sky and sun glint on the glass
 // in front of it; the city's fog.
 
@@ -29,11 +30,6 @@ layout(binding = 4) uniform Lighting {
     vec3 tint;
     vec3 emissive;
     float transparency;
-    // The billboard's own (set by the demo).
-    float slide;
-    float next;
-    float blend;
-    float brightness;
 } lighting;
 
 layout(location = 0) in vec3 fragNormal;
@@ -41,6 +37,8 @@ layout(location = 1) in vec3 fragPosition;
 layout(location = 2) in vec2 fragTexCoord;
 layout(location = 3) in vec4 fragLightSpace;
 layout(location = 4) in vec3 fragCamera;
+// The billboard's slide, next, blend and brightness.
+layout(location = 5) flat in vec4 fragSlides;
 
 layout(location = 0) out vec4 outColor;
 
@@ -76,11 +74,15 @@ vec3 pictureAt(float index, vec2 uv) {
 
 void main() {
     vec2 uv = fragTexCoord;
+    float slide = fragSlides.x;
+    float next = fragSlides.y;
+    float blend = fragSlides.z;
+    float brightness = fragSlides.w;
     // The next picture wipes in from the left, behind a bright edge.
-    bool showNext = uv.x < lighting.blend;
-    vec3 color = pictureAt(showNext ? lighting.next : lighting.slide, uv) * lighting.brightness;
-    float edge = 1.0 - smoothstep(0.0, 0.015, abs(uv.x - lighting.blend));
-    color += vec3(0.8) * edge * step(0.001, lighting.blend) * step(lighting.blend, 0.999);
+    bool showNext = uv.x < blend;
+    vec3 color = pictureAt(showNext ? next : slide, uv) * brightness;
+    float edge = 1.0 - smoothstep(0.0, 0.015, abs(uv.x - blend));
+    color += vec3(0.8) * edge * step(0.001, blend) * step(blend, 0.999);
 
     vec3 n = normalize(fragNormal);
     vec3 toCamera = normalize(fragCamera - fragPosition);

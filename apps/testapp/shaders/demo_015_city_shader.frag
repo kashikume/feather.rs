@@ -21,14 +21,8 @@ layout(binding = 4) uniform Lighting {
     vec3 horizonColor;
     vec3 groundColor;
     float fogDensity;
-    vec3 tint;
-    vec3 emissive;
     float shininess;
     float specularStrength;
-    float reflectivity;
-    // 0 for opaque surfaces; glass (drawn as transparent nodes) lets some of what is behind
-    // show through.
-    float transparency;
 } lighting;
 
 layout(location = 0) in vec3 fragNormal;
@@ -36,6 +30,11 @@ layout(location = 1) in vec3 fragPosition;
 layout(location = 2) in vec2 fragTexCoord;
 layout(location = 3) in vec4 fragLightSpace;
 layout(location = 4) in vec3 fragCamera;
+// Per node (see the vertex shader's instances).
+layout(location = 5) flat in vec3 fragTint;
+layout(location = 6) flat in float fragReflectivity;
+layout(location = 7) flat in vec3 fragEmissive;
+layout(location = 8) flat in float fragTransparency;
 
 layout(location = 0) out vec4 outColor;
 
@@ -78,7 +77,7 @@ void main() {
     local = mix(pad, 1.0 - pad, local);
     vec2 uv = plateMin + local * plateSize;
     vec4 texel = textureGrad(albedoMap, uv, dFdx(fragTexCoord) * plateSize, dFdy(fragTexCoord) * plateSize);
-    vec3 albedo = texel.rgb * mix(vec3(1.0), lighting.tint, texel.a);
+    vec3 albedo = texel.rgb * mix(vec3(1.0), fragTint, texel.a);
 
     vec3 n = normalize(fragNormal);
     vec3 toCamera = normalize(fragCamera - fragPosition);
@@ -99,14 +98,14 @@ void main() {
     vec3 r = reflect(-toCamera, n);
     float fresnel = mix(0.15, 1.0, pow(1.0 - max(dot(n, toCamera), 0.0), 4.0));
     vec3 reflection = sky(r) * (r.z < 0.0 ? sun * 0.6 + 0.4 : 1.0);
-    color = mix(color, reflection, clamp(lighting.reflectivity * fresnel, 0.0, 1.0));
+    color = mix(color, reflection, clamp(fragReflectivity * fresnel, 0.0, 1.0));
 
-    color += lighting.emissive;
+    color += fragEmissive;
 
     float distance = length(fragCamera - fragPosition);
     float fog = 1.0 - exp(-pow(distance * lighting.fogDensity, 2.0));
     color = mix(color, sky(-toCamera), fog);
 
     color = vec3(1.0) - exp(-color * 1.35);
-    outColor = vec4(color, 1.0 - lighting.transparency);
+    outColor = vec4(color, 1.0 - fragTransparency);
 }

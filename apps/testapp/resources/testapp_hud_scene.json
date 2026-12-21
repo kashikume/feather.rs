@@ -9,7 +9,7 @@
   "shaders": [
     {
       "name": "Text",
-      "vertex": "testapp_hud_shader.vert.spv",
+      "vertex": "testapp_hud_text_shader.vert.spv",
       "fragment": "testapp_hud_text_shader.frag.spv",
       "model_uniform": "model",
       "view_uniform": "view",
@@ -18,7 +18,7 @@
     },
     {
       "name": "Panel",
-      "vertex": "testapp_hud_shader.vert.spv",
+      "vertex": "testapp_hud_panel_shader.vert.spv",
       "fragment": "testapp_hud_panel_shader.frag.spv",
       "model_uniform": "model",
       "view_uniform": "view",

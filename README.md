@@ -152,6 +152,7 @@ goes to the demo alone.
 | 24   | Drive-in (spider) | The drive-in again, showing demo 19's walking spider with its shadow (the movie has its own shadow pass) on a canvas screen hanging from a beam and waving in the wind like demo 3's plates; its folds turn brighter or darker towards the projector |
 | 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
 | 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards showing screenshots of other demos, changing picture every few seconds and brightness every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back, people standing in twos and threes talking and waiting in the shelters, walkers stopping now and then at the shop windows), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, a free camera the user flies (`F`), and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
+| 27   | Instancing  | 64 × 64 cubes, each its own node with its own colour, rising and falling in a ripple, drawn in one call (up to 1,024 a call): the shortest example of an instanced shader (the model matrix and the colour in an instance block). `N` or a click turns instancing off and on; the picture stays the same, the HUD shows the draw calls. See [Instancing](#instancing) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -743,6 +744,10 @@ nodes that differ only in those values together. The pattern and its rules are i
 - When values outside the block differ between such nodes, they are drawn apart, and the engine
   logs once which value it was.
 - The shadow pass draws casters with the same mesh together for every shader.
+- Examples: demo 27 is the shortest (cubes with a colour each). The city's shaders (demos 15
+  and 26: `Lit`, `Window`, `Billboard`) and the test app HUD's (`Text`, `Panel`) are larger
+  ones: people's shirts, car paint, glass, billboard pictures, text colours and the characters'
+  rectangles of the font atlas are per instance, the city's lighting in uniform blocks.
 - `SceneStats::draw_calls` and `shadow_draw_calls` count the calls issued (`draws` and
   `shadow_draws` count the nodes); `FeatherApp::instancing` turns it off at run time.
 

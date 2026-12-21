@@ -159,7 +159,7 @@ fn respawn(ball: &mut Ball, random: &mut Random) {
 }
 
 /// A colour from hue, saturation and value, each in `0.0..=1.0`.
-fn hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> Vec3 {
+pub(super) fn hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> Vec3 {
     let channel = |n: f32| {
         let k = (n + hue * 6.0) % 6.0;
         value - value * saturation * (k.min(4.0 - k).clamp(0.0, 1.0))

@@ -38,6 +38,7 @@ use super::demo_023_drive_in::DriveInDemo;
 use super::demo_024_drive_in_spider::DriveInSpiderDemo;
 use super::demo_025_zoom::ZoomDemo;
 use super::demo_026_city_benchmark::CityBenchmarkDemo;
+use super::demo_027_instancing::InstancingDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -287,6 +288,10 @@ pub const DEMOS: &[DemoInfo] = &[
     DemoInfo {
         name: "City benchmark",
         create: |cx| Ok(Box::new(CityBenchmarkDemo::new(cx)?)),
+    },
+    DemoInfo {
+        name: "Instancing",
+        create: |cx| Ok(Box::new(InstancingDemo::new(cx.assets)?)),
     },
 ];
 

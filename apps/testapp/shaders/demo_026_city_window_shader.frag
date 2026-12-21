@@ -39,13 +39,8 @@ layout(binding = 5) uniform Lighting {
     vec3 horizonColor;
     vec3 groundColor;
     float fogDensity;
-    // As the city shader's: inherited from the `City` node.
-    vec3 tint;
-    vec3 emissive;
-    float transparency;
     float shininess;
     float specularStrength;
-    float reflectivity;
     // The style's window opening within a bay and floor (facade texture coordinates).
     float windowU0;
     float windowU1;
@@ -66,6 +61,11 @@ layout(location = 1) in vec3 fragPosition;
 layout(location = 2) in vec2 fragTexCoord;
 layout(location = 3) in vec4 fragLightSpace;
 layout(location = 4) in vec3 fragCamera;
+// Per node (see the vertex shader's instances).
+layout(location = 5) flat in vec3 fragTint;
+layout(location = 6) flat in float fragReflectivity;
+layout(location = 7) flat in vec3 fragEmissive;
+layout(location = 8) flat in float fragTransparency;
 
 layout(location = 0) out vec4 outColor;
 
@@ -178,7 +178,7 @@ void main() {
     float sun = diffuse > 0.0 ? sunlight(n, sunDir) : 0.0;
     vec3 halfway = normalize(sunDir + toCamera);
     float specular = pow(max(dot(n, halfway), 0.0), lighting.shininess) * lighting.specularStrength;
-    vec3 frameColor = frame.rgb * lighting.tint * (ambient * street + lighting.sunColor * diffuse * sun);
+    vec3 frameColor = frame.rgb * fragTint * (ambient * street + lighting.sunColor * diffuse * sun);
 
     // The room: which one, from the bay's corner in the world.
     vec3 along = normalize(cross(vec3(0.0, 0.0, 1.0), n));
@@ -354,14 +354,14 @@ void main() {
     vec3 r = reflect(-toCamera, n);
     float fresnel = mix(0.15, 1.0, pow(1.0 - max(dot(n, toCamera), 0.0), 4.0));
     vec3 reflection = sky(r) * (r.z < 0.0 ? sun * 0.6 + 0.4 : 1.0);
-    vec3 glass = mix(roomColor * 0.85, reflection, clamp(lighting.reflectivity * fresnel, 0.0, 1.0))
+    vec3 glass = mix(roomColor * 0.85, reflection, clamp(fragReflectivity * fresnel, 0.0, 1.0))
         + lighting.sunColor * specular * sun;
 
-    vec3 color = mix(glass, frameColor, frame.a) + lighting.emissive;
+    vec3 color = mix(glass, frameColor, frame.a) + fragEmissive;
 
     float fog = 1.0 - exp(-pow(distance * lighting.fogDensity, 2.0));
     color = mix(color, sky(-toCamera), fog);
 
     color = vec3(1.0) - exp(-color * 1.35);
-    outColor = vec4(color, 1.0 - lighting.transparency);
+    outColor = vec4(color, 1.0 - fragTransparency);
 }
