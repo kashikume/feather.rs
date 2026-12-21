@@ -32,6 +32,9 @@ how shaders read their per-node values, so it needs a design of its own.
 
 **Check**: draw count and collect time in demo 15.
 
+**Plan**: [instancing-plan.md](instancing-plan.md). Demo 26 at Heavy draws 4,947 nodes in 93
+groups of the same mesh and material.
+
 ## Pipelines and swapchain
 
 ### 2. Keep pipelines across resizes
