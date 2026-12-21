@@ -168,6 +168,20 @@ def main():
               f"{fmt(fm['p99'])} | {fmt(fm['worst'])} | {v['draws']:,.0f} | {v['culled']:,.0f} | {v['shadow_draws']:,.0f} | "
               f"{fmt(v['collect_ms'], 2)} | {fmt(v['update_ms'], 2)} |")
     w("")
+    # Reports from demo 26 after engine improvement 6 also count what the frames bound.
+    if all("set_binds" in v for r in reports.values() for v in r["views"]):
+        w("### Binds per camera")
+        w("")
+        w("What each frame's command buffer bound, all scenes, means per frame: pipelines, draws with other "
+          "descriptor sets than the draw before (another material's textures), and mesh buffers (vertex and index).")
+        w("")
+        w("| Level | Camera | city draws | pipelines | descriptor sets | mesh buffers |")
+        w("| --- | --- | --- | --- | --- | --- |")
+        for level, r in reports.items():
+            for v in r["views"]:
+                w(f"| {level.capitalize()} | {v['view']} | {v['draws']:,.0f} | {fmt(v['pipeline_binds'])} | "
+                  f"{v['set_binds']:,.0f} | {v['buffer_binds']:,.0f} |")
+        w("")
     note = PERF / f"{name}.md"
     note.write_text("\n".join(out), encoding="utf-8", newline="\n")
     print(note)

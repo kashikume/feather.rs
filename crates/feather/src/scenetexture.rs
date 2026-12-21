@@ -14,6 +14,7 @@ use vulkanalia::prelude::v1_0::*;
 
 use super::atlas::ColorSpace;
 use super::commandbuffers::{record_draws, GpuDraw};
+use super::featherapp::BindCounts;
 use super::gpuimage::image_format;
 use super::images::{create_image, create_image_view};
 
@@ -365,13 +366,13 @@ impl SceneTextureGpu {
 }
 
 /// Records `pass` into `command_buffer`, outside any render pass: the texture scene's draws,
-/// then the mipmaps.
+/// then the mipmaps. Gives what the draws bound.
 pub unsafe fn record_texture_pass(
     device: &Device,
     command_buffer: vk::CommandBuffer,
     pass: &TexturePass,
     draws: &[GpuDraw],
-) {
+) -> BindCounts {
     let render_area = vk::Rect2D::builder()
         .offset(vk::Offset2D::default())
         .extent(pass.extent)
@@ -397,7 +398,7 @@ pub unsafe fn record_texture_pass(
         .render_area(render_area)
         .clear_values(clear_values);
     device.cmd_begin_render_pass(command_buffer, &info, vk::SubpassContents::INLINE);
-    record_draws(
+    let binds = record_draws(
         device,
         command_buffer,
         &draws[pass.draws.clone()],
@@ -408,6 +409,7 @@ pub unsafe fn record_texture_pass(
     if pass.mip_levels > 1 {
         record_mipmaps(device, command_buffer, pass);
     }
+    binds
 }
 
 /// Blits mip levels 1.. from level 0 (in `TRANSFER_SRC_OPTIMAL`, as the pass leaves it), each

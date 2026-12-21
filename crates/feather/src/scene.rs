@@ -81,21 +81,36 @@ impl Culling {
 }
 
 /// Puts draw items in the order to draw them:
-/// 1. opaque items, grouped by shader so the renderer switches pipelines as little as possible;
+/// 1. opaque items, grouped by shader so the renderer switches pipelines as little as possible,
+///    within a shader by material (descriptor sets) and within a material by mesh buffer
+///    (vertex and index buffers);
 /// 2. transparent items, from the farthest to the nearest, so each is blended over everything
 ///    behind it.
 ///
 /// Distances are measured along the view direction of `view` (the camera's view matrix) to each
-/// node's origin. Items at the same place keep their order.
+/// node's origin. Every item's key is computed once (one matrix product per transparent item,
+/// not per comparison); the sort is stable, so items with the same key (at the same place)
+/// keep their order.
 pub fn sort_for_rendering(items: &mut [DrawItem], view: &Mat4) {
-    // Distance in front of the camera; the camera looks down -Z in view space.
-    let depth = |item: &DrawItem| -(view * item.model.w).z;
-    items.sort_by(|a, b| match (a.transparent, b.transparent) {
-        (false, false) => a.shader.cmp(&b.shader),
-        (false, true) => std::cmp::Ordering::Less,
-        (true, false) => std::cmp::Ordering::Greater,
-        (true, true) => depth(b).total_cmp(&depth(a)),
+    items.sort_by_cached_key(|item| {
+        if item.transparent {
+            // Distance in front of the camera (it looks down -Z in view space), farthest first.
+            let depth = -(view * item.model.w).z;
+            (1u8, !ordered_bits(depth) as usize, 0, 0)
+        } else {
+            (0u8, item.shader, item.material, item.mesh_buffer)
+        }
     });
+}
+
+/// The bits of `x` as an integer in the order of `f32::total_cmp`.
+fn ordered_bits(x: f32) -> u32 {
+    let bits = x.to_bits();
+    if bits & 0x8000_0000 != 0 {
+        !bits
+    } else {
+        bits | 0x8000_0000
+    }
 }
 
 /// Source of `Scene::get_id` values.
@@ -2188,6 +2203,35 @@ mod tests {
         let order: Vec<usize> = items.iter().map(|i| i.node).collect();
         // Shader 0, then 1, then 2 (in their original order), then the transparent item.
         assert_eq!(order, [4, 2, 0, 3, 1]);
+    }
+
+    #[test]
+    fn opaque_items_of_a_shader_are_grouped_by_material_then_mesh_buffer() {
+        let view = <Mat4 as cgmath::SquareMatrix>::identity();
+        let item = |node, material, mesh_buffer| DrawItem {
+            material,
+            mesh_buffer,
+            ..item_at(node, 1, false, 0.0)
+        };
+        let mut items = vec![
+            item(0, 2, 0),
+            item(1, 1, 1),
+            item(2, 2, 1),
+            item(3, 1, 0),
+            item(4, 1, 1),
+            item(5, 2, 0),
+        ];
+        sort_for_rendering(&mut items, &view);
+        let order: Vec<usize> = items.iter().map(|i| i.node).collect();
+        assert_eq!(order, [3, 1, 4, 0, 5, 2]);
+    }
+
+    #[test]
+    fn ordered_bits_follow_total_cmp() {
+        let values = [-f32::INFINITY, -5.0, -0.5, -0.0, 0.0, 0.25, 3.0, 1e30, f32::INFINITY];
+        for pair in values.windows(2) {
+            assert!(ordered_bits(pair[0]) < ordered_bits(pair[1]), "{pair:?}");
+        }
     }
 
     #[test]

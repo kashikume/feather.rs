@@ -996,9 +996,8 @@ impl App {
         let mut stats = FrameStats::default();
         let mut frame = self.collect_draws(&mut stats)?;
         stats.collect_time = collect_start.elapsed().as_secs_f32();
-        self.report_frame_stats(&stats);
         self.upload_uniforms(image_index, &frame.arena, &mut frame.draws)?;
-        record_command_buffer(
+        stats.binds = record_command_buffer(
             &self.device,
             &self.data,
             image_index,
@@ -1007,6 +1006,7 @@ impl App {
             &frame.draws,
             frame.window_draws.clone(),
         )?;
+        self.report_frame_stats(&stats);
 
         let wait_semaphores = &[self.data.image_available_semaphores[self.frame]];
         let wait_stages = &[vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];

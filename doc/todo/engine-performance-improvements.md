@@ -107,6 +107,17 @@ the comparator, a matrix-vector product per comparison. Opaque items are grouped
 
 **Check**: same image; fewer binds per frame (count them in `record_command_buffer`).
 
+**Done** (2026-12-21): `sort_for_rendering` uses `sort_by_cached_key`, one key per item
+(opaque: shader, material, mesh buffer; transparent: the depth's bits, ordered like
+`f32::total_cmp`, farthest first). The sort stays stable: items with the same key keep the
+order the scene gave them, which the tests rely on. `record_draws` counts what it binds;
+`FrameStats::binds` (`BindCounts`: pipelines, changes of descriptor sets, mesh buffers) gives
+them to the app, and demo 26's reports have them per camera. In demo 26 the old order already
+bound no more than the new: with the shader-only order, Light and Medium bound 22–51 pipelines,
+as many descriptor set changes and 17–46 mesh buffers per frame, because the city's materials
+share their atlases and the scene has two mesh buffers. Little was left to save there; see
+`doc/perf/` for the run after the change.
+
 ### 7. Cheaper hierarchy traversal
 
 **Problem**:

@@ -147,6 +147,30 @@ pub struct FrameStats {
     /// How long the engine took to collect the draws of every scene and pack their uniforms, in
     /// seconds.
     pub collect_time: f32,
+    /// What the frame's main and texture passes bound (shadow passes apart).
+    pub binds: BindCounts,
+}
+
+/// How many times a frame's command buffer binds things (`FrameStats::binds`): what sorting the
+/// draws saves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BindCounts {
+    /// Pipelines bound: one per change of shader (or transparency).
+    pub pipelines: usize,
+    /// Draws whose descriptor sets differ from the previous draw's (another material's
+    /// textures). Sets are bound for every draw, for its uniforms' offsets; these are the ones
+    /// with other sets.
+    pub descriptor_sets: usize,
+    /// Vertex and index buffers bound: one per change of mesh buffer.
+    pub vertex_buffers: usize,
+}
+
+impl std::ops::AddAssign for BindCounts {
+    fn add_assign(&mut self, other: Self) {
+        self.pipelines += other.pipelines;
+        self.descriptor_sets += other.descriptor_sets;
+        self.vertex_buffers += other.vertex_buffers;
+    }
 }
 
 impl FrameStats {

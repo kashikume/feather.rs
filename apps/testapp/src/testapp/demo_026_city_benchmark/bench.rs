@@ -1,6 +1,7 @@
 //! The benchmark run: its script (a warm-up, then each camera in turn), the frames measured
 //! and the statistics of the report.
 
+use feather::featherapp::BindCounts;
 use serde::Serialize;
 
 /// The demo's clock advances this much per frame during a run, whatever the wall clock does,
@@ -24,6 +25,8 @@ pub struct Sample {
     pub draws: usize,
     pub culled: usize,
     pub shadow_draws: usize,
+    /// What the frame's command buffer bound (`FrameStats::binds`, all scenes).
+    pub binds: BindCounts,
 }
 
 /// A run in progress: frames counted on the demo's clock, samples per camera.
@@ -160,6 +163,10 @@ pub struct ViewResult {
     pub draws: f32,
     pub culled: f32,
     pub shadow_draws: f32,
+    /// Pipelines, other descriptor sets and mesh buffers bound per frame (means, all scenes).
+    pub pipeline_binds: f32,
+    pub set_binds: f32,
+    pub buffer_binds: f32,
 }
 
 impl ViewResult {
@@ -182,6 +189,9 @@ impl ViewResult {
             draws: mean(&|s| s.draws as f32),
             culled: mean(&|s| s.culled as f32),
             shadow_draws: mean(&|s| s.shadow_draws as f32),
+            pipeline_binds: mean(&|s| s.binds.pipelines as f32),
+            set_binds: mean(&|s| s.binds.descriptor_sets as f32),
+            buffer_binds: mean(&|s| s.binds.vertex_buffers as f32),
         }
     }
 
@@ -308,6 +318,11 @@ mod tests {
             draws,
             culled: 10,
             shadow_draws: 5,
+            binds: BindCounts {
+                pipelines: 4,
+                descriptor_sets: 20,
+                vertex_buffers: 6,
+            },
         };
         let samples: Vec<Sample> = (0..9)
             .map(|_| sample(0.010, 100))
@@ -324,6 +339,7 @@ mod tests {
         assert!((result.update_ms - 1.0).abs() < 1e-4);
         assert_eq!(result.draws, 110.0);
         assert_eq!(result.culled, 10.0);
+        assert_eq!(result.set_binds, 20.0);
         // No frames: zeros, not NaN.
         let empty = ViewResult::of("Above", &[]);
         assert_eq!(

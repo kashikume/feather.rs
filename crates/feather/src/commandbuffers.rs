@@ -4,6 +4,7 @@ use anyhow::Result;
 use vulkanalia::prelude::v1_0::*;
 
 use super::appdata::AppData;
+use super::featherapp::BindCounts;
 use super::pipeline::{DescriptorSets, PipelineKey, SamplerBindings};
 use super::scenetexture::{record_texture_pass, TexturePass};
 use super::shadowpass::{record_shadow_pass, ShadowPass};
@@ -69,8 +70,9 @@ pub unsafe fn record_command_buffer(
     texture_passes: &[TexturePass],
     draws: &[GpuDraw],
     window_draws: Range<usize>,
-) -> Result<()> {
+) -> Result<BindCounts> {
     let command_buffer = data.command_buffers[image_index];
+    let mut binds = BindCounts::default();
 
     device.reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty())?;
 
@@ -85,7 +87,7 @@ pub unsafe fn record_command_buffer(
         }
     }
     for pass in texture_passes {
-        record_texture_pass(device, command_buffer, pass, draws);
+        binds += record_texture_pass(device, command_buffer, pass, draws);
     }
 
     let render_area = vk::Rect2D::builder()
@@ -114,22 +116,25 @@ pub unsafe fn record_command_buffer(
 
     device.cmd_begin_render_pass(command_buffer, &info, vk::SubpassContents::INLINE);
 
-    record_draws(device, command_buffer, &draws[window_draws], *render_area);
+    binds += record_draws(device, command_buffer, &draws[window_draws], *render_area);
 
     device.cmd_end_render_pass(command_buffer);
     device.end_command_buffer(command_buffer)?;
 
-    Ok(())
+    Ok(binds)
 }
 
-/// Records `draws` inside a begun render pass covering `render_area`, binding pipelines,
-/// descriptor sets and buffers only when they change.
+/// Records `draws` inside a begun render pass covering `render_area`, binding pipelines and
+/// buffers only when they change (descriptor sets every draw, for its dynamic offsets). Gives
+/// what it bound.
 pub unsafe fn record_draws(
     device: &Device,
     command_buffer: vk::CommandBuffer,
     draws: &[GpuDraw],
     render_area: vk::Rect2D,
-) {
+) -> BindCounts {
+    let mut binds = BindCounts::default();
+    let mut bound_sets = None;
     let depth_clear_value = vk::ClearValue {
         depth_stencil: vk::ClearDepthStencilValue {
             depth: 1.0,
@@ -159,8 +164,13 @@ pub unsafe fn record_draws(
                 draw.pipeline,
             );
             bound_pipeline = Some(draw.pipeline);
+            binds.pipelines += 1;
         }
 
+        if bound_sets != Some(draw.descriptor_sets) {
+            bound_sets = Some(draw.descriptor_sets);
+            binds.descriptor_sets += 1;
+        }
         if !draw.descriptor_sets.as_slice().is_empty() {
             device.cmd_bind_descriptor_sets(
                 command_buffer,
@@ -192,6 +202,7 @@ pub unsafe fn record_draws(
                 vk::IndexType::UINT32,
             );
             bound_buffers = Some((draw.vertex_buffer, draw.index_buffer));
+            binds.vertex_buffers += 1;
         }
 
         device.cmd_draw_indexed(
@@ -203,4 +214,5 @@ pub unsafe fn record_draws(
             0,
         );
     }
+    binds
 }

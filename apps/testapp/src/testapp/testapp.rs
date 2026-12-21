@@ -2218,6 +2218,7 @@ mod tests {
             ],
             texture_scenes: Vec::new(),
             collect_time: 0.002,
+            ..FrameStats::default()
         };
         let mut frames = 0;
         while storage.list("bench").unwrap().is_empty() {
@@ -2759,6 +2760,7 @@ mod tests {
             scenes: vec![scene(draws, 1000), scene(2, 200), scene(77, 77)],
             texture_scenes: Vec::new(),
             collect_time,
+            ..FrameStats::default()
         };
         let panel = hud.panel();
         let height = |hud: &TestHud| hud.hud().widget(panel).unwrap().base().rect().height();
@@ -2799,6 +2801,7 @@ mod tests {
                 scenes: vec![scene(3, 3), scene(77, 77)],
                 texture_scenes: Vec::new(),
                 collect_time: 0.001,
+                ..FrameStats::default()
             },
             1,
         );
@@ -2821,6 +2824,7 @@ mod tests {
                 scenes: vec![scene(3, 3), scene(77, 77)],
                 texture_scenes: vec![scene(9, 9)],
                 collect_time: 0.001,
+                ..FrameStats::default()
             },
             1,
         );
