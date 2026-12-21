@@ -173,3 +173,24 @@ Each step is its own commit, with tests:
 5. **One walk for `update_nodes` and `draw_items`**: **no**. `draw_items` runs per culling setup
    and skips hidden subtrees, `update_nodes` must reach every node; with part A both walks are
    cheap.
+
+## Status
+
+- **Step 1 done.** `Node::children` is a `Vec` in the order the children were added
+  (`get_children` returns `&[usize]`; `add_child`, `remove_child` and `set_parent` are now
+  `pub(crate)`, so only the scene changes the hierarchy). The scene keeps `roots`, updated in
+  `create_root_node`, `disconnect_node` and `remove_node`; `Scene::root_nodes()` returns it.
+  `update_nodes` and `draw_items` walk children in order, so draws that sort equal keep the
+  hierarchy's order in every run (README, "Drawing order and transparency"). Tests for the
+  order of children and draws, the root list, and a disconnected subtree's uniforms.
+  Demo 26 on Windows (release), against the reports of 3d6f6b6:
+
+  | | Heavy | Extreme |
+  | --- | --- | --- |
+  | fps | 38.5 → 43.7 | 13.75 → 15.71 |
+  | *prepare*, ms | 11.0 → 9.0 | 30.5 → 24.5 |
+  | *draw items*, ms | 2.14 → 0.97 | 7.86 → 2.89 |
+
+  The walk was costlier than the timers in "Measurements" showed (6 ms of *prepare* at
+  Extreme, not 5.8 for the whole walk): the `HashSet`s also slowed the uniform work done per
+  child. Same picture in the debug build of demo 26, validation clean.

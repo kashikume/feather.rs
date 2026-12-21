@@ -167,7 +167,11 @@ pub struct Scene {
     id: u64,
     pub meshes: ObjDB<Mesh>,
     pub buffers: ObjDB<MeshBuffer>,
+    /// Add and remove nodes with `create_root_node`, `create_node` and `remove_node`, which
+    /// keep the hierarchy and the root list in step.
     pub nodes: ObjDB<Node>,
+    /// The nodes without a parent, in the order they became roots.
+    roots: Vec<usize>,
     pub atlases: ObjDB<Atlas>,
     pub shaders: ObjDB<Shader>,
     pub materials: ObjDB<Material>,
@@ -187,6 +191,7 @@ impl Scene {
             meshes: ObjDB::new(),
             buffers: ObjDB::new(),
             nodes: ObjDB::new(),
+            roots: Vec::new(),
             atlases: ObjDB::new(),
             shaders: ObjDB::new(),
             materials: ObjDB::new(),
@@ -220,8 +225,9 @@ impl Scene {
     }
 
     pub fn create_root_node(&mut self, name: Option<String>) -> usize {
-        let node = Node::new_root(name);
-        self.nodes.add(node)
+        let handle = self.nodes.add(Node::new_root(name));
+        self.roots.push(handle);
+        handle
     }
 
     pub fn create_node(&mut self, name: Option<String>, parent_handle: usize) -> Result<usize> {
@@ -249,6 +255,7 @@ impl Scene {
         if let Some(parent_node) = self.nodes.get_mut(parent) {
             parent_node.remove_child(node_handle);
         }
+        self.roots.push(node_handle);
         Ok(())
     }
 
@@ -257,6 +264,7 @@ impl Scene {
     /// Animations targeting any of the removed nodes (`Animation::get_target`) are cancelled.
     pub fn remove_node(&mut self, node_handle: usize) -> Result<()> {
         self.disconnect_node(node_handle)?;
+        self.roots.retain(|&r| r != node_handle);
         let mut removed = HashSet::new();
         let mut stack = vec![node_handle];
         while let Some(handle) = stack.pop() {
@@ -501,18 +509,16 @@ impl Scene {
         Ok(())
     }
 
-    fn root_nodes(&self) -> Vec<usize> {
-        self.nodes
-            .iter()
-            .filter(|n| n.is_root())
-            .map(|n| n.get_handle())
-            .collect()
+    /// The root nodes, in the order they became roots.
+    pub fn root_nodes(&self) -> &[usize] {
+        &self.roots
     }
 
     /// Recomputes the dynamic uniforms and global transforms of every node, starting from the
     /// root nodes.
     pub fn update_nodes(&mut self) {
-        for root in self.root_nodes() {
+        for index in 0..self.roots.len() {
+            let root = self.roots[index];
             self.update_subtree(root, &Uniforms::new(), None, None);
         }
     }
@@ -560,7 +566,8 @@ impl Scene {
             let for_children = node.uniforms_for_children();
             let source = node.source_for_children();
             let global = node.get_global_transform();
-            for &child in node.get_children() {
+            // Reversed, so that children are visited in the order they were added.
+            for &child in node.get_children().iter().rev() {
                 stack.push((child, for_children.clone(), source, global));
             }
         }
@@ -576,7 +583,8 @@ impl Scene {
     /// Without `culling`, every item is `in_view`.
     pub fn draw_items(&self, culling: Option<&Culling>) -> Vec<DrawItem> {
         let mut items = Vec::new();
-        let mut stack = self.root_nodes();
+        // Reversed, so that nodes are listed in the order they were added, parents first.
+        let mut stack: Vec<usize> = self.roots.iter().rev().copied().collect();
         while let Some(handle) = stack.pop() {
             let Some(node) = self.nodes.get(handle) else {
                 continue;
@@ -584,7 +592,7 @@ impl Scene {
             if !node.is_visible() {
                 continue;
             }
-            stack.extend(node.get_children());
+            stack.extend(node.get_children().iter().rev());
 
             let Some(data) = node
                 .get_mesh()
@@ -927,6 +935,81 @@ mod tests {
         let node = scene.get_node(a).unwrap();
         assert_eq!(node.get_parent(), None);
         assert!(node.is_root());
+    }
+
+    #[test]
+    fn children_keep_the_order_they_were_added_in() {
+        let mut scene = Scene::new();
+        let root = scene.create_root_node(None);
+        let children: Vec<usize> = (0..20)
+            .map(|_| scene.create_node(None, root).unwrap())
+            .collect();
+        assert_eq!(scene.get_node(root).unwrap().get_children(), children);
+
+        scene.remove_node(children[5]).unwrap();
+        scene.disconnect_node(children[12]).unwrap();
+        let kept: Vec<usize> = children
+            .iter()
+            .copied()
+            .filter(|&c| c != children[5] && c != children[12])
+            .collect();
+        assert_eq!(scene.get_node(root).unwrap().get_children(), kept);
+    }
+
+    #[test]
+    fn root_list_follows_creating_disconnecting_and_removing() {
+        let mut scene = Scene::new();
+        let a = scene.create_root_node(None);
+        let b = scene.create_root_node(None);
+        let child = scene.create_node(None, a).unwrap();
+        let grandchild = scene.create_node(None, child).unwrap();
+        assert_eq!(scene.root_nodes(), [a, b]);
+
+        // A disconnected node becomes a root, with its subtree.
+        scene.disconnect_node(child).unwrap();
+        assert_eq!(scene.root_nodes(), [a, b, child]);
+        // Disconnecting a root changes nothing.
+        scene.disconnect_node(child).unwrap();
+        assert_eq!(scene.root_nodes(), [a, b, child]);
+
+        // Removing a root removes it from the list; removing a non-root doesn't touch it.
+        scene.remove_node(grandchild).unwrap();
+        scene.remove_node(a).unwrap();
+        assert_eq!(scene.root_nodes(), [b, child]);
+
+        // A handle given again to a node with a parent isn't a root.
+        let reused = scene.create_node(None, b).unwrap();
+        assert_ne!(reused, child);
+        assert_eq!(scene.root_nodes(), [b, child]);
+
+        // The root list is the set of nodes without a parent.
+        let mut expected: Vec<usize> = scene
+            .nodes
+            .iter()
+            .filter(|n| n.is_root())
+            .map(|n| n.get_handle())
+            .collect();
+        let mut roots = scene.root_nodes().to_vec();
+        expected.sort();
+        roots.sort();
+        assert_eq!(roots, expected);
+    }
+
+    #[test]
+    fn update_nodes_reaches_disconnected_subtrees() {
+        let mut scene = Scene::new();
+        let root = scene.create_root_node(None);
+        let child = scene.create_node(None, root).unwrap();
+        let grandchild = scene.create_node(None, child).unwrap();
+        scene.get_node_mut(child).unwrap().uniforms_mut().set("x", 1u32);
+        scene.disconnect_node(child).unwrap();
+        scene.update_nodes();
+        assert!(scene
+            .get_node(grandchild)
+            .unwrap()
+            .dynamic_uniforms()
+            .get("x")
+            .is_some());
     }
 
     #[test]
@@ -2028,6 +2111,39 @@ mod tests {
                 vertex_offset: data_b.vertex_begin_index as i32,
             }
         );
+    }
+
+    #[test]
+    fn draw_items_list_nodes_in_the_order_they_were_added() {
+        let mut scene = Scene::new();
+        let mesh = scene.add_mesh(test_mesh(3, 3));
+        let (_, material) = test_material(&mut scene);
+        let with_mesh = |scene: &mut Scene, node: usize| {
+            scene.node_set_mesh(node, mesh).unwrap();
+            scene.node_set_material(node, material).unwrap();
+            node
+        };
+        // Depth first, parents before their children, siblings and roots in the order they
+        // were added.
+        let first = scene.create_root_node(None);
+        let mut expected = vec![with_mesh(&mut scene, first)];
+        let parent = scene.create_node(None, first).unwrap();
+        expected.push(with_mesh(&mut scene, parent));
+        let children: Vec<usize> = (0..10)
+            .map(|_| scene.create_node(None, parent).unwrap())
+            .collect();
+        let sibling = scene.create_node(None, first).unwrap();
+        let second = scene.create_root_node(None);
+        for &child in &children {
+            expected.push(with_mesh(&mut scene, child));
+        }
+        expected.push(with_mesh(&mut scene, sibling));
+        expected.push(with_mesh(&mut scene, second));
+        scene.build_missing_mesh_buffers().unwrap();
+        scene.update_nodes();
+
+        let nodes: Vec<usize> = scene.draw_items(None).iter().map(|i| i.node).collect();
+        assert_eq!(nodes, expected);
     }
 
     #[test]

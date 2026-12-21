@@ -726,6 +726,10 @@ engine sorts the draws (`scene::sort_for_rendering`):
 2. transparent nodes, from the farthest to the nearest (by the distance of each node's origin
    along the camera's view direction), so each one is blended over everything behind it.
 
+Draws that sort equal keep the hierarchy's order: depth first, a parent before its children,
+siblings (and root nodes) in the order they were created. So the order is the same in every
+run.
+
 Transparent nodes are drawn with a second pipeline of their shader: blending on, and the depth
 test on but depth writes off, so they are hidden by opaque objects in front of them but don't hide
 each other. The vases demos (6 and 17) use this for their glass vases.

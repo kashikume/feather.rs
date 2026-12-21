@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use cgmath::SquareMatrix;
 
 use super::math::Mat4;
@@ -10,7 +8,8 @@ pub struct Node {
     name: Option<String>,
     handle: usize,
     parent: Option<usize>,
-    children: HashSet<usize>,
+    /// In the order they were added.
+    children: Vec<usize>,
     /// Transform relative to the parent node.
     transform: Mat4,
     /// Transform relative to the scene (parent's global transform × `transform`).
@@ -56,7 +55,7 @@ impl Node {
             name,
             handle: usize::MAX,
             parent: parent,
-            children: HashSet::new(),
+            children: Vec::new(),
             transform: Mat4::identity(),
             global_transform: None,
             transparent,
@@ -88,19 +87,26 @@ impl Node {
         self.parent.is_none()
     }
 
-    pub fn add_child(&mut self, child: usize) {
-        self.children.insert(child);
+    /// Adds `child` after the existing children. Use `Scene::create_node`, which also sets the
+    /// child's parent.
+    pub(crate) fn add_child(&mut self, child: usize) {
+        debug_assert!(!self.children.contains(&child), "node {child} added twice");
+        self.children.push(child);
     }
 
-    pub fn remove_child(&mut self, child: usize) {
-        self.children.remove(&child);
+    /// Removes `child`, keeping the order of the others.
+    pub(crate) fn remove_child(&mut self, child: usize) {
+        if let Some(index) = self.children.iter().position(|&c| c == child) {
+            self.children.remove(index);
+        }
     }
 
-    pub fn get_children(&self) -> &HashSet<usize> {
+    /// The children, in the order they were added.
+    pub fn get_children(&self) -> &[usize] {
         &self.children
     }
 
-    pub fn set_parent(&mut self, parent: Option<usize>) {
+    pub(crate) fn set_parent(&mut self, parent: Option<usize>) {
         self.parent = parent;
     }
 
@@ -324,24 +330,13 @@ mod tests {
     #[test]
     fn add_and_remove_children() {
         let mut node = Node::new_root(None);
+        node.add_child(3);
         node.add_child(1);
         node.add_child(2);
-        assert_eq!(node.get_children().len(), 2);
-        assert!(node.get_children().contains(&1));
-        assert!(node.get_children().contains(&2));
+        assert_eq!(node.get_children(), [3, 1, 2]); // the order they were added
 
         node.remove_child(1);
-        assert_eq!(node.get_children().len(), 1);
-        assert!(!node.get_children().contains(&1));
-        assert!(node.get_children().contains(&2));
-    }
-
-    #[test]
-    fn add_same_child_twice_keeps_one() {
-        let mut node = Node::new_root(None);
-        node.add_child(1);
-        node.add_child(1);
-        assert_eq!(node.get_children().len(), 1);
+        assert_eq!(node.get_children(), [3, 2]); // the others keep their order
     }
 
     #[test]
