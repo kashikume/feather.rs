@@ -192,7 +192,11 @@ rate, the engine's collect time, the demo's own update time and the draws, culle
 shadow draws. The results are shown, logged, and written with the settings, the platform and
 the load times to the app's storage as `bench/<unix time>_<level>.json`
 (`%LOCALAPPDATA%\FeatherTestApp\bench\` on Windows; on Android see
-[doc/android.md](doc/android.md#storage)). Measure release builds (`cargo run --release -- 26`).
+[doc/android.md](doc/android.md#storage)). Measure release builds (`cargo run --release -- 26`). Measurements, with the commit and the hardware they were made on, are kept in
+[doc/perf/](doc/perf): a note a measurement, named `<date>_<hhmm>_<commit>.md` (when the note was
+made, so that several a day still sort by time), with the runs' reports in a folder of the same
+name. The first: [2026-12-21_1519_bdbc861.md](doc/perf/2026-12-21_1519_bdbc861.md), Windows and
+the Galaxy S25.
 
 The load level and switches are kept in `state.json` with the demo shown last.
 
