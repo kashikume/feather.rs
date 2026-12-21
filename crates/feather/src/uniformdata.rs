@@ -30,19 +30,20 @@ impl UniformValues<'_> {
 }
 
 /// Something wrong with the uniforms of a draw. The draw still happens; the affected uniform
-/// keeps zero bytes.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// keeps zero bytes. Names are ids (`UniformName`), so an issue is copied, compared and hashed
+/// as integers: draws find them every frame, and only new ones are turned into text (logged).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UniformIssue {
     /// The shader uses a uniform that has no value.
-    Missing(String),
+    Missing(UniformName),
     /// The value doesn't match the uniform's type in the shader.
     WrongType {
-        name: String,
+        name: UniformName,
         expected: UniformType,
         found: &'static str,
     },
     /// A value is set for a uniform the shader doesn't have.
-    Unused(String),
+    Unused(UniformName),
     /// The shader has a texture sampler for this slot, but the material's slot is empty.
     NoTexture(usize),
     /// The material's texture in this slot belongs to an atlas that isn't in the scene.
@@ -87,9 +88,9 @@ pub fn fill_members(
 ) {
     for member in members {
         match values.get(member.name) {
-            None => issues.push(UniformIssue::Missing(member.name.to_string())),
+            None => issues.push(UniformIssue::Missing(member.name)),
             Some(value) if !member.ty.accepts(value) => issues.push(UniformIssue::WrongType {
-                name: member.name.to_string(),
+                name: member.name,
                 expected: member.ty,
                 found: value.glsl_type(),
             }),
@@ -171,7 +172,7 @@ pub fn pack_draw(
         packed.push_constants = vec![0; push.size as usize];
         fill_members(&mut packed.push_constants, &push.members, values, issues);
     }
-    issues.extend(unused_uniforms(layout, values.node));
+    unused_uniforms(layout, values.node, issues);
     packed
 }
 
@@ -267,13 +268,14 @@ pub fn sampler_sources(
         .collect()
 }
 
-/// Node uniforms the shader has no place for.
-pub fn unused_uniforms(layout: &ShaderLayout, uniforms: &Uniforms) -> Vec<UniformIssue> {
-    uniforms
-        .iter()
-        .filter(|u| layout.find(u.name).is_none())
-        .map(|u| UniformIssue::Unused(u.name.to_string()))
-        .collect()
+/// Adds to `issues` the node uniforms the shader has no place for.
+pub fn unused_uniforms(layout: &ShaderLayout, uniforms: &Uniforms, issues: &mut Vec<UniformIssue>) {
+    issues.extend(
+        uniforms
+            .iter()
+            .filter(|u| layout.find(u.name).is_none())
+            .map(|u| UniformIssue::Unused(u.name)),
+    );
 }
 
 #[cfg(test)]
@@ -607,13 +609,13 @@ mod tests {
             issues,
             [
                 UniformIssue::WrongType {
-                    name: "view".to_string(),
+                    name: UniformName::new("view"),
                     expected: UniformType::Mat4,
                     found: "float",
                 },
-                UniformIssue::Missing("proj".to_string()),
-                UniformIssue::Missing("model".to_string()),
-                UniformIssue::Unused("extra".to_string()),
+                UniformIssue::Missing(UniformName::new("proj")),
+                UniformIssue::Missing(UniformName::new("model")),
+                UniformIssue::Unused(UniformName::new("extra")),
             ]
         );
         // Uniforms without a valid value stay zero.

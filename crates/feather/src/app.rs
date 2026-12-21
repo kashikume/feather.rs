@@ -674,10 +674,7 @@ impl App {
             };
             let packed = pack_draw(shader.get_layout(), &values, arena, &mut issues);
             for issue in issues.drain(..) {
-                if gpu
-                    .reported_uniform_issues
-                    .insert((item.shader, issue.clone()))
-                {
+                if gpu.reported_uniform_issues.insert((item.shader, issue)) {
                     log::warn!(
                         "Shader {}: {issue}",
                         shader.get_name().unwrap_or_else(|| item.shader.to_string())

@@ -70,6 +70,12 @@ per (shader, list of uniform names) and skip the check for draws already seen.
 
 **Check**: collect time for a scene whose nodes carry uniforms their shader doesn't use.
 
+**Done** (2026-12-21): `UniformIssue` holds `UniformName`s and is `Copy`; `unused_uniforms` adds
+to the draw's list instead of returning a new one; `collect_scene_draws` inserts the issue itself
+(no clone) into the reported set. No `String` is made unless an issue is new and logged. The
+check per (shader, list of names) was left out: finding the draw's list of names costs about as
+much as the check, which now allocates nothing. Measured with demo 26, see `doc/perf/`.
+
 ### 5. Fewer descriptor set lookups
 
 **Problem**: `ShaderPipeline::descriptor_sets` builds its key with `textures.to_vec()`
