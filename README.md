@@ -67,7 +67,8 @@ What works today:
 - A UI library, `feather-ui` (after the C++ engine's `featherui`): a hud drawn in a scene of its
   own, with layouts, labels, buttons and scrollbars, laid out in the window and fed the mouse
 - MSAA (4× by default; the app can choose the sample count and turn on sample-rate shading
-  with `FeatherApp::render_settings`)
+  with `FeatherApp::render_settings`; with 1 sample the window is drawn straight into the
+  swapchain image, with no resolve)
 - Vulkan validation layers turned on automatically in debug builds
 
 > The renderer draws every visible node that has a mesh and a material, with the material's

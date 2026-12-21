@@ -13,7 +13,15 @@ pub unsafe fn create_framebuffers(device: &Device, data: &mut AppData) -> Result
         .swapchain_image_views
         .iter()
         .map(|i| {
-            let attachments = &[data.color_image_view, data.depth_image_view, *i];
+            // Must match `create_render_pass`: with 1 sample the swapchain image is the
+            // colour attachment and there is no resolve.
+            let multisampled = [data.color_image_view, data.depth_image_view, *i];
+            let single = [*i, data.depth_image_view];
+            let attachments = if data.msaa_samples != vk::SampleCountFlags::_1 {
+                &multisampled[..]
+            } else {
+                &single[..]
+            };
             let create_info = vk::FramebufferCreateInfo::builder()
                 .render_pass(data.render_pass)
                 .attachments(attachments)
