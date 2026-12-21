@@ -13,6 +13,15 @@ pub unsafe fn create_color_objects(
     device: &Device,
     data: &mut AppData,
 ) -> Result<()> {
+    // With 1 sample the pass renders straight into the swapchain image: no colour image
+    // (null handles, which destroying ignores).
+    if data.msaa_samples == vk::SampleCountFlags::_1 {
+        data.color_image = vk::Image::null();
+        data.color_image_memory = vk::DeviceMemory::null();
+        data.color_image_view = vk::ImageView::null();
+        return Ok(());
+    }
+
     // Image + Image Memory
 
     let (color_image, color_image_memory) = create_image(

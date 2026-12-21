@@ -20,18 +20,32 @@ pub unsafe fn create_render_pass(
     data: &mut AppData,
 ) -> Result<()> {
     // Attachments
+    //
+    // Multisampled: a multisampled colour image (attachment 0) resolved into the swapchain
+    // image (attachment 2). With 1 sample there is nothing to resolve: the swapchain image is
+    // the colour attachment and the pass has only two attachments (`create_framebuffers`).
+
+    let multisampled = data.msaa_samples != vk::SampleCountFlags::_1;
 
     let color_attachment = vk::AttachmentDescription::builder()
         .format(data.swapchain.swapchain_format)
         .samples(data.msaa_samples)
         .load_op(vk::AttachmentLoadOp::CLEAR)
-        // Only its resolve (the swapchain image) is read afterwards: not storing the
-        // multisampled image saves writing it to memory every frame on tile-based GPUs.
-        .store_op(vk::AttachmentStoreOp::DONT_CARE)
+        // Multisampled, only its resolve (the swapchain image) is read afterwards: not storing
+        // the multisampled image saves writing it to memory every frame on tile-based GPUs.
+        .store_op(if multisampled {
+            vk::AttachmentStoreOp::DONT_CARE
+        } else {
+            vk::AttachmentStoreOp::STORE
+        })
         .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
         .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
         .initial_layout(vk::ImageLayout::UNDEFINED)
-        .final_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+        .final_layout(if multisampled {
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL
+        } else {
+            vk::ImageLayout::PRESENT_SRC_KHR
+        });
 
     let depth_stencil_attachment = vk::AttachmentDescription::builder()
         .format(get_depth_format(instance, data)?)
@@ -69,11 +83,13 @@ pub unsafe fn create_render_pass(
 
     let color_attachments = &[color_attachment_ref];
     let resolve_attachments = &[color_resolve_attachment_ref];
-    let subpass = vk::SubpassDescription::builder()
+    let mut subpass = vk::SubpassDescription::builder()
         .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
         .color_attachments(color_attachments)
-        .depth_stencil_attachment(&depth_stencil_attachment_ref)
-        .resolve_attachments(resolve_attachments);
+        .depth_stencil_attachment(&depth_stencil_attachment_ref);
+    if multisampled {
+        subpass = subpass.resolve_attachments(resolve_attachments);
+    }
 
     // Dependencies
 
@@ -96,11 +112,12 @@ pub unsafe fn create_render_pass(
 
     // Create
 
-    let attachments = &[
+    let all = [
         color_attachment,
         depth_stencil_attachment,
         color_resolve_attachment,
     ];
+    let attachments = if multisampled { &all[..] } else { &all[..2] };
     let subpasses = &[subpass];
     let dependencies = &[dependency];
     let info = vk::RenderPassCreateInfo::builder()
