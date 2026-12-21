@@ -51,42 +51,93 @@ impl UniformValue {
     ///
     /// Returns `false` and writes nothing when the value doesn't fit in `buf`.
     pub fn write_bytes(&self, buf: &mut [u8], offset: usize, matrix_stride: usize) -> bool {
+        // Up to 4 columns of up to 4 words, without allocating: this runs for every value of
+        // every draw.
         let f = |v: f32| v.to_bits();
         let i = |v: i32| v as u32;
-        let columns: Vec<Vec<u32>> = match *self {
-            UniformValue::Float(v) => vec![vec![f(v)]],
-            UniformValue::Int(v) => vec![vec![i(v)]],
-            UniformValue::UInt(v) => vec![vec![v]],
-            UniformValue::Bool(v) => vec![vec![v as u32]],
-            UniformValue::Vec2(v) => vec![vec![f(v.x), f(v.y)]],
-            UniformValue::Vec3(v) => vec![vec![f(v.x), f(v.y), f(v.z)]],
-            UniformValue::Vec4(v) => vec![vec![f(v.x), f(v.y), f(v.z), f(v.w)]],
-            UniformValue::IVec2(v) => vec![vec![i(v.x), i(v.y)]],
-            UniformValue::IVec3(v) => vec![vec![i(v.x), i(v.y), i(v.z)]],
-            UniformValue::IVec4(v) => vec![vec![i(v.x), i(v.y), i(v.z), i(v.w)]],
-            UniformValue::UVec2(v) => vec![vec![v.x, v.y]],
-            UniformValue::UVec3(v) => vec![vec![v.x, v.y, v.z]],
-            UniformValue::UVec4(v) => vec![vec![v.x, v.y, v.z, v.w]],
-            UniformValue::Mat2(m) => [m.x, m.y].iter().map(|c| vec![f(c.x), f(c.y)]).collect(),
-            UniformValue::Mat3(m) => [m.x, m.y, m.z]
-                .iter()
-                .map(|c| vec![f(c.x), f(c.y), f(c.z)])
-                .collect(),
-            UniformValue::Mat4(m) => [m.x, m.y, m.z, m.w]
-                .iter()
-                .map(|c| vec![f(c.x), f(c.y), f(c.z), f(c.w)])
-                .collect(),
+        let mut words = [[0u32; 4]; 4];
+        let (columns, rows) = match *self {
+            UniformValue::Float(v) => {
+                words[0][0] = f(v);
+                (1, 1)
+            }
+            UniformValue::Int(v) => {
+                words[0][0] = i(v);
+                (1, 1)
+            }
+            UniformValue::UInt(v) => {
+                words[0][0] = v;
+                (1, 1)
+            }
+            UniformValue::Bool(v) => {
+                words[0][0] = v as u32;
+                (1, 1)
+            }
+            UniformValue::Vec2(v) => {
+                words[0] = [f(v.x), f(v.y), 0, 0];
+                (1, 2)
+            }
+            UniformValue::Vec3(v) => {
+                words[0] = [f(v.x), f(v.y), f(v.z), 0];
+                (1, 3)
+            }
+            UniformValue::Vec4(v) => {
+                words[0] = [f(v.x), f(v.y), f(v.z), f(v.w)];
+                (1, 4)
+            }
+            UniformValue::IVec2(v) => {
+                words[0] = [i(v.x), i(v.y), 0, 0];
+                (1, 2)
+            }
+            UniformValue::IVec3(v) => {
+                words[0] = [i(v.x), i(v.y), i(v.z), 0];
+                (1, 3)
+            }
+            UniformValue::IVec4(v) => {
+                words[0] = [i(v.x), i(v.y), i(v.z), i(v.w)];
+                (1, 4)
+            }
+            UniformValue::UVec2(v) => {
+                words[0] = [v.x, v.y, 0, 0];
+                (1, 2)
+            }
+            UniformValue::UVec3(v) => {
+                words[0] = [v.x, v.y, v.z, 0];
+                (1, 3)
+            }
+            UniformValue::UVec4(v) => {
+                words[0] = [v.x, v.y, v.z, v.w];
+                (1, 4)
+            }
+            UniformValue::Mat2(m) => {
+                for (c, col) in [m.x, m.y].iter().enumerate() {
+                    words[c] = [f(col.x), f(col.y), 0, 0];
+                }
+                (2, 2)
+            }
+            UniformValue::Mat3(m) => {
+                for (c, col) in [m.x, m.y, m.z].iter().enumerate() {
+                    words[c] = [f(col.x), f(col.y), f(col.z), 0];
+                }
+                (3, 3)
+            }
+            UniformValue::Mat4(m) => {
+                for (c, col) in [m.x, m.y, m.z, m.w].iter().enumerate() {
+                    words[c] = [f(col.x), f(col.y), f(col.z), f(col.w)];
+                }
+                (4, 4)
+            }
         };
 
         let column_offset = |c: usize| offset + c * matrix_stride;
-        let end = column_offset(columns.len() - 1) + columns.last().unwrap().len() * 4;
+        let end = column_offset(columns - 1) + rows * 4;
         if end > buf.len() {
             return false;
         }
-        for (c, column) in columns.iter().enumerate() {
-            for (k, word) in column.iter().enumerate() {
-                let at = column_offset(c) + k * 4;
-                buf[at..at + 4].copy_from_slice(&word.to_ne_bytes());
+        for (c, column) in words.iter().take(columns).enumerate() {
+            let at = column_offset(c);
+            for (k, word) in column.iter().take(rows).enumerate() {
+                buf[at + k * 4..at + k * 4 + 4].copy_from_slice(&word.to_ne_bytes());
             }
         }
         true

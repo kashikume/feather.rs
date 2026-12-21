@@ -9,7 +9,7 @@ use spirq::spirv::{Dim, ExecutionModel};
 use spirq::ty::{AccessType, MatrixAxisOrder, ScalarType, Type};
 
 use super::uniform::UniformValue;
-use super::uniformname::{UniformKey, UniformName};
+use super::uniformname::{NameSet, UniformKey, UniformName};
 
 /// Type of a uniform as declared in a shader. Each variant matches a `UniformValue` variant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -227,6 +227,10 @@ pub struct ShaderLayout {
     pub samplers: Vec<SamplerBinding>,
     /// The per-instance values of an instanced shader.
     pub instances: Option<InstanceBlock>,
+    /// Every name `find` finds, and each uniform block's members' (parallel to
+    /// `uniform_blocks`): for checks run for every draw.
+    pub names: NameSet,
+    pub block_names: Vec<NameSet>,
 }
 
 impl ShaderLayout {
@@ -432,11 +436,27 @@ impl LayoutBuilder {
     }
 
     fn build(self) -> ShaderLayout {
+        let uniform_blocks: Vec<UniformBlock> = self.blocks.into_values().collect();
+        let samplers: Vec<SamplerBinding> = self.samplers.into_values().collect();
+        let block_names = uniform_blocks
+            .iter()
+            .map(|b| b.members.iter().map(|m| m.name).collect())
+            .collect();
+        let names = uniform_blocks
+            .iter()
+            .flat_map(|b| &b.members)
+            .chain(self.push_constants.iter().flat_map(|p| &p.members))
+            .chain(self.instances.iter().flat_map(|i| &i.members))
+            .map(|m| m.name)
+            .chain(samplers.iter().map(|s| s.name))
+            .collect();
         ShaderLayout {
-            uniform_blocks: self.blocks.into_values().collect(),
+            uniform_blocks,
             push_constants: self.push_constants,
-            samplers: self.samplers.into_values().collect(),
+            samplers,
             instances: self.instances,
+            names,
+            block_names,
         }
     }
 }

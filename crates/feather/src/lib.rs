@@ -17,6 +17,7 @@ pub mod commandpool;
 pub mod dephobjects;
 pub mod dirstorageprovider;
 pub mod easing;
+pub mod fasthash;
 pub mod featherapp;
 pub mod framebuffers;
 pub mod gpuimage;

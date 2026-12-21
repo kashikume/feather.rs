@@ -1,15 +1,14 @@
 //! Turning uniform values into what a shader reads: bytes for uniform blocks (one aligned
 //! slice per block in a per-frame buffer) and push constants, and an atlas for each sampler.
 
-use std::collections::HashMap;
-
+use super::fasthash::FastMap;
 use super::material::MAX_MATERIAL_TEXTURES;
 use super::math::Mat4;
 use super::shader::ShaderUniformIds;
 use super::shaderlayout::{ShaderLayout, UniformMember, UniformType};
 use super::texture::Texture;
 use super::uniform::UniformValue;
-use super::uniformname::{UniformKey, UniformName};
+use super::uniformname::{NameSet, UniformKey, UniformName};
 use super::uniforms::Uniforms;
 
 /// The values available to one draw. `engine` values (the matrices and the texture rectangle
@@ -180,9 +179,9 @@ pub struct PackedDraw {
 /// that isn't found by its key is packed, then looked up by its bytes.
 #[derive(Debug, Default)]
 pub struct SharedBlocks {
-    offsets: HashMap<(usize, usize, usize, Option<usize>), u32>,
+    offsets: FastMap<(usize, usize, usize, Option<usize>), u32>,
     /// By (shader, block index), then bytes.
-    by_bytes: HashMap<(usize, usize), HashMap<Vec<u8>, u32>>,
+    by_bytes: FastMap<(usize, usize), FastMap<Vec<u8>, u32>>,
     /// The bytes of the block being packed.
     scratch: Vec<u8>,
 }
@@ -226,14 +225,13 @@ pub struct Sharing<'a> {
 impl Sharing<'_> {
     /// The key under which a block with these members may be shared, or `None` if its bytes
     /// are this draw's own.
-    fn key(&self, block: usize, members: &[UniformMember]) -> Option<(usize, usize, usize, Option<usize>)> {
-        let own = members
-            .iter()
-            .any(|m| self.per_node.contains(&m.name) || self.own.contains(m.name));
+    fn key(&self, block: usize, names: &NameSet) -> Option<(usize, usize, usize, Option<usize>)> {
+        let own = self.per_node.iter().any(|&n| names.contains(n))
+            || self.own.iter().any(|u| names.contains(u.name));
         if own {
             return None;
         }
-        let inherits = members.iter().any(|m| self.inherited.contains(m.name));
+        let inherits = self.inherited.iter().any(|u| names.contains(u.name));
         Some((
             self.shader,
             block,
@@ -259,7 +257,7 @@ pub fn pack_draw(
 ) -> PackedDraw {
     let mut packed = PackedDraw::default();
     for (index, block) in layout.uniform_blocks.iter().enumerate() {
-        let shared_key = sharing.as_ref().and_then(|s| s.key(index, &block.members));
+        let shared_key = sharing.as_ref().and_then(|s| s.key(index, &layout.block_names[index]));
         if let (Some(key), Some(s)) = (shared_key, &sharing) {
             if let Some(&offset) = s.blocks.offsets.get(&key) {
                 packed.dynamic_offsets.push(offset);
@@ -448,7 +446,7 @@ pub fn unused_uniforms(layout: &ShaderLayout, uniforms: &Uniforms, issues: &mut 
     issues.extend(
         uniforms
             .iter()
-            .filter(|u| layout.find(u.name).is_none())
+            .filter(|u| !layout.names.contains(u.name))
             .map(|u| UniformIssue::Unused(u.name)),
     );
 }

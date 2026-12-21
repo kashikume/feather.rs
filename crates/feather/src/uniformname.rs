@@ -73,6 +73,38 @@ impl fmt::Display for UniformName {
     }
 }
 
+/// A set of uniform names, as bits indexed by their ids: whether a name is in it is one bit
+/// test. Draw packing asks this of every uniform of every draw.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameSet {
+    bits: Vec<u64>,
+}
+
+impl NameSet {
+    pub fn insert(&mut self, name: UniformName) {
+        let (word, bit) = (name.0 as usize / 64, name.0 % 64);
+        if word >= self.bits.len() {
+            self.bits.resize(word + 1, 0);
+        }
+        self.bits[word] |= 1 << bit;
+    }
+
+    pub fn contains(&self, name: UniformName) -> bool {
+        let (word, bit) = (name.0 as usize / 64, name.0 % 64);
+        self.bits.get(word).is_some_and(|w| w & (1 << bit) != 0)
+    }
+}
+
+impl FromIterator<UniformName> for NameSet {
+    fn from_iter<I: IntoIterator<Item = UniformName>>(names: I) -> Self {
+        let mut set = NameSet::default();
+        for name in names {
+            set.insert(name);
+        }
+        set
+    }
+}
+
 impl From<&str> for UniformName {
     fn from(name: &str) -> Self {
         UniformName::new(name)
@@ -184,5 +216,17 @@ mod tests {
     fn names_are_send_sync_copy() {
         fn check<T: Send + Sync + Copy>() {}
         check::<UniformName>();
+    }
+
+    #[test]
+    fn name_sets_hold_the_names_inserted() {
+        let names: Vec<UniformName> = (0..100)
+            .map(|i| UniformName::new(&format!("name set test {i}")))
+            .collect();
+        let set: NameSet = names.iter().step_by(3).copied().collect();
+        for (i, &name) in names.iter().enumerate() {
+            assert_eq!(set.contains(name), i % 3 == 0, "{name}");
+        }
+        assert!(!NameSet::default().contains(names[0]));
     }
 }
