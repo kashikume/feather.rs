@@ -526,6 +526,12 @@ class Rooms:
         self.windows = {s: Mesh() for s in styles}
         self.shops = building_interiors.ShopBuilder()
         self.shop = None
+        # The buildings of the block being made, as (min, max) boxes: a window inside one of
+        # them (a neighbour's wall in front of it) can't be seen.
+        self.solids = []
+
+    def hidden(self, p: V) -> bool:
+        return any(mn.x < p.x < mx.x and mn.y < p.y < mx.y and mn.z < p.z < mx.z for mn, mx in self.solids)
 
 
 class Both:
@@ -543,7 +549,12 @@ def facade_wall(mesh, a, b, z0, z1, style, rooms: Rooms | None = None):
     """A wall from `a` to `b` (looking at it from outside, `a` on the left), `z0` to `z1` high:
     a bay and floor at a time, the wall around each window opening, and the window set back
     into it: the pane (frame and glass from the texture) and the four reveals around it.
-    With `rooms`, also demo 26's meshes (the same, the panes apart)."""
+    With `rooms`, also demo 26's meshes (the same, the panes apart).
+
+    In demo 26's panes the whole part of `u` isn't the bay's number but says which corner of the
+    building the bay is at, for the window shader's corner rooms: 1 when the wall's corner on
+    the left (`a`), 2 on the right (`b`), when both this window and the one round that corner
+    (on the next wall, in the same floor) can be seen; 0 otherwise."""
     walls = Both(mesh, rooms.open[style]) if rooms else mesh
     length = math.sqrt((b.x - a.x) ** 2 + (b.y - a.y) ** 2)
     bays = max(1, round(length / BAY))
@@ -590,7 +601,18 @@ def facade_wall(mesh, a, b, z0, z1, style, rooms: Rooms | None = None):
                 else:
                     # Texture coordinates kept inside the bay (concrete's window is as wide as
                     # it), so the window shader finds the bay from them.
-                    rect(max(u0, 0.0005), min(u1, 0.9995), h0, h1, back, outward, rooms.windows[style])
+                    corner = 0
+                    middle = (h0 + h1) / 2
+                    if rooms.hidden(at(0.5, middle) + outward * 0.5):
+                        pass
+                    elif i == 0 and bays > 1 and not rooms.hidden(at(0, middle) - outward * (BAY / 2) - side * 0.5):
+                        corner = 1
+                    elif i == bays - 1 and bays > 1 and not rooms.hidden(at(1, middle) - outward * (BAY / 2) + side * 0.5):
+                        corner = 2
+                    ua, ub = max(u0, 0.001), min(u1, 0.999)
+                    pts = [at(u, h, back) for u, h in [(ua, h0), (ub, h0), (ub, h1), (ua, h1)]]
+                    uvs = [(corner + u, floors - j - h) for u, h in [(ua, h0), (ub, h0), (ub, h1), (ua, h1)]]
+                    rooms.windows[style].facing_quad(pts, uvs, outward)
             # The reveals: sill, head and jambs, facing into the opening.
             front = [at(u0, h0), at(u1, h0), at(u1, h1), at(u0, h1)]
             rear = [p + back for p in front]
@@ -709,6 +731,9 @@ def make_city_meshes(rooms: Rooms | None = None):
                 centre_distance = math.sqrt(cx * cx + cy * cy)
                 tallest = 5 + 15 * max(0, 1 - centre_distance / 150)
                 xs, ys = split_lots(random), split_lots(random)
+                # The block's buildings are made after it is laid out, so that each knows its
+                # neighbours (`Rooms.hidden`); in the same order.
+                planned = []
                 x0 = cx - BLOCK / 2
                 for w in xs:
                     y0 = cy - BLOCK / 2
@@ -716,15 +741,19 @@ def make_city_meshes(rooms: Rooms | None = None):
                         style = styles[int(random.next() * len(styles)) % len(styles)]
                         floors = max(3, round(3 + random.next() * (tallest - 3)))
                         mn, mx = V(x0, y0, CURB), V(x0 + w, y0 + d, CURB + floors * FLOOR)
-                        building(facades[style], mn, mx, style, rooms)
+                        planned.append((style, mn, mx))
                         roofs.top((mn.x, mn.y), (mx.x, mx.y), mx.z, 8)
                         if floors >= 8 and w >= 12 and d >= 12 and random.next() < 0.5:
                             more = round(2 + random.next() * 6)
                             tmn, tmx = V(mn.x + BAY, mn.y + BAY, mx.z), V(mx.x - BAY, mx.y - BAY, mx.z + more * FLOOR)
-                            building(facades[style], tmn, tmx, style, rooms)
+                            planned.append((style, tmn, tmx))
                             roofs.top((tmn.x, tmn.y), (tmx.x, tmx.y), tmx.z, 8)
                         y0 += d
                     x0 += w
+                if rooms:
+                    rooms.solids = [(mn, mx) for _, mn, mx in planned]
+                for style, mn, mx in planned:
+                    building(facades[style], mn, mx, style, rooms)
             curb_line = BLOCK / 2 + SIDEWALK - 1.1
             for side in range(4):
                 for k in range(3):
@@ -997,6 +1026,7 @@ def make_benchmark_scene_file(scene, demo_026):
                 "officeShare": {"float": offices[style]}, "reflectivity": {"float": reflectivity[style]},
                 "shininess": {"float": 90.0}, "specularStrength": {"float": 0.9},
                 "roomDepth": {"float": 4.0}, "roomsFar": {"float": 160.0},
+                "windowDepth": {"float": window["depth"]},
                 "roomAverage": {"vec3": [round(c, 4) for c in demo_026["room_average"]]},
             },
         })

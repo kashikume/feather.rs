@@ -2417,6 +2417,29 @@ mod tests {
                 .iter()
                 .all(|node| node.get_material() == Some(material) && node.casts_shadow()));
         }
+        // The panes at a building's corner (the whole part of `u`: 1 the corner on the left,
+        // 2 on the right) come in twos, round the corner from each other in the same floor:
+        // the window shader's corner rooms.
+        for style in styles {
+            let mesh = scene.get_mesh(scene.find_mesh(&format!("{style}_windows_mesh")).unwrap()).unwrap();
+            let vertices = mesh.get_vertices();
+            let panes = |kind: f32| -> Vec<feather::math::Vec3> {
+                mesh.get_indices()
+                    .chunks(3)
+                    .filter(|t| t.iter().all(|&i| vertices[i as usize].tex_coord.x.floor() == kind))
+                    .map(|t| t.iter().map(|&i| vertices[i as usize].pos).fold(feather::math::Vec3::new(0.0, 0.0, 0.0), |a, b| a + b) / 3.0)
+                    .collect()
+            };
+            let (left, right) = (panes(1.0), panes(2.0));
+            assert!(left.len() > 100, "{style}: {}", left.len());
+            assert_eq!(left.len(), right.len(), "{style}");
+            for p in left.iter().step_by(7) {
+                assert!(
+                    right.iter().any(|q| (p.z - q.z).abs() < 1.0 && (p.x - q.x).abs() < 3.0 && (p.y - q.y).abs() < 3.0),
+                    "{style}: no window round the corner from {p:?}"
+                );
+            }
+        }
         let glass = named("Shop glass");
         assert_eq!(glass.len(), tiles);
         assert!(glass.iter().all(|node| node.is_transparent()));

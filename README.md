@@ -269,7 +269,11 @@ with the view ray into a virtual room behind the pane (as wide as the bay, as hi
 halfway in) from `rooms.png` (*interior mapping*): no geometry and no nodes, only more work per
 pixel of window. A hash of the window's place picks its room (office, living room, bedroom,
 kitchen, stairwell, empty; a shop on the ground floor), colours, whether it is lit and whether
-blinds are down; past 160 m the rooms fade to an average colour and aren't traced. A few
+blinds are down; past 160 m the rooms fade to an average colour and aren't traced. At a
+building's corner the two windows round it (in the same floor) look into one **corner room**, a
+box as wide as the bay each way: the same room from either window, with the other window in its
+side wall and the sky through it (the generator marks those panes in the whole part of their
+`u`, only where both windows can be seen, not behind a neighbour). A few
 ground-floor windows along the Street camera's routes (about 22 a tile) are real shops instead:
 a room with shelves, goods, a counter and lights behind transparent glass, with a shopkeeper.
 `tools/building_interiors.py` makes the textures, the shops and `city_shops.json`;

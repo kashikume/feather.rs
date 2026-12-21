@@ -55,6 +55,30 @@ interiors on, MSAA 1), rooms off → on:
 5 % of the frame rate on Heavy, 10 % above the city on Medium, where the windows fill the
 screen; few more nodes (4 windows nodes, the shops, their glass and 22 shopkeepers a tile).
 
+### Corner rooms (2026-12-21)
+
+The user saw different rooms through the two windows of a building's corner and asked for corner
+rooms in 3D. Now:
+
+- The generator marks the corner bays' panes in the whole part of their texture coordinate `u`
+  (it was the bay's number, which the shader didn't use): 1 when the building's corner is on the
+  bay's left (seen from outside), 2 on its right; only when both windows round the corner, in
+  the same floor, can be seen (a block's buildings touch, and a window inside a neighbour is
+  hidden: `Rooms.hidden`, so a block's buildings are made after it is laid out, in the same
+  order). Pane edges at 0.001 and 0.999 of the bay (the OBJ keeps three decimals). About 3,000
+  corner panes a tile in pairs; demo 15's meshes don't change.
+- The window shader (`windowDepth`, the pane's set-back, is a new material uniform) traces a
+  corner room in a frame both windows share: from where the two panes' planes meet, `bay -
+  set-back` each way, as high as the floor. Its faces: the two inner walls (back and side
+  textures, the same face from either window), floor, ceiling, and the two pane walls, in which
+  the other window shows the sky (and its blinds, if down); the furniture card stands along the
+  wall across from the left-corner window. The room's type, colours, light and blinds come from
+  a hash of the frame's corner, so both windows show the same; no mirroring.
+- Checked: a script replicating the frames gives the same room coordinates from both windows;
+  on Windows (debug, Medium) a brick building's corner from both sides shows one room with the
+  other window and the sky in its side wall; no validation errors. A test checks the panes come
+  in pairs round the corners. The Android library builds.
+
 ## How the buildings are made today
 
 - `tools/generate_demo_015_city_assets.py`, `facade_wall`: every building is four walls (and a

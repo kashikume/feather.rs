@@ -773,6 +773,9 @@
         "roomsFar": {
           "float": 160.0
         },
+        "windowDepth": {
+          "float": 0.15
+        },
         "roomAverage": {
           "vec3": [
             0.5315,
@@ -825,6 +828,9 @@
         },
         "roomsFar": {
           "float": 160.0
+        },
+        "windowDepth": {
+          "float": 0.2
         },
         "roomAverage": {
           "vec3": [
@@ -879,6 +885,9 @@
         "roomsFar": {
           "float": 160.0
         },
+        "windowDepth": {
+          "float": 0.15
+        },
         "roomAverage": {
           "vec3": [
             0.5315,
@@ -931,6 +940,9 @@
         },
         "roomsFar": {
           "float": 160.0
+        },
+        "windowDepth": {
+          "float": 0.04
         },
         "roomAverage": {
           "vec3": [
