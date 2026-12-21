@@ -95,6 +95,11 @@ pub struct SceneGpuState {
     /// Instanced shaders (by handle) whose nodes were drawn apart because of values outside
     /// the instance struct, already logged.
     pub reported_instance_splits: HashSet<usize>,
+    /// Shaders (by handle) already hinted at: their nodes would be drawn together with an
+    /// instance block (`scene::repeated_draws`).
+    pub hinted_shaders: HashSet<usize>,
+    /// Frames this scene was drawn, for the instancing hint's interval.
+    pub frames_drawn: u64,
     /// Mesh buffers on the GPU, by mesh buffer handle.
     pub gpu_mesh_buffers: HashMap<usize, GpuMeshBuffer>,
     /// Atlases on the GPU, by atlas handle.

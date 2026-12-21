@@ -67,7 +67,10 @@ use super::pipeline::{
     create_render_pass, DescriptorSets, PipelineKey, PipelineTarget, SamplerBindings, ShaderPipeline,
 };
 use super::queuefamilyindices::QueueFamilyIndices;
-use super::scene::{sort_for_rendering, Culling, Scene};
+use super::scene::{
+    repeated_draws, sort_for_rendering, Culling, Scene, INSTANCING_HINT_COUNT,
+    INSTANCING_HINT_INTERVAL,
+};
 use super::scenetexture::{SceneTextureGpu, TexturePass};
 use super::shadowpass::{
     shadow_draws, ShadowCaster, ShadowMap, ShadowMesh, ShadowPass, ShadowRenderer,
@@ -688,6 +691,25 @@ impl App {
                     .get_shader(shader)
                     .is_some_and(|s| s.get_layout().instances.is_some())
         });
+
+        // Every so often: shaders that would draw many nodes in one call with an instance block.
+        if gpu.frames_drawn % INSTANCING_HINT_INTERVAL == 0 {
+            let has_instances =
+                |s: usize| scene.get_shader(s).is_none_or(|s| s.get_layout().instances.is_some());
+            for (shader, count) in repeated_draws(&items, has_instances) {
+                if count >= INSTANCING_HINT_COUNT && gpu.hinted_shaders.insert(shader) {
+                    let name = scene.get_shader(shader).and_then(|s| s.get_name());
+                    log::info!(
+                        "Shader {}: one mesh with one material drawn {count} times in a frame, \
+                         one draw call each. With an instance block in the shader (see \
+                         doc/scene-format.md, \"Instanced shaders\"), they could be drawn \
+                         together.",
+                        name.unwrap_or_else(|| shader.to_string())
+                    );
+                }
+            }
+        }
+        gpu.frames_drawn += 1;
         timings.sort += started.elapsed().as_secs_f32();
 
         draws.reserve(items.len());

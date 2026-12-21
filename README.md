@@ -55,7 +55,11 @@ What works today:
   the engine every frame (`Scene::add_animation`, `SlideAnimation`, `PerpetualAnimation`,
   `Easing`), including the scene's cameras, or by a standalone `Animator` for anything else
 - Shadows: a directional light per scene draws the shadow casters into a shadow map before each
-  frame, and shaders sample it (`ShadowLight`, `Node::set_casts_shadow`)
+  frame, and shaders sample it (`ShadowLight`, `Node::set_casts_shadow`); casters with the same
+  mesh are drawn together (instanced)
+- Instancing: a shader that reads its per-node values from an instance block (a `readonly`
+  storage buffer indexed by `gl_InstanceIndex`) has nodes with the same mesh and material drawn
+  in one call; uniform blocks that hold the same values for many nodes are packed once
 - Mouse input (moves, buttons, wheel) and the window's size passed to the app; on Android,
   touches as the mouse (one finger at a time)
 - Zoom, one call for both platforms (`FeatherApp::on_zoom`, `Zoom`): the mouse wheel on Windows,
@@ -724,6 +728,23 @@ engine sorts the draws (`scene::sort_for_rendering`):
 Transparent nodes are drawn with a second pipeline of their shader: blending on, and the depth
 test on but depth writes off, so they are hidden by opaque objects in front of them but don't hide
 each other. The vases demos (6 and 17) use this for their glass vases.
+
+### Instancing
+
+Many nodes with the same mesh and material, such as trees, people or the letters of a text, can
+be drawn with one draw call. The shader declares the values that differ between them (at least
+the model matrix) in an instance block, a struct per node in a `readonly` storage buffer that
+it reads with `gl_InstanceIndex`; the engine fills it by name, like uniform blocks, and draws
+nodes that differ only in those values together. The pattern and its rules are in
+[doc/scene-format.md, "Instanced shaders"](doc/scene-format.md#instanced-shaders).
+
+- Shaders without the block draw one node per call. When one draws the same mesh and material
+  32 times or more in a frame, the engine logs a hint naming it.
+- When values outside the block differ between such nodes, they are drawn apart, and the engine
+  logs once which value it was.
+- The shadow pass draws casters with the same mesh together for every shader.
+- `SceneStats::draw_calls` and `shadow_draw_calls` count the calls issued (`draws` and
+  `shadow_draws` count the nodes); `FeatherApp::instancing` turns it off at run time.
 
 ### Shadows
 

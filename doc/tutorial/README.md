@@ -924,6 +924,10 @@ Errors, such as a missing asset or a panic, show here.
   (`apps/testapp/src/testapp/demo_*.rs` in feather.rs). Demo 1 is a textured cube; demo 4 adds
   lighting with a highlight; demo 6 loads OBJ meshes like this feather.
 - **The scene file format**: [../scene-format.md](../scene-format.md).
+- **Many copies of a mesh** (trees, crowds, letters): put the values that differ between them,
+  at least the model matrix, in an instance block, and the engine draws them with one call:
+  [../scene-format.md#instanced-shaders](../scene-format.md#instanced-shaders). The engine logs
+  a hint naming a shader that would gain from it.
 - **Meshes**: the `.fmesh` format and the mesh converter: [../fmesh-format.md](../fmesh-format.md).
 - **Android in depth**: the lifecycle (what happens when the app goes to the background), touch
   input, release APKs and signing, debugging: [../android.md](../android.md).

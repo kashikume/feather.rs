@@ -349,6 +349,57 @@ matrices as `mat4`, the edges as `float`. Leave a field out if the shader doesn'
 Other uniforms (in blocks and push constants) take their values from materials and nodes, matched
 by the GLSL member name.
 
+### Instanced shaders
+
+A shader can let the engine draw many nodes with one draw call. Nodes are drawn together when
+they use the same shader, material and mesh and differ only in values the shader reads per
+instance. Nothing in the scene file changes: the shader declares those values, and the engine
+finds them in its SPIR-V.
+
+The per-instance values are an array of structs in a `readonly` storage buffer, indexed with
+`gl_InstanceIndex`:
+
+```glsl
+// Per-node values, one entry per node drawn; the engine fills them by name.
+struct Instance {
+    mat4 model;     // the shader's model_uniform
+    vec4 tint;      // any uniform of the node, as in a uniform block
+};
+layout(std430, binding = 3) readonly buffer Instances {
+    Instance instances[];
+};
+
+layout(location = 0) flat out vec4 fragTint;
+
+void main() {
+    Instance inst = instances[gl_InstanceIndex];
+    gl_Position = camera.proj * camera.view * inst.model * vec4(inPosition, 1.0);
+    fragTint = inst.tint;   // values the fragment stage needs go out as `flat` varyings
+}
+```
+
+- **The block.** One storage buffer whose only member is an array without a size, of a struct
+  whose members have the types of [Uniforms](#uniforms) (`std430` layout). It may be declared
+  in both stages, the same in each. Other storage buffers, and one without `readonly`, are
+  refused.
+- **The members** are filled like uniform block members: the engine's values under the names
+  given above (`model_uniform`, texture edges, ...), then the node's uniforms. Names are shared
+  with the rest of the shader, so a name is either in the struct or in a block, not both.
+- **What goes in the struct**: whatever differs between nodes drawn with the same mesh and
+  material, at least the model matrix. Values outside the struct (uniform blocks, push
+  constants) are the same for the whole draw: nodes for which they differ are drawn apart,
+  and the engine logs once, at `info`, which value kept them apart.
+- **Several in one draw**: up to 1024 nodes; more are drawn in further calls. Transparent nodes
+  are drawn together only when they come one after the other in back-to-front order.
+- **Shaders without the block** draw one node per call, as before. When such a shader draws one
+  mesh with one material 32 times or more in a frame, the engine logs a hint once, naming the
+  shader.
+- **Shadows** need nothing from the shader: the shadow pass draws casters with the same mesh
+  together for every shader.
+
+`FeatherApp::instancing` turns it off at run time (one call per node, the same picture), to
+compare. The HUD of the test app shows the draw calls next to the nodes drawn.
+
 ## Materials
 
 | Field      | Type   | Required | Description                         |

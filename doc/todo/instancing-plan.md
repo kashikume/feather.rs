@@ -330,3 +330,12 @@ Each step is its own commit, with tests:
     ([2026-12-21_1945_f18f402](../perf/2026-12-21_1945_f18f402.md)) found Extreme 8 % slower:
     step 4 sorted every shader's nodes by mesh, which made packing visit nodes out of order.
     Since 2f9d277 only instanced shaders' nodes are sorted by mesh.
+- **Step 6 done** (2026-12-21).
+  - Documentation: the pattern and its rules in `doc/scene-format.md` ("Instanced shaders"),
+    a section in the README ("Instancing", and the features list), a pointer in the
+    tutorial's "Where to go from here".
+  - The hint: every `INSTANCING_HINT_INTERVAL` (60) frames, `scene::repeated_draws` counts per
+    shader without an instance block the most nodes drawn with one mesh and material; from
+    `INSTANCING_HINT_COUNT` (32) the engine logs a hint once per shader at `info`. Counting
+    only every 60th frame keeps its hash map out of most frames. Demo 26 at Medium names Lit
+    (75), Panel (61), Text (286) and Billboard (38): the shaders step 7 converts.

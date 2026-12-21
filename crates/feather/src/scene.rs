@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Result;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     animation::Animation,
@@ -112,6 +112,41 @@ pub fn sort_for_rendering(
             (0u8, item.shader, item.material, item.mesh_buffer, mesh)
         }
     });
+}
+
+/// How many nodes with the same mesh and material a shader without an instance block must draw
+/// in one frame for the engine to log, once, that an instance block would draw them together.
+pub const INSTANCING_HINT_COUNT: usize = 32;
+
+/// How often, in frames, the engine looks for draws an instance block would save (counting
+/// them costs a hash map insert per node).
+pub const INSTANCING_HINT_INTERVAL: u64 = 60;
+
+/// For each shader that isn't `instanced` (no instance block), the most `items` drawing the same
+/// mesh range with the same material: how many draw calls an instance block would save, for
+/// the engine's hint (`INSTANCING_HINT_COUNT`).
+pub fn repeated_draws(
+    items: &[DrawItem],
+    instanced: impl Fn(usize) -> bool,
+) -> HashMap<usize, usize> {
+    let mut counts: HashMap<(usize, usize, usize, u32, u32, i32), usize> = HashMap::new();
+    for item in items.iter().filter(|i| !instanced(i.shader)) {
+        let key = (
+            item.shader,
+            item.material,
+            item.mesh_buffer,
+            item.first_index,
+            item.index_count,
+            item.vertex_offset,
+        );
+        *counts.entry(key).or_default() += 1;
+    }
+    let mut most: HashMap<usize, usize> = HashMap::new();
+    for (key, count) in counts {
+        let entry = most.entry(key.0).or_default();
+        *entry = (*entry).max(count);
+    }
+    most
 }
 
 /// The bits of `x` as an integer in the order of `f32::total_cmp`.
@@ -2201,6 +2236,30 @@ mod tests {
             index_count: 3,
             vertex_offset: 0,
         }
+    }
+
+    #[test]
+    fn repeated_draws_count_the_same_mesh_and_material() {
+        let at = |node, shader, material, first_index| DrawItem {
+            material,
+            first_index,
+            ..item_at(node, shader, false, 0.0)
+        };
+        let items = vec![
+            at(0, 1, 0, 0),
+            at(1, 1, 0, 0),
+            at(2, 1, 0, 6),
+            at(3, 1, 7, 0),
+            at(4, 1, 0, 0),
+            at(5, 2, 0, 0),
+            at(6, 3, 0, 0),
+            at(7, 3, 0, 0),
+        ];
+        let most = repeated_draws(&items, |shader| shader == 3);
+        assert_eq!(most.get(&1), Some(&3));
+        assert_eq!(most.get(&2), Some(&1));
+        // Instanced shaders already draw them together.
+        assert_eq!(most.get(&3), None);
     }
 
     #[test]
