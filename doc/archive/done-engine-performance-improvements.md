@@ -190,3 +190,74 @@ share their atlases and the scene has two mesh buffers. Little was left to save 
 on Windows, see [../perf/2026-12-21_1634_a0b7329.md](../perf/2026-12-21_1634_a0b7329.md): collect
 time within the noise (Light 2.20 → 2.30 ms, Extreme 53.6 → 53.1 ms), binds per camera the
 same as with the old order.
+
+## Instancing
+
+### 8. Instancing
+
+**Problem**: repeated meshes (the city's cars, buildings, lamps) are separate draws, each with its
+own uniform packing and descriptor binding.
+
+**Proposal**: group draws with the same mesh, material and pipeline and issue one instanced draw,
+with per-instance data (model matrix, a few uniforms) in a storage or vertex buffer. This changes
+how shaders read their per-node values, so it needs a design of its own.
+
+**Check**: draw count and collect time in demo 15.
+
+**Plan**: [instancing-plan.md](../todo/instancing-plan.md). It also covers a frame timing split in
+`FrameStats`, uniform blocks shared by draws packed once (automatic, for every shader), and an
+instanced shadow pass (automatic). Instancing in the main pass needs one documented pattern in
+the shader. For scale: demo 26 at Heavy draws 4,947 nodes in 93 groups of the same mesh and
+material.
+
+**Done** (2026-12-21, Android measured 2026-12-22): all eight steps of the plan. Shaders opt
+in with an instance block (`doc/scene-format.md`, "Instanced shaders"); the shadow pass is
+instanced for every shader; the engine logs a hint for shaders that would gain. Demo 26 against the instanced
+shadow pass alone ([2026-12-21_2349_3d6f6b6](../perf/2026-12-21_2349_3d6f6b6.md)): Light
++3.4 %, Medium +6.0 %, Heavy +14.8 %, Extreme +17.8 % fps; at Extreme 1,021 draw calls for
+18,716 nodes and *pack* 25.97 → 19.50 ms, after removing per-value allocations and linear name
+lookups from uniform packing. On the Galaxy S25 against bdbc861, before items 5–10 of this list
+([2026-12-22_0006_656c788](../perf/2026-12-22_0006_656c788.md)): Light +88 %, Medium +47 %,
+Heavy +120 %, Extreme +52 % fps.
+
+## Pipelines and swapchain
+
+### 9. Keep pipelines across resizes
+
+**Problem**: viewport and scissor are fixed in each pipeline (`pipeline.rs:487-503`), so
+`destroy_swapchain` (`app.rs:789-792`) destroys every pipeline, and they are all recreated at the
+next frame: every resize, rotation and Android resume rebuilds them.
+
+**Proposal**: make viewport and scissor dynamic state (the shadow pass already does, see
+`record_shadow_pass`) and set them when recording. Keep pipelines while the render pass is
+compatible (same color and depth format and sample count); recreate them only when that changes.
+
+**Check**: resizing the window and F9 (suspend/resume) don't log pipeline creation; no hitch after
+a resize.
+
+**Done** (2026-12-21): pipelines take viewport and scissor as dynamic state, set by `record_draws`
+for its render area (the window, or a scene texture); the pipeline key no longer holds the size.
+The window's render pass outlives the swapchain: `destroy_swapchain` keeps it and the pipelines,
+and `create_swapchain_objects` replaces both only if the swapchain format changed. Checked in demo
+26 (debug, validation on): 10 pipelines at start (logged at `debug`, "Pipeline created"), none
+after two resizes and F9; the image is right at the new size, scene textures included.
+
+### 10. A pipeline cache
+
+**Problem**: pipelines are created without a cache (`PipelineCache::null()`, `pipeline.rs:567`),
+so each first draw of a shader compiles it from scratch, at every start.
+
+**Proposal**: one `vk::PipelineCache` for the device, loaded from a file at start and saved at
+`destroy` (on Android, in the app's internal storage). The driver checks that the data matches
+the device and ignores it otherwise.
+
+**Check**: time to the first frame on the second start, especially on Android.
+
+**Done** (2026-12-21): `pipelinecache.rs`. The app names its storage with `FeatherApp::storage`
+(default `None`, nothing kept); the engine creates one `vk::PipelineCache` at start from
+`feather/pipeline_cache.bin` there, if its header names this vendor, device and cache UUID, and
+uses it for every pipeline (the shadow pass's too, through `PipelineTarget::cache`). It is saved
+when the app is suspended (Android may kill the process after that) and when the engine is
+destroyed. Windows, release, demo 26: the 10 pipelines take 123 ms to create without the cache
+and 1.4–2.0 ms with it (265 KB). **Not measured on Android** (the phone wasn't connected); the
+Android build compiles.

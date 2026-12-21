@@ -1,6 +1,7 @@
 # Instancing and shared uniform data: plan
 
-Item 1 of [engine-performance-improvements.md](engine-performance-improvements.md). The aim is an
+Item 1 of [engine-performance-improvements.md](engine-performance-improvements.md), done: now
+item 8 of [../archive/done-engine-performance-improvements.md](../archive/done-engine-performance-improvements.md). The aim is an
 engine that draws many nodes cheaply in any application, and stays easy to use:
 
 - every application should gain without changing anything, wherever that is possible;
@@ -375,8 +376,8 @@ Each step is its own commit, with tests:
   - Demo 26 against 2f9d277 ([2026-12-21_2349_3d6f6b6](../perf/2026-12-21_2349_3d6f6b6.md)):
     Light +3.4 %, Medium +6.0 %, Heavy +14.8 %, Extreme +17.8 % fps; at Extreme 1,021 draw
     calls for 18,716 nodes, *pack* 25.97 → 19.50 ms, *record* 2.94 → 0.39 ms.
-  - Android, Galaxy S25, against bdbc861 (before all of this plan and items 2–6 of
-    engine-performance-improvements.md;
+  - Android, Galaxy S25, against bdbc861 (before all of this plan and items 5–7, 9 and 10
+    of done-engine-performance-improvements.md;
     [2026-12-22_0006_656c788](../perf/2026-12-22_0006_656c788.md)): Light +88 %, Medium
     +47 %, Heavy +120 %, Extreme +52 % fps; 1,341 draw calls for 25,043 nodes at Extreme.
   - Not done: the engine benchmark with three scene shapes (copies of one mesh, all different,
