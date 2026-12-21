@@ -585,6 +585,7 @@ impl App {
         let scene = scene_in(&mut *data.app, slot);
         let scene_id = scene.get_id();
         stats.nodes = scene.nodes.len();
+        stats.nodes_updated = scene.nodes_updated();
         stats.meshes = scene.meshes.len();
         stats.mesh_buffers = scene.buffers.len();
         stats.atlases = scene.atlases.len();

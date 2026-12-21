@@ -998,6 +998,15 @@ node's final (dynamic) uniforms in three layers, each overriding the previous on
 
 A node's own uniforms are passed down to its children; its material's uniforms are not.
 
+`Scene::update_nodes` (run by the engine every frame) recomputes a node's uniforms only when
+they may have changed: its own (`Node::uniforms_mut` was called), its material's
+(`Material::uniforms_mut`), or what its parent passes down; or it has a new parent or material.
+A change reaches the node's subtree, and stops where what a node passes down stays the same
+(setting a value to what it already was costs the node alone). So a value changed every frame
+is cheapest on the nodes that use it, or their nearest common ancestor: set on a root, it makes
+every node below recompute. The HUD shows how many nodes were recomputed
+(`SceneStats::nodes_updated`).
+
 Uniform names are interned: each name gets a small id (`UniformName`) the first time it is
 used, and uniform lists, shader layouts and draw packing compare ids, not strings. Set and look
 up uniforms by `&str` as usual (`uniforms_mut().set("tint", 0.5)`); code that sets the same

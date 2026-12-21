@@ -1,6 +1,15 @@
 use super::uniform::{Uniform, UniformValue};
 use super::uniformname::{UniformKey, UniformName};
 
+/// A number no earlier call returned (in the whole process): marks a change of a list of
+/// uniforms, so `Scene::update_nodes` can tell which nodes' uniforms may have changed by
+/// comparing numbers. Unique across scenes and across handles given again to new objects.
+pub(crate) fn next_change() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// A list of uniforms with unique names, kept in the order they were first set.
 ///
 /// Names are interned (`UniformName`), and lists are short, so lookups scan the list comparing

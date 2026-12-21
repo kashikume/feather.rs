@@ -29,9 +29,9 @@ const FPS_PERIOD: f32 = 0.5;
 const WIDEST_FPS: &str = "8888 fps  88.88 ms";
 /// The widest line of a scene's draws the panel leaves room for.
 const WIDEST_DRAWS: &str = "Scene 8: 88888 draws  88888 culled  88888 shadow";
-/// The widest line of a scene's resources (nodes, meshes, mesh buffers, atlases) the panel
-/// leaves room for; it is indented by `COUNTS_INDENT`.
-const WIDEST_COUNTS: &str = "88888 nodes  88888 meshes  888 buffers  888 atlases";
+/// The widest line of a scene's resources (nodes, nodes updated, meshes, mesh buffers, atlases)
+/// the panel leaves room for; it is indented by `COUNTS_INDENT`.
+const WIDEST_COUNTS: &str = "88888 nodes (88888 updated)  88888 meshes  888 buffers  888 atlases";
 const COUNTS_INDENT: f32 = 16.0;
 /// The previous / next demo buttons, and their arrows' height.
 const BUTTON_WIDTH: f32 = 48.0;
@@ -295,8 +295,8 @@ impl TestHud {
                                 s.draws, s.culled, s.shadow_draws
                             );
                             let counts = format!(
-                                "{} nodes  {} meshes  {} buffers  {} atlases",
-                                s.nodes, s.meshes, s.mesh_buffers, s.atlases
+                                "{} nodes ({} updated)  {} meshes  {} buffers  {} atlases",
+                                s.nodes, s.nodes_updated, s.meshes, s.mesh_buffers, s.atlases
                             );
                             (draws, counts)
                         })

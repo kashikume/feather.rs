@@ -20,7 +20,12 @@ use crate::{
 };
 
 use super::{
-    math::Mat4, mesh::Mesh, meshbuffer::MeshBuffer, node::Node, objdb::ObjDB, uniforms::Uniforms,
+    math::Mat4,
+    mesh::Mesh,
+    meshbuffer::MeshBuffer,
+    node::{Node, UniformSources},
+    objdb::ObjDB,
+    uniforms::Uniforms,
 };
 
 /// One draw call: a node's mesh, located in a mesh buffer, drawn with the node's material (its
@@ -172,6 +177,11 @@ pub struct Scene {
     pub nodes: ObjDB<Node>,
     /// The nodes without a parent, in the order they became roots.
     roots: Vec<usize>,
+    /// Nodes whose uniforms `update_nodes` recomputed.
+    nodes_updated: usize,
+    /// Kept between walks of `update_subtree`, so they allocate nothing once grown.
+    walk_stack: Vec<usize>,
+    walk_inherited: Uniforms,
     pub atlases: ObjDB<Atlas>,
     pub shaders: ObjDB<Shader>,
     pub materials: ObjDB<Material>,
@@ -192,6 +202,9 @@ impl Scene {
             buffers: ObjDB::new(),
             nodes: ObjDB::new(),
             roots: Vec::new(),
+            nodes_updated: 0,
+            walk_stack: Vec::new(),
+            walk_inherited: Uniforms::new(),
             atlases: ObjDB::new(),
             shaders: ObjDB::new(),
             materials: ObjDB::new(),
@@ -514,63 +527,80 @@ impl Scene {
         &self.roots
     }
 
-    /// Recomputes the dynamic uniforms and global transforms of every node, starting from the
-    /// root nodes.
+    /// Recomputes the global transforms of every node, and the uniforms of the nodes whose
+    /// uniforms may have changed since the last time: their own, their material's or their
+    /// parent's changed (`Node::uniforms_mut`, `Material::uniforms_mut`), or they have a new
+    /// parent or material. `nodes_updated` says how many.
     pub fn update_nodes(&mut self) {
+        self.nodes_updated = 0;
         for index in 0..self.roots.len() {
             let root = self.roots[index];
-            self.update_subtree(root, &Uniforms::new(), None, None);
+            self.update_subtree(root);
         }
     }
 
-    /// Recomputes the dynamic uniforms and global transforms of a node and all its
-    /// descendants. Use it after changing one node (its transform, uniforms or material);
-    /// the node's parent must already be up to date.
+    /// Recomputes the global transforms of a node and all its descendants, and their uniforms
+    /// where they may have changed (see `update_nodes`). Use it after changing one node (its
+    /// transform, uniforms or material); the node's parent must already be up to date.
     pub fn update_node(&mut self, node_handle: usize) -> Result<()> {
-        let node = self
-            .nodes
-            .get(node_handle)
-            .ok_or_else(|| anyhow::anyhow!("Node {node_handle} not found"))?;
-        let parent = node.get_parent().and_then(|p| self.nodes.get(p));
-        let inherited = parent
-            .map(|p| p.uniforms_for_children())
-            .unwrap_or_default();
-        let inherited_from = parent.and_then(|p| p.source_for_children());
-        let parent_transform =
-            parent.map(|p| p.get_global_transform().unwrap_or(p.get_transform()));
-        self.update_subtree(node_handle, &inherited, inherited_from, parent_transform);
+        if self.nodes.get(node_handle).is_none() {
+            anyhow::bail!("Node {node_handle} not found");
+        }
+        self.update_subtree(node_handle);
         Ok(())
     }
 
-    fn update_subtree(
-        &mut self,
-        node_handle: usize,
-        inherited: &Uniforms,
-        inherited_from: Option<usize>,
-        parent_transform: Option<Mat4>,
-    ) {
-        // Depth-first, without recursion: (node, uniforms inherited from its parent, the
-        // ancestor they come from, parent's global transform).
-        let mut stack = vec![(node_handle, inherited.clone(), inherited_from, parent_transform)];
-        while let Some((handle, inherited, inherited_from, parent_transform)) = stack.pop() {
-            let Some(node) = self.nodes.get_mut(handle) else {
+    /// How many nodes' uniforms the last `update_nodes` recomputed (with any `update_node`
+    /// since).
+    pub fn nodes_updated(&self) -> usize {
+        self.nodes_updated
+    }
+
+    fn update_subtree(&mut self, node_handle: usize) {
+        // Depth-first, without recursion, parents before their children; the stack and the
+        // list of inherited uniforms are kept for the next walk.
+        let mut stack = std::mem::take(&mut self.walk_stack);
+        let mut inherited = std::mem::take(&mut self.walk_inherited);
+        stack.clear();
+        stack.push(node_handle);
+        while let Some(handle) = stack.pop() {
+            let Some(node) = self.nodes.get(handle) else {
                 continue;
             };
-            let material = node
-                .get_material()
-                .and_then(|m| self.materials.get(m))
-                .map(|m| m.uniforms());
-            node.update_dynamic_uniforms(&inherited, inherited_from, material);
-            node.update_global_transform(parent_transform.as_ref());
-
-            let for_children = node.uniforms_for_children();
-            let source = node.source_for_children();
-            let global = node.get_global_transform();
-            // Reversed, so that children are visited in the order they were added.
-            for &child in node.get_children().iter().rev() {
-                stack.push((child, for_children.clone(), source, global));
+            let material = node.get_material().and_then(|m| self.materials.get(m));
+            let parent = node.get_parent().and_then(|p| self.nodes.get(p));
+            let sources = UniformSources {
+                own: node.uniforms_change(),
+                material: material.map(|m| (m.get_handle(), m.uniforms_change())),
+                parent: parent.map(|p| (p.get_handle(), p.children_change())),
+            };
+            let parent_transform =
+                parent.map(|p| p.get_global_transform().unwrap_or(p.get_transform()));
+            let recompute = node.computed_from() != Some(sources);
+            let mut inherited_from = None;
+            if recompute {
+                match parent {
+                    Some(parent) => {
+                        inherited.clone_from_uniforms(parent.uniforms_for_children());
+                        inherited_from = parent.source_for_children();
+                    }
+                    None => inherited.clear(),
+                }
             }
+
+            let node = self.nodes.get_mut(handle).unwrap();
+            node.update_global_transform(parent_transform.as_ref());
+            if recompute {
+                let material = material.map(|m| m.uniforms());
+                node.update_dynamic_uniforms(&inherited, inherited_from, material);
+                node.set_computed_from(sources);
+                self.nodes_updated += 1;
+            }
+            // Reversed, so that children are visited in the order they were added.
+            stack.extend(node.get_children().iter().rev());
         }
+        self.walk_stack = stack;
+        self.walk_inherited = inherited;
     }
 
     /// Lists what to draw: every visible node that has a material with an existing shader and
@@ -1977,6 +2007,236 @@ mod tests {
     }
 
     /// Creates a shader and a material using it; returns (shader, material).
+    // --- recomputing only what changed ---
+
+    /// A material without a shader: enough for uniforms.
+    fn uniform_material(scene: &mut Scene) -> usize {
+        scene.materials.add(crate::material::Material::new(None, 0))
+    }
+
+    #[test]
+    fn update_nodes_recomputes_only_the_changed_subtree() {
+        use crate::uniform::UniformValue;
+
+        let mut scene = Scene::new();
+        let root = scene.create_root_node(None);
+        let a = scene.create_node(None, root).unwrap();
+        let a1 = scene.create_node(None, a).unwrap();
+        let b = scene.create_node(None, root).unwrap();
+        let b1 = scene.create_node(None, b).unwrap();
+        scene.update_nodes();
+        assert_eq!(scene.nodes_updated(), 5); // all of them, the first time
+        scene.update_nodes();
+        assert_eq!(scene.nodes_updated(), 0);
+
+        scene.get_node_mut(a).unwrap().uniforms_mut().set("x", 1u32);
+        scene.update_nodes();
+        assert_eq!(scene.nodes_updated(), 2); // a and a1
+        let x = |scene: &Scene, n: usize| {
+            scene.get_node(n).unwrap().dynamic_uniforms().get("x").copied()
+        };
+        assert_eq!(x(&scene, a1), Some(UniformValue::UInt(1)));
+        assert_eq!(x(&scene, b1), None);
+
+        // Set on the root, it reaches everyone.
+        scene.get_node_mut(root).unwrap().uniforms_mut().set("y", 2u32);
+        scene.update_nodes();
+        assert_eq!(scene.nodes_updated(), 5);
+        assert!(scene.get_node(b1).unwrap().dynamic_uniforms().get("y").is_some());
+
+        // Transforms are still computed every time.
+        scene
+            .get_node_mut(b)
+            .unwrap()
+            .set_transform(Mat4::from_translation(cgmath::vec3(1.0, 0.0, 0.0)));
+        scene.update_nodes();
+        assert_eq!(scene.nodes_updated(), 0);
+        assert_eq!(
+            scene.get_node(b1).unwrap().get_global_transform(),
+            Some(Mat4::from_translation(cgmath::vec3(1.0, 0.0, 0.0)))
+        );
+    }
+
+    #[test]
+    fn setting_the_same_value_again_does_not_recompute_the_children() {
+        let mut scene = Scene::new();
+        let root = scene.create_root_node(None);
+        let child = scene.create_node(None, root).unwrap();
+        scene.create_node(None, child).unwrap();
+        scene.get_node_mut(root).unwrap().uniforms_mut().set("x", 1u32);
+        scene.update_nodes();
+
+        scene.get_node_mut(root).unwrap().uniforms_mut().set("x", 1u32);
+        scene.update_nodes();
+        assert_eq!(scene.nodes_updated(), 1); // the root alone
+    }
+
+    #[test]
+    fn a_changed_material_reaches_every_node_with_it() {
+        use crate::uniform::UniformValue;
+
+        let mut scene = Scene::new();
+        let material = uniform_material(&mut scene);
+        let other = uniform_material(&mut scene);
+        let root = scene.create_root_node(None);
+        let a = scene.create_node(None, root).unwrap();
+        let b = scene.create_node(None, root).unwrap();
+        let c = scene.create_node(None, root).unwrap();
+        for n in [a, b] {
+            scene.get_node_mut(n).unwrap().set_material(material);
+        }
+        scene.get_node_mut(c).unwrap().set_material(other);
+        scene.update_nodes();
+
+        scene.get_material_mut(material).unwrap().uniforms_mut().set("m", 3u32);
+        scene.update_nodes();
+        assert_eq!(scene.nodes_updated(), 2);
+        for n in [a, b] {
+            assert_eq!(
+                scene.get_node(n).unwrap().dynamic_uniforms().get("m"),
+                Some(&UniformValue::UInt(3))
+            );
+        }
+
+        // Another material: the node recomputes with it.
+        scene.get_node_mut(c).unwrap().set_material(material);
+        scene.update_nodes();
+        assert_eq!(scene.nodes_updated(), 1);
+        assert_eq!(
+            scene.get_node(c).unwrap().dynamic_uniforms().get("m"),
+            Some(&UniformValue::UInt(3))
+        );
+    }
+
+    #[test]
+    fn new_disconnected_and_reused_nodes_get_the_right_uniforms() {
+        use crate::uniform::UniformValue;
+
+        let mut scene = Scene::new();
+        let root = scene.create_root_node(None);
+        scene.get_node_mut(root).unwrap().uniforms_mut().set("x", 1u32);
+        let child = scene.create_node(None, root).unwrap();
+        let grandchild = scene.create_node(None, child).unwrap();
+        scene.update_nodes();
+
+        // A node created under an existing parent: it alone is computed.
+        let late = scene.create_node(None, root).unwrap();
+        scene.update_nodes();
+        assert_eq!(scene.nodes_updated(), 1);
+        assert_eq!(
+            scene.get_node(late).unwrap().dynamic_uniforms().get("x"),
+            Some(&UniformValue::UInt(1))
+        );
+
+        // Disconnected, the subtree no longer inherits.
+        scene.disconnect_node(child).unwrap();
+        scene.update_nodes();
+        assert_eq!(scene.nodes_updated(), 2);
+        assert!(scene.get_node(grandchild).unwrap().dynamic_uniforms().is_empty());
+        assert_eq!(scene.get_node(grandchild).unwrap().inherited_from(), None);
+
+        // A removed node's handle given to a new node: the new node doesn't keep old lists.
+        scene.remove_node(late).unwrap();
+        let reused = scene.create_node(None, child).unwrap();
+        assert_eq!(reused, late);
+        scene.update_nodes();
+        assert!(scene.get_node(reused).unwrap().dynamic_uniforms().is_empty());
+    }
+
+    /// The uniforms a node should have, computed from scratch: its material's, then its
+    /// ancestors' own from the root down, then its own; and the nearest ancestor with uniforms.
+    fn expected_uniforms(scene: &Scene, node: usize) -> (Uniforms, Uniforms, Option<usize>) {
+        let mut ancestors = Vec::new();
+        let mut parent = scene.get_node(node).unwrap().get_parent();
+        while let Some(p) = parent {
+            ancestors.push(p);
+            parent = scene.get_node(p).unwrap().get_parent();
+        }
+        let mut inherited = Uniforms::new();
+        for &a in ancestors.iter().rev() {
+            for u in scene.get_node(a).unwrap().uniforms() {
+                inherited.set(u.name, u.value);
+            }
+        }
+        let from = ancestors
+            .iter()
+            .copied()
+            .find(|&a| !scene.get_node(a).unwrap().uniforms().is_empty());
+        let n = scene.get_node(node).unwrap();
+        let mut dynamic = n
+            .get_material()
+            .and_then(|m| scene.materials.get(m))
+            .map(|m| m.uniforms().clone())
+            .unwrap_or_default();
+        for u in inherited.iter().chain(n.uniforms().iter()) {
+            dynamic.set(u.name, u.value);
+        }
+        (inherited, dynamic, from)
+    }
+
+    #[test]
+    fn uniforms_after_any_changes_equal_a_full_recompute() {
+        let mut scene = Scene::new();
+        let materials = [uniform_material(&mut scene), uniform_material(&mut scene)];
+        let mut nodes = vec![scene.create_root_node(None)];
+        // A small generator, so the test is the same every run.
+        let mut seed = 12345u64;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) % n as u64) as usize
+        };
+        let names = ["a", "b", "c"];
+        for round in 0..300 {
+            for _ in 0..1 + next(4) {
+                let node = nodes[next(nodes.len())];
+                match next(9) {
+                    0 | 1 => {
+                        nodes.push(scene.create_node(None, node).unwrap());
+                    }
+                    2 | 3 => {
+                        let name = names[next(3)];
+                        let value = next(3) as u32;
+                        let node = scene.get_node_mut(node).unwrap();
+                        node.uniforms_mut().set(name, value);
+                    }
+                    4 => {
+                        let name = names[next(3)];
+                        scene.get_node_mut(node).unwrap().uniforms_mut().remove(name);
+                    }
+                    5 => {
+                        let material = materials[next(2)];
+                        scene.get_node_mut(node).unwrap().set_material(material);
+                    }
+                    6 => {
+                        let material = materials[next(2)];
+                        let (name, value) = (names[next(3)], next(3) as u32);
+                        let material = scene.get_material_mut(material).unwrap();
+                        material.uniforms_mut().set(name, value);
+                    }
+                    7 => scene.disconnect_node(node).unwrap(),
+                    _ => {
+                        if nodes.len() > 1 {
+                            scene.remove_node(node).unwrap();
+                            nodes.retain(|&n| scene.get_node(n).is_some());
+                        }
+                    }
+                }
+                if nodes.is_empty() {
+                    nodes.push(scene.create_root_node(None));
+                }
+            }
+            scene.update_nodes();
+            for &n in &nodes {
+                let (inherited, dynamic, from) = expected_uniforms(&scene, n);
+                let node = scene.get_node(n).unwrap();
+                assert_eq!(node.inherited_uniforms(), &inherited, "round {round}, node {n}");
+                assert_eq!(node.dynamic_uniforms(), &dynamic, "round {round}, node {n}");
+                assert_eq!(node.inherited_from(), from, "round {round}, node {n}");
+            }
+        }
+        assert!(nodes.len() > 20, "{}", nodes.len());
+    }
+
     fn test_material(scene: &mut Scene) -> (usize, usize) {
         let shader = scene
             .create_shader(None, VERT, FRAG, basic_names())

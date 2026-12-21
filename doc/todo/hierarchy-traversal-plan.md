@@ -194,3 +194,25 @@ Each step is its own commit, with tests:
   The walk was costlier than the timers in "Measurements" showed (6 ms of *prepare* at
   Extreme, not 5.8 for the whole walk): the `HashSet`s also slowed the uniform work done per
   child. Same picture in the debug build of demo 26, validation clean.
+- **Step 2 done.** Change numbers (`uniforms::next_change`, unique in the process) on a node's
+  own uniforms and a material's (both changed by `uniforms_mut`), and on what each node passes
+  to its children (changed only when the list or its source really changed). A node keeps what
+  its lists were computed from (`UniformSources`: own, material and parent, with their handles);
+  `update_nodes` recomputes them only when that differs, and still computes every transform.
+  A node with uniforms of its own keeps the list for its children; the others' children read
+  their inherited list. `update_node` uses the same walk. `SceneStats::nodes_updated`, shown in
+  the HUD ("5049 nodes (316 updated)") and in demo 26's reports; README, "Uniforms". Tests:
+  only the changed subtree recomputes; the same value set again stops at the node; a material's
+  change reaches its nodes; new, disconnected and reused nodes; and 300 rounds of random changes
+  (creating, removing, disconnecting, setting and removing values, changing materials and their
+  values) checked against lists computed from scratch.
+  Demo 26 on Windows (release), against step 1:
+
+  | | Heavy | Extreme |
+  | --- | --- | --- |
+  | fps | 43.7 → 51.8 | 15.71 → 19.62 |
+  | *prepare*, ms | 9.0 → 1.9 | 24.5 → 3.6 |
+  | nodes updated per frame | 909 of 30,391 | 1,977 of 90,325 |
+
+  *Draw items*, *pack* and *update* are unchanged (within the runs' noise). Same picture in the
+  debug build (demos 0 and 26), validation clean.

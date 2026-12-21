@@ -299,6 +299,9 @@ pub struct SceneStats {
     pub shadow_draw_calls: usize,
     /// Nodes in the scene (`Scene::nodes`), visible or not.
     pub nodes: usize,
+    /// Nodes whose uniforms were recomputed this frame (`Scene::nodes_updated`): those whose
+    /// own, material's or parent's uniforms changed.
+    pub nodes_updated: usize,
     /// Meshes in the scene (`Scene::meshes`).
     pub meshes: usize,
     /// Mesh buffers in the scene (`Scene::buffers`): the vertex and index buffers its meshes
@@ -326,6 +329,7 @@ impl SceneStats {
                 shadow_draws: a.shadow_draws + b.shadow_draws,
                 shadow_draw_calls: a.shadow_draw_calls + b.shadow_draw_calls,
                 nodes: a.nodes + b.nodes,
+                nodes_updated: a.nodes_updated + b.nodes_updated,
                 meshes: a.meshes + b.meshes,
                 mesh_buffers: a.mesh_buffers + b.mesh_buffers,
                 atlases: a.atlases + b.atlases,

@@ -27,6 +27,8 @@ pub struct Sample {
     pub culled: usize,
     pub shadow_draws: usize,
     pub shadow_draw_calls: usize,
+    /// Nodes whose uniforms were recomputed (`SceneStats::nodes_updated`).
+    pub nodes_updated: usize,
     /// What the frame's command buffer bound (`FrameStats::binds`, all scenes).
     pub binds: BindCounts,
     /// Where the frame's CPU time went (`FrameStats::timings`).
@@ -171,6 +173,8 @@ pub struct ViewResult {
     pub shadow_draws: f32,
     /// Draw calls issued for the shadow casters (`SceneStats::shadow_draw_calls`).
     pub shadow_draw_calls: f32,
+    /// Nodes whose uniforms were recomputed (`SceneStats::nodes_updated`).
+    pub nodes_updated: f32,
     /// Pipelines, other descriptor sets and mesh buffers bound per frame (means, all scenes).
     pub pipeline_binds: f32,
     pub set_binds: f32,
@@ -239,6 +243,7 @@ impl ViewResult {
             culled: mean(&|s| s.culled as f32),
             shadow_draws: mean(&|s| s.shadow_draws as f32),
             shadow_draw_calls: mean(&|s| s.shadow_draw_calls as f32),
+            nodes_updated: mean(&|s| s.nodes_updated as f32),
             pipeline_binds: mean(&|s| s.binds.pipelines as f32),
             set_binds: mean(&|s| s.binds.descriptor_sets as f32),
             set_calls: mean(&|s| s.binds.descriptor_set_calls as f32),
@@ -372,6 +377,7 @@ mod tests {
             culled: 10,
             shadow_draws: 5,
             shadow_draw_calls: 2,
+            nodes_updated: 7,
             binds: BindCounts {
                 pipelines: 4,
                 descriptor_sets: 20,
@@ -401,6 +407,7 @@ mod tests {
         assert_eq!(result.draw_calls, 55.0);
         assert_eq!(result.shadow_draw_calls, 2.0);
         assert_eq!(result.culled, 10.0);
+        assert_eq!(result.nodes_updated, 7.0);
         assert_eq!(result.set_binds, 20.0);
         assert_eq!(result.set_calls, 30.0);
         assert!((result.cpu_ms.wait - 4.0).abs() < 1e-4);

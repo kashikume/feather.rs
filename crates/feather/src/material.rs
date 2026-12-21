@@ -1,6 +1,6 @@
 use super::object::Object;
 use super::texture::Texture;
-use super::uniforms::Uniforms;
+use super::uniforms::{next_change, Uniforms};
 
 /// Number of texture slots of a material.
 pub const MAX_MATERIAL_TEXTURES: usize = 4;
@@ -19,6 +19,8 @@ pub struct Material {
     shader: usize,
     textures: [Option<Texture>; MAX_MATERIAL_TEXTURES],
     uniforms: Uniforms,
+    /// Changes (`next_change`) whenever `uniforms` may have: `uniforms_mut` was called.
+    uniforms_change: u64,
 }
 
 impl Object for Material {
@@ -43,6 +45,7 @@ impl Material {
             shader,
             textures: [None; MAX_MATERIAL_TEXTURES],
             uniforms: Uniforms::new(),
+            uniforms_change: next_change(),
         }
     }
 
@@ -86,11 +89,19 @@ impl Material {
         &self.textures
     }
 
+    /// Changes whenever the uniforms may have (see `uniforms::next_change`).
+    pub(crate) fn uniforms_change(&self) -> u64 {
+        self.uniforms_change
+    }
+
     pub fn uniforms(&self) -> &Uniforms {
         &self.uniforms
     }
 
+    /// The material's uniforms, to change. Nodes with this material get the new values at the
+    /// next `Scene::update_nodes`.
     pub fn uniforms_mut(&mut self) -> &mut Uniforms {
+        self.uniforms_change = next_change();
         &mut self.uniforms
     }
 }

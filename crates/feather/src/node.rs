@@ -2,7 +2,7 @@ use cgmath::SquareMatrix;
 
 use super::math::Mat4;
 use super::object::Object;
-use super::uniforms::Uniforms;
+use super::uniforms::{next_change, Uniforms};
 
 pub struct Node {
     name: Option<String>,
@@ -23,6 +23,8 @@ pub struct Node {
     material: Option<usize>,
     /// Uniforms set on this node.
     uniforms: Uniforms,
+    /// Changes (`next_change`) whenever `uniforms` may have: `uniforms_mut` was called.
+    uniforms_change: u64,
     /// Uniforms inherited from ancestor nodes (their own uniforms, not their materials').
     /// Computed by `Scene::update_nodes`.
     inherited_uniforms: Uniforms,
@@ -33,6 +35,28 @@ pub struct Node {
     /// Final uniforms of this node: material, then `inherited_uniforms`, then `uniforms`,
     /// each overriding the previous. Computed by `Scene::update_nodes`.
     dynamic_uniforms: Uniforms,
+    /// What the lists above were computed from; `None` before the first time. When it is
+    /// what they would be computed from now, `Scene::update_nodes` leaves them alone.
+    computed_from: Option<UniformSources>,
+    /// What children inherit, when this node has uniforms of its own (`children_from_own`):
+    /// `inherited_uniforms` overridden by `uniforms`. Otherwise children inherit
+    /// `inherited_uniforms`, and this is empty.
+    children_uniforms: Uniforms,
+    children_from_own: bool,
+    /// The ancestor children inherit from: this node if it has uniforms, else `inherited_from`.
+    children_source: Option<usize>,
+    /// Changes (`next_change`) whenever what children inherit changes, values or source.
+    children_change: u64,
+}
+
+/// What a node's uniform lists are computed from, as change numbers (`next_change`): its own
+/// uniforms, its material's (with the material's handle) and what its parent passes down (with
+/// the parent's handle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct UniformSources {
+    pub own: u64,
+    pub material: Option<(usize, u64)>,
+    pub parent: Option<(usize, u64)>,
 }
 
 impl Object for Node {
@@ -65,9 +89,15 @@ impl Node {
             mesh: None,
             material: None,
             uniforms: Uniforms::new(),
+            uniforms_change: next_change(),
             inherited_uniforms: Uniforms::new(),
             inherited_from: None,
             dynamic_uniforms: Uniforms::new(),
+            computed_from: None,
+            children_uniforms: Uniforms::new(),
+            children_from_own: false,
+            children_source: None,
+            children_change: next_change(),
         }
     }
 
@@ -201,7 +231,12 @@ impl Node {
         &self.uniforms
     }
 
+    /// The node's own uniforms, to change. The node and its descendants get the new values at
+    /// the next `Scene::update_nodes`; only nodes whose uniforms may have changed are
+    /// recomputed, so a value changed often is cheapest on the nodes that use it (or on their
+    /// nearest common ancestor) rather than on a node far above them.
     pub fn uniforms_mut(&mut self) -> &mut Uniforms {
+        self.uniforms_change = next_change();
         &mut self.uniforms
     }
 
@@ -225,16 +260,32 @@ impl Node {
     }
 
     /// What this node's children inherit from (`inherited_from`): this node if it has uniforms
-    /// of its own, else what it inherits from.
+    /// of its own, else what it inherits from. Valid after `Scene::update_nodes`.
     pub(crate) fn source_for_children(&self) -> Option<usize> {
-        if self.uniforms.is_empty() {
-            self.inherited_from
-        } else {
-            Some(self.handle)
-        }
+        self.children_source
     }
 
-    /// Recomputes `inherited_uniforms` and `dynamic_uniforms`.
+    /// Changes whenever the node's own uniforms may have (see `uniforms::next_change`).
+    pub(crate) fn uniforms_change(&self) -> u64 {
+        self.uniforms_change
+    }
+
+    /// Changes whenever what children inherit (`uniforms_for_children`, `source_for_children`)
+    /// changed at the last recompute.
+    pub(crate) fn children_change(&self) -> u64 {
+        self.children_change
+    }
+
+    pub(crate) fn computed_from(&self) -> Option<UniformSources> {
+        self.computed_from
+    }
+
+    pub(crate) fn set_computed_from(&mut self, sources: UniformSources) {
+        self.computed_from = Some(sources);
+    }
+
+    /// Recomputes `inherited_uniforms`, `dynamic_uniforms` and what children inherit; when the
+    /// latter changed (values or source), `children_change` changes too.
     ///
     /// `inherited` comes from the parent (`uniforms_for_children` of the parent), `material`
     /// is the uniforms of this node's material, if it has one. Later layers override earlier
@@ -245,6 +296,35 @@ impl Node {
         inherited_from: Option<usize>,
         material: Option<&Uniforms>,
     ) {
+        // What children inherit, compared with what they inherited until now (before
+        // `inherited_uniforms` is replaced, as it may be that).
+        let source = if self.uniforms.is_empty() {
+            inherited_from
+        } else {
+            Some(self.handle)
+        };
+        let changed = if self.uniforms.is_empty() {
+            let changed = self.uniforms_for_children() != inherited;
+            if self.children_from_own {
+                self.children_uniforms = Uniforms::new();
+                self.children_from_own = false;
+            }
+            changed
+        } else {
+            let mut list = inherited.clone();
+            for uniform in &self.uniforms {
+                list.set(uniform.name, uniform.value);
+            }
+            let changed = *self.uniforms_for_children() != list;
+            self.children_uniforms = list;
+            self.children_from_own = true;
+            changed
+        };
+        if changed || source != self.children_source {
+            self.children_source = source;
+            self.children_change = next_change();
+        }
+
         self.inherited_from = inherited_from;
         // Refilled in place: unchanged lists allocate nothing.
         self.inherited_uniforms.clone_from_uniforms(inherited);
@@ -266,13 +346,14 @@ impl Node {
     }
 
     /// Uniforms this node passes to its children: inherited ones overridden by its own.
-    /// The node's material is not passed down; it applies to this node only.
-    pub(crate) fn uniforms_for_children(&self) -> Uniforms {
-        let mut result = self.inherited_uniforms.clone();
-        for uniform in &self.uniforms {
-            result.set(uniform.name, uniform.value);
+    /// The node's material is not passed down; it applies to this node only. Valid after
+    /// `Scene::update_nodes`.
+    pub(crate) fn uniforms_for_children(&self) -> &Uniforms {
+        if self.children_from_own {
+            &self.children_uniforms
+        } else {
+            &self.inherited_uniforms
         }
-        result
     }
 }
 

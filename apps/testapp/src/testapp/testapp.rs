@@ -2771,6 +2771,7 @@ mod tests {
             shadow_draws: 40,
             shadow_draw_calls: 40,
             nodes,
+            nodes_updated: 5,
             meshes: 170,
             mesh_buffers: 1,
             atlases: 1,
@@ -2790,7 +2791,7 @@ mod tests {
         hud.set_frame_stats(&stats(180, 0.003), 1);
         hud.update(0.5).unwrap();
         assert_eq!(hud.get_frame_rate_text(), "4 fps  2.00 ms");
-        let counts = |nodes| format!("{nodes} nodes  170 meshes  1 buffers  1 atlases");
+        let counts = |nodes| format!("{nodes} nodes (5 updated)  170 meshes  1 buffers  1 atlases");
         let lines: Vec<(String, String)> = hud
             .get_scene_lines()
             .into_iter()
