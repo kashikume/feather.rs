@@ -151,6 +151,7 @@ impl App {
             present_queue: vk::Queue::default(),
             swapchain: Swapchain::default(),
             render_pass: vk::RenderPass::default(),
+            render_pass_format: vk::Format::UNDEFINED,
             min_uniform_alignment: 1,
             framebuffers: Vec::new(),
             command_pool: vk::CommandPool::default(),
@@ -185,6 +186,7 @@ impl App {
         data.swapchain = Swapchain::create(window, &instance, &device, &data, true)?;
         data.swapchain.create_image_views(&device)?;
         create_render_pass(&instance, &device, &mut data)?;
+        data.render_pass_format = data.swapchain.swapchain_format;
         create_command_pool(&instance, &device, &mut data)?;
         create_color_objects(&instance, &device, &mut data)?;
         create_depth_objects(&instance, &device, &mut data)?;
@@ -563,7 +565,8 @@ impl App {
         stats.culled = culling.culled_count();
 
         // Pipelines built for another target (e.g. the scene's texture changed) are rebuilt.
-        let target_key = (target.render_pass, target.msaa_samples, target.extent);
+        // The size isn't part of it: viewport and scissor are dynamic.
+        let target_key = (target.render_pass, target.msaa_samples);
         if gpu.pipeline_target != Some(target_key) {
             if !gpu.shader_pipelines.is_empty() {
                 self.device.device_wait_idle()?;
@@ -630,6 +633,11 @@ impl App {
             if !gpu.shader_pipelines.contains_key(&key) {
                 match ShaderPipeline::create(&self.device, target, shader, key.transparent) {
                     Ok(pipeline) => {
+                        log::debug!(
+                            "Pipeline created: shader {}{}",
+                            shader.get_name().unwrap_or_else(|| item.shader.to_string()),
+                            if key.transparent { " (transparent)" } else { "" }
+                        );
                         gpu.shader_pipelines.insert(key, pipeline);
                     }
                     Err(e) => {
@@ -1132,7 +1140,20 @@ impl App {
         self.data.swapchain =
             Swapchain::create(window, &self.instance, &self.device, &self.data, log)?;
         self.data.swapchain.create_image_views(&self.device)?;
-        create_render_pass(&self.instance, &self.device, &mut self.data)?;
+        // The render pass and the pipelines made for it are kept unless the format changed.
+        if self.data.swapchain.swapchain_format != self.data.render_pass_format {
+            log::info!(
+                "Swapchain format {:?} -> {:?}: new render pass and pipelines.",
+                self.data.render_pass_format,
+                self.data.swapchain.swapchain_format
+            );
+            for scene in self.data.scenes.values_mut() {
+                scene.destroy_pipelines(&self.device);
+            }
+            self.device.destroy_render_pass(self.data.render_pass, None);
+            create_render_pass(&self.instance, &self.device, &mut self.data)?;
+            self.data.render_pass_format = self.data.swapchain.swapchain_format;
+        }
         create_color_objects(&self.instance, &self.device, &mut self.data)?;
         create_depth_objects(&self.instance, &self.device, &mut self.data)?;
         create_framebuffers(&self.device, &mut self.data)?;
@@ -1161,6 +1182,7 @@ impl App {
         self.data.render_finished_semaphores.iter().for_each(|s| self.device.destroy_semaphore(*s, None));
         self.data.image_available_semaphores.iter().for_each(|s| self.device.destroy_semaphore(*s, None));
         self.data.scenes.drain().for_each(|(_, mut s)| s.destroy(&self.device));
+        self.device.destroy_render_pass(self.data.render_pass, None);
         if let Some(fallback) = self.data.fallback_texture.take() {
             fallback.destroy(&self.device);
         }
@@ -1195,11 +1217,8 @@ impl App {
         self.device.free_memory(self.data.color_image_memory, None);
         self.device.destroy_image(self.data.color_image, None);
         self.data.framebuffers.iter().for_each(|f| self.device.destroy_framebuffer(*f, None));
-        // Pipelines depend on the render pass and the extent; they are recreated when needed.
-        for scene in self.data.scenes.values_mut() {
-            scene.destroy_pipelines(&self.device);
-        }
-        self.device.destroy_render_pass(self.data.render_pass, None);
+        // The render pass and the pipelines stay: they don't depend on the size
+        // (`create_swapchain_objects` replaces them if the format changes).
         self.data.swapchain.destroy(&self.device);
     }
 

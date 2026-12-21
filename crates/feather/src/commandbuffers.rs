@@ -146,6 +146,17 @@ pub unsafe fn record_draws(
     };
     let mut bound_pipeline = None;
     let mut bound_buffers = None;
+    // Pipelines take the viewport and scissor from here (dynamic state).
+    let viewport = vk::Viewport::builder()
+        .x(0.0)
+        .y(0.0)
+        .width(render_area.extent.width as f32)
+        .height(render_area.extent.height as f32)
+        .min_depth(0.0)
+        .max_depth(1.0)
+        .build();
+    device.cmd_set_viewport(command_buffer, 0, &[viewport]);
+    device.cmd_set_scissor(command_buffer, 0, &[render_area]);
     for draw in draws {
         if draw.clear_depth {
             let attachment = vk::ClearAttachment::builder()

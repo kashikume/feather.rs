@@ -32,7 +32,12 @@ pub struct AppData {
     // Swapchain
     pub swapchain: Swapchain,
     // Pipeline
+    /// The window's render pass. It depends on the swapchain's format and the sample count,
+    /// not on the window's size, so it (and the pipelines made for it) outlive a new
+    /// swapchain of the same format: resizing, rotating or resuming keeps them.
     pub render_pass: vk::RenderPass,
+    /// The swapchain format `render_pass` was made for.
+    pub render_pass_format: vk::Format,
     /// `minUniformBufferOffsetAlignment` of the device: uniform blocks of a frame start at
     /// multiples of it.
     pub min_uniform_alignment: u64,
@@ -97,9 +102,10 @@ pub struct SceneGpuState {
     /// The scene's scene textures (`Atlas::scene_texture`), by atlas handle, while it is one
     /// of the window's scenes.
     pub scene_textures: HashMap<usize, SceneTextureGpu>,
-    /// What the pipelines were built for (render pass, samples, extent): the window, or a
-    /// scene texture for a texture scene. They are rebuilt when it changes.
-    pub pipeline_target: Option<(vk::RenderPass, vk::SampleCountFlags, vk::Extent2D)>,
+    /// What the pipelines were built for (render pass and samples; not the size, which is
+    /// dynamic state): the window, or a scene texture for a texture scene. They are rebuilt
+    /// when it changes.
+    pub pipeline_target: Option<(vk::RenderPass, vk::SampleCountFlags)>,
     /// Whether a problem with this texture scene's target was logged (once until it is fixed).
     pub warned_texture_target: bool,
 }

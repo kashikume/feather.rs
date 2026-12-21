@@ -53,6 +53,13 @@ compatible (same color and depth format and sample count); recreate them only wh
 **Check**: resizing the window and F9 (suspend/resume) don't log pipeline creation; no hitch after
 a resize.
 
+**Done** (2026-12-21): pipelines take viewport and scissor as dynamic state, set by `record_draws`
+for its render area (the window, or a scene texture); the pipeline key no longer holds the size.
+The window's render pass outlives the swapchain: `destroy_swapchain` keeps it and the pipelines,
+and `create_swapchain_objects` replaces both only if the swapchain format changed. Checked in demo
+26 (debug, validation on): 10 pipelines at start (logged at `debug`, "Pipeline created"), none
+after two resizes and F9; the image is right at the new size, scene textures included.
+
 ### 3. A pipeline cache
 
 **Problem**: pipelines are created without a cache (`PipelineCache::null()`, `pipeline.rs:567`),

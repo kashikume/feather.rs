@@ -599,23 +599,14 @@ unsafe fn create_graphics_pipeline(
 
     // Viewport State
 
-    let viewport = vk::Viewport::builder()
-        .x(0.0)
-        .y(0.0)
-        .width(target.extent.width as f32)
-        .height(target.extent.height as f32)
-        .min_depth(0.0)
-        .max_depth(1.0);
-
-    let scissor = vk::Rect2D::builder()
-        .offset(vk::Offset2D { x: 0, y: 0 })
-        .extent(target.extent);
-
-    let viewports = &[viewport];
-    let scissors = &[scissor];
+    // Viewport and scissor are dynamic (set by `record_draws` for the target's size), so a
+    // pipeline outlives a resize.
     let viewport_state = vk::PipelineViewportStateCreateInfo::builder()
-        .viewports(viewports)
-        .scissors(scissors);
+        .viewport_count(1)
+        .scissor_count(1);
+    let dynamic_states = &[vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic_state =
+        vk::PipelineDynamicStateCreateInfo::builder().dynamic_states(dynamic_states);
 
     // Rasterization State
 
@@ -675,6 +666,7 @@ unsafe fn create_graphics_pipeline(
         .multisample_state(&multisample_state)
         .depth_stencil_state(&depth_stencil_state)
         .color_blend_state(&color_blend_state)
+        .dynamic_state(&dynamic_state)
         .layout(layout)
         .render_pass(target.render_pass)
         .subpass(0);
