@@ -27,6 +27,10 @@ pub struct Node {
     /// Uniforms inherited from ancestor nodes (their own uniforms, not their materials').
     /// Computed by `Scene::update_nodes`.
     inherited_uniforms: Uniforms,
+    /// The nearest ancestor with uniforms of its own, whose `uniforms_for_children` are this
+    /// node's `inherited_uniforms`: nodes with the same one inherit the same values. `None`
+    /// when no ancestor has uniforms. Computed by `Scene::update_nodes`.
+    inherited_from: Option<usize>,
     /// Final uniforms of this node: material, then `inherited_uniforms`, then `uniforms`,
     /// each overriding the previous. Computed by `Scene::update_nodes`.
     dynamic_uniforms: Uniforms,
@@ -63,6 +67,7 @@ impl Node {
             material: None,
             uniforms: Uniforms::new(),
             inherited_uniforms: Uniforms::new(),
+            inherited_from: None,
             dynamic_uniforms: Uniforms::new(),
         }
     }
@@ -207,6 +212,22 @@ impl Node {
         &self.inherited_uniforms
     }
 
+    /// The nearest ancestor with uniforms of its own (`None`: none has any): nodes with the
+    /// same one have the same `inherited_uniforms`. Valid after `Scene::update_nodes`.
+    pub fn inherited_from(&self) -> Option<usize> {
+        self.inherited_from
+    }
+
+    /// What this node's children inherit from (`inherited_from`): this node if it has uniforms
+    /// of its own, else what it inherits from.
+    pub(crate) fn source_for_children(&self) -> Option<usize> {
+        if self.uniforms.is_empty() {
+            self.inherited_from
+        } else {
+            Some(self.handle)
+        }
+    }
+
     /// Recomputes `inherited_uniforms` and `dynamic_uniforms`.
     ///
     /// `inherited` comes from the parent (`uniforms_for_children` of the parent), `material`
@@ -215,8 +236,10 @@ impl Node {
     pub(crate) fn update_dynamic_uniforms(
         &mut self,
         inherited: &Uniforms,
+        inherited_from: Option<usize>,
         material: Option<&Uniforms>,
     ) {
+        self.inherited_from = inherited_from;
         // Refilled in place: unchanged lists allocate nothing.
         self.inherited_uniforms.clone_from_uniforms(inherited);
         match material {
@@ -369,7 +392,7 @@ mod tests {
 
         let mut node = Node::new_root(None);
         node.uniforms_mut().set("b", 20u32).set("c", 30u32);
-        node.update_dynamic_uniforms(&inherited, None);
+        node.update_dynamic_uniforms(&inherited, None, None);
 
         let dynamic = node.dynamic_uniforms();
         assert_eq!(dynamic.get("a"), Some(&UniformValue::UInt(1)));
@@ -388,8 +411,8 @@ mod tests {
         first.set("old", 1u32);
 
         let mut node = Node::new_root(None);
-        node.update_dynamic_uniforms(&first, None);
-        node.update_dynamic_uniforms(&Uniforms::new(), None);
+        node.update_dynamic_uniforms(&first, None, None);
+        node.update_dynamic_uniforms(&Uniforms::new(), None, None);
 
         assert!(node.dynamic_uniforms().is_empty());
         assert!(node.inherited_uniforms().is_empty());
@@ -406,7 +429,7 @@ mod tests {
 
         let mut node = Node::new_root(None);
         node.uniforms_mut().set("y", 3u32);
-        node.update_dynamic_uniforms(&inherited, Some(&material));
+        node.update_dynamic_uniforms(&inherited, None, Some(&material));
 
         let dynamic = node.dynamic_uniforms();
         assert_eq!(dynamic.get("m"), Some(&UniformValue::UInt(1))); // material only
@@ -426,7 +449,7 @@ mod tests {
 
         let mut node = Node::new_root(None);
         node.uniforms_mut().set("b", 2u32);
-        node.update_dynamic_uniforms(&inherited, Some(&material));
+        node.update_dynamic_uniforms(&inherited, None, Some(&material));
 
         let for_children = node.uniforms_for_children();
         assert_eq!(for_children.get("m"), None);

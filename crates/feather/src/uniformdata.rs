@@ -151,10 +151,11 @@ pub struct PackedDraw {
 }
 
 /// Uniform blocks already packed for a scene's draws in this frame, which later draws may
-/// share instead of packing their own copy: by (shader, block index, material).
+/// share instead of packing their own copy: by (shader, block index, material, the ancestor
+/// the block's inherited values come from).
 #[derive(Debug, Default)]
 pub struct SharedBlocks {
-    offsets: HashMap<(usize, usize, usize), u32>,
+    offsets: HashMap<(usize, usize, usize, Option<usize>), u32>,
 }
 
 impl SharedBlocks {
@@ -174,26 +175,42 @@ impl SharedBlocks {
 /// A block's bytes depend on the engine's values (the same for every draw of the scene in a
 /// frame, except `per_node` ones such as the model matrix, and the texture rectangles, which
 /// come from the material) and on the node's dynamic uniforms (its material's, overridden by
-/// those it inherits and its own). So a block that reads no `per_node` name, and none of whose
-/// members the node's own or inherited uniforms set, holds the same bytes for every draw with
-/// the same shader and material: it is packed once and shared.
+/// those it inherits and its own). Nodes that inherit from the same ancestor
+/// (`Node::inherited_from`) inherit the same values. So a block that reads no `per_node` name,
+/// and none of whose members the node's own uniforms set, holds the same bytes for every draw
+/// with the same shader and material (and, if it reads inherited values, the same ancestor
+/// they come from): it is packed once and shared. Values set on a common ancestor, such as
+/// scene-wide lighting on a root node, don't stop sharing.
 pub struct Sharing<'a> {
     pub blocks: &'a mut SharedBlocks,
     pub shader: usize,
     pub material: usize,
     /// Engine values that differ for every node (the model matrix's name).
     pub per_node: &'a [UniformName],
-    /// The node's own and inherited uniforms: values that may differ from its material's.
-    pub overrides: [&'a Uniforms; 2],
+    /// The node's own uniforms: values that may differ from every other node's.
+    pub own: &'a Uniforms,
+    /// The node's inherited uniforms, and the ancestor they come from (`Node::inherited_from`).
+    pub inherited: &'a Uniforms,
+    pub inherited_from: Option<usize>,
 }
 
 impl Sharing<'_> {
-    /// Whether a block with these members holds the same bytes for every draw with this
-    /// shader and material.
-    fn can_share(&self, members: &[UniformMember]) -> bool {
-        members.iter().all(|m| {
-            !self.per_node.contains(&m.name) && !self.overrides.iter().any(|u| u.contains(m.name))
-        })
+    /// The key under which a block with these members may be shared, or `None` if its bytes
+    /// are this draw's own.
+    fn key(&self, block: usize, members: &[UniformMember]) -> Option<(usize, usize, usize, Option<usize>)> {
+        let own = members
+            .iter()
+            .any(|m| self.per_node.contains(&m.name) || self.own.contains(m.name));
+        if own {
+            return None;
+        }
+        let inherits = members.iter().any(|m| self.inherited.contains(m.name));
+        Some((
+            self.shader,
+            block,
+            self.material,
+            inherits.then_some(self.inherited_from).flatten(),
+        ))
     }
 }
 
@@ -210,10 +227,7 @@ pub fn pack_draw(
 ) -> PackedDraw {
     let mut packed = PackedDraw::default();
     for (index, block) in layout.uniform_blocks.iter().enumerate() {
-        let shared_key = sharing
-            .as_ref()
-            .filter(|s| s.can_share(&block.members))
-            .map(|s| (s.shader, index, s.material));
+        let shared_key = sharing.as_ref().and_then(|s| s.key(index, &block.members));
         if let (Some(key), Some(s)) = (shared_key, &sharing) {
             if let Some(&offset) = s.blocks.offsets.get(&key) {
                 packed.block_offsets.push(offset);
@@ -446,7 +460,8 @@ mod tests {
                         shared: &mut SharedBlocks,
                         material: usize,
                         per_node: &[UniformName],
-                        own: &Uniforms| {
+                        own: &Uniforms,
+                        inherited: (&Uniforms, Option<usize>)| {
             let values = UniformValues {
                 engine: &engine,
                 node: &material_values,
@@ -456,13 +471,16 @@ mod tests {
                 shader: 7,
                 material,
                 per_node,
-                overrides: [own, &none],
+                own,
+                inherited: inherited.0,
+                inherited_from: inherited.1,
             };
             pack_draw(&layout, &values, arena, &mut issues, Some(sharing))
         };
 
-        let first = pack(&mut arena, &mut shared, 1, &model, &none);
-        let second = pack(&mut arena, &mut shared, 1, &model, &none);
+        let nothing = (&none, None);
+        let first = pack(&mut arena, &mut shared, 1, &model, &none, nothing);
+        let second = pack(&mut arena, &mut shared, 1, &model, &none, nothing);
         // Packed once, shared by the second draw; push constants stay per draw.
         assert_eq!(first.block_offsets, [0]);
         assert_eq!(second.block_offsets, [0]);
@@ -471,16 +489,27 @@ mod tests {
         assert_eq!(shared.len(), 1);
 
         // Another material: its own block.
-        assert_eq!(pack(&mut arena, &mut shared, 2, &model, &none).block_offsets, [256]);
+        let offsets = |p: PackedDraw| p.block_offsets;
+        assert_eq!(offsets(pack(&mut arena, &mut shared, 2, &model, &none, nothing)), [256]);
         // A node setting a member of the block: its own copy, not shared.
-        assert_eq!(pack(&mut arena, &mut shared, 1, &model, &overriding).block_offsets, [512]);
+        assert_eq!(offsets(pack(&mut arena, &mut shared, 1, &model, &overriding, nothing)), [512]);
         // A block reading a per-node engine value: never shared.
         let view = [UniformName::new("view")];
-        assert_eq!(pack(&mut arena, &mut shared, 1, &view, &none).block_offsets, [768]);
-        assert_eq!(pack(&mut arena, &mut shared, 1, &view, &none).block_offsets, [1024]);
+        assert_eq!(offsets(pack(&mut arena, &mut shared, 1, &view, &none, nothing)), [768]);
+        assert_eq!(offsets(pack(&mut arena, &mut shared, 1, &view, &none, nothing)), [1024]);
+        // A member inherited from an ancestor: shared by the nodes inheriting from the same one.
+        let from_5 = (&overriding, Some(5));
+        let from_6 = (&overriding, Some(6));
+        assert_eq!(offsets(pack(&mut arena, &mut shared, 1, &model, &none, from_5)), [1280]);
+        assert_eq!(offsets(pack(&mut arena, &mut shared, 1, &model, &none, from_5)), [1280]);
+        assert_eq!(offsets(pack(&mut arena, &mut shared, 1, &model, &none, from_6)), [1536]);
+        // Inherited values the block doesn't read don't matter.
+        let mut unrelated = Uniforms::new();
+        unrelated.set("fog", 1.0f32);
+        assert_eq!(offsets(pack(&mut arena, &mut shared, 1, &model, &none, (&unrelated, Some(9)))), [0]);
         // The first material's block is still shared.
-        assert_eq!(pack(&mut arena, &mut shared, 1, &model, &none).block_offsets, [0]);
-        assert_eq!(shared.len(), 2);
+        assert_eq!(offsets(pack(&mut arena, &mut shared, 1, &model, &none, nothing)), [0]);
+        assert_eq!(shared.len(), 4);
         drop(pack);
         assert_eq!(issues, []);
     }

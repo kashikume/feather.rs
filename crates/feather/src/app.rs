@@ -709,7 +709,9 @@ impl App {
                 shader: item.shader,
                 material: item.material,
                 per_node: shader.get_uniform_ids().model.as_slice(),
-                overrides: [node.uniforms(), node.inherited_uniforms()],
+                own: node.uniforms(),
+                inherited: node.inherited_uniforms(),
+                inherited_from: node.inherited_from(),
             };
             let packed = pack_draw(
                 shader.get_layout(),

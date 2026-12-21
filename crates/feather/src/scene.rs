@@ -467,7 +467,7 @@ impl Scene {
     /// root nodes.
     pub fn update_nodes(&mut self) {
         for root in self.root_nodes() {
-            self.update_subtree(root, &Uniforms::new(), None);
+            self.update_subtree(root, &Uniforms::new(), None, None);
         }
     }
 
@@ -483,9 +483,10 @@ impl Scene {
         let inherited = parent
             .map(|p| p.uniforms_for_children())
             .unwrap_or_default();
+        let inherited_from = parent.and_then(|p| p.source_for_children());
         let parent_transform =
             parent.map(|p| p.get_global_transform().unwrap_or(p.get_transform()));
-        self.update_subtree(node_handle, &inherited, parent_transform);
+        self.update_subtree(node_handle, &inherited, inherited_from, parent_transform);
         Ok(())
     }
 
@@ -493,12 +494,13 @@ impl Scene {
         &mut self,
         node_handle: usize,
         inherited: &Uniforms,
+        inherited_from: Option<usize>,
         parent_transform: Option<Mat4>,
     ) {
-        // Depth-first, without recursion:
-        // (node, uniforms inherited from its parent, parent's global transform).
-        let mut stack = vec![(node_handle, inherited.clone(), parent_transform)];
-        while let Some((handle, inherited, parent_transform)) = stack.pop() {
+        // Depth-first, without recursion: (node, uniforms inherited from its parent, the
+        // ancestor they come from, parent's global transform).
+        let mut stack = vec![(node_handle, inherited.clone(), inherited_from, parent_transform)];
+        while let Some((handle, inherited, inherited_from, parent_transform)) = stack.pop() {
             let Some(node) = self.nodes.get_mut(handle) else {
                 continue;
             };
@@ -506,13 +508,14 @@ impl Scene {
                 .get_material()
                 .and_then(|m| self.materials.get(m))
                 .map(|m| m.uniforms());
-            node.update_dynamic_uniforms(&inherited, material);
+            node.update_dynamic_uniforms(&inherited, inherited_from, material);
             node.update_global_transform(parent_transform.as_ref());
 
             let for_children = node.uniforms_for_children();
+            let source = node.source_for_children();
             let global = node.get_global_transform();
             for &child in node.get_children() {
-                stack.push((child, for_children.clone(), global));
+                stack.push((child, for_children.clone(), source, global));
             }
         }
     }
@@ -2252,6 +2255,33 @@ mod tests {
         sort_for_rendering(&mut items, &view);
         let order: Vec<usize> = items.iter().map(|i| i.node).collect();
         assert_eq!(order, [2, 1, 3, 0, 4]);
+    }
+
+    #[test]
+    fn nodes_know_which_ancestor_they_inherit_from() {
+        let mut scene = Scene::new();
+        let root = scene.create_root_node(None);
+        let child = scene.create_node(None, root).unwrap();
+        let tinted = scene.create_node(None, child).unwrap();
+        let below_tinted = scene.create_node(None, tinted).unwrap();
+        let other_root = scene.create_root_node(None);
+        let plain = scene.create_node(None, other_root).unwrap();
+        scene.get_node_mut(root).unwrap().uniforms_mut().set("sun", 1.0f32);
+        scene.get_node_mut(tinted).unwrap().uniforms_mut().set("tint", 2.0f32);
+        scene.update_nodes();
+
+        let from = |scene: &Scene, n: usize| scene.get_node(n).unwrap().inherited_from();
+        assert_eq!(from(&scene, root), None);
+        assert_eq!(from(&scene, child), Some(root));
+        assert_eq!(from(&scene, tinted), Some(root));
+        assert_eq!(from(&scene, below_tinted), Some(tinted));
+        assert_eq!(from(&scene, other_root), None);
+        assert_eq!(from(&scene, plain), None);
+
+        // Updating one subtree gives the same.
+        scene.get_node_mut(tinted).unwrap().uniforms_mut().clear();
+        scene.update_node(tinted).unwrap();
+        assert_eq!(from(&scene, below_tinted), Some(root));
     }
 
     #[test]

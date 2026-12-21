@@ -260,9 +260,13 @@ Each step is its own commit, with tests:
       `on_render`, to be looked into) are where the CPU time goes.
 - **Step 2 done** (2026-12-21).
   - `pack_draw` takes a `Sharing` (`uniformdata.rs`). A block reading no per-node engine value
-    (the model matrix), none of whose members the node's own or inherited uniforms set, is
-    packed once per scene and frame for each (shader, block, material) (`SharedBlocks`) and its
-    offset is reused.
+    (the model matrix), none of whose members the node's own uniforms set, is packed once per
+    scene and frame for each (shader, block, material) and, when it reads inherited values,
+    each ancestor they come from (`Node::inherited_from`), and its offset is reused
+    (`SharedBlocks`).
+  - Values set on a common ancestor (scene-wide lighting on a root node, as the city demos do)
+    therefore don't stop sharing; a first version keyed without the ancestor shared almost
+    nothing in demo 26 for that reason.
   - `record_draws` binds descriptor sets only when the layout, the sets or the dynamic offsets
     change (`BindCounts::descriptor_set_calls`, `set_calls` in demo 26's reports).
   - Measured in [../perf/](../perf/).
