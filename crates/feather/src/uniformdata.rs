@@ -1,6 +1,8 @@
 //! Turning uniform values into what a shader reads: bytes for uniform blocks (one aligned
 //! slice per block in a per-frame buffer) and push constants, and an atlas for each sampler.
 
+use std::collections::HashMap;
+
 use super::material::MAX_MATERIAL_TEXTURES;
 use super::math::Mat4;
 use super::shader::ShaderUniformIds;
@@ -148,16 +150,76 @@ pub struct PackedDraw {
     pub push_constants: Vec<u8>,
 }
 
+/// Uniform blocks already packed for a scene's draws in this frame, which later draws may
+/// share instead of packing their own copy: by (shader, block index, material).
+#[derive(Debug, Default)]
+pub struct SharedBlocks {
+    offsets: HashMap<(usize, usize, usize), u32>,
+}
+
+impl SharedBlocks {
+    /// How many blocks were packed to be shared.
+    pub fn len(&self) -> usize {
+        self.offsets.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.offsets.is_empty()
+    }
+}
+
+/// What decides whether a draw's uniform block may be shared with other draws of the frame
+/// (`pack_draw`).
+///
+/// A block's bytes depend on the engine's values (the same for every draw of the scene in a
+/// frame, except `per_node` ones such as the model matrix, and the texture rectangles, which
+/// come from the material) and on the node's dynamic uniforms (its material's, overridden by
+/// those it inherits and its own). So a block that reads no `per_node` name, and none of whose
+/// members the node's own or inherited uniforms set, holds the same bytes for every draw with
+/// the same shader and material: it is packed once and shared.
+pub struct Sharing<'a> {
+    pub blocks: &'a mut SharedBlocks,
+    pub shader: usize,
+    pub material: usize,
+    /// Engine values that differ for every node (the model matrix's name).
+    pub per_node: &'a [UniformName],
+    /// The node's own and inherited uniforms: values that may differ from its material's.
+    pub overrides: [&'a Uniforms; 2],
+}
+
+impl Sharing<'_> {
+    /// Whether a block with these members holds the same bytes for every draw with this
+    /// shader and material.
+    fn can_share(&self, members: &[UniformMember]) -> bool {
+        members.iter().all(|m| {
+            !self.per_node.contains(&m.name) && !self.overrides.iter().any(|u| u.contains(m.name))
+        })
+    }
+}
+
 /// Packs the uniforms of one draw: every uniform block goes into `arena`, push constants into
-/// the result. Samplers are not handled here.
+/// the result. Samplers are not handled here. With `sharing`, a block that holds the same
+/// bytes for every draw of its shader and material (see `Sharing`) is packed only the first
+/// time and its offset reused afterwards; its issues are found that first time.
 pub fn pack_draw(
     layout: &ShaderLayout,
     values: &UniformValues,
     arena: &mut UniformArena,
     issues: &mut Vec<UniformIssue>,
+    mut sharing: Option<Sharing>,
 ) -> PackedDraw {
     let mut packed = PackedDraw::default();
-    for block in &layout.uniform_blocks {
+    for (index, block) in layout.uniform_blocks.iter().enumerate() {
+        let shared_key = sharing
+            .as_ref()
+            .filter(|s| s.can_share(&block.members))
+            .map(|s| (s.shader, index, s.material));
+        if let (Some(key), Some(s)) = (shared_key, &sharing) {
+            if let Some(&offset) = s.blocks.offsets.get(&key) {
+                packed.block_offsets.push(offset);
+                continue;
+            }
+        }
         let size = block.size as usize;
         let offset = arena.alloc(size);
         fill_members(
@@ -167,6 +229,9 @@ pub fn pack_draw(
             issues,
         );
         packed.block_offsets.push(offset as u32);
+        if let (Some(key), Some(s)) = (shared_key, &mut sharing) {
+            s.blocks.offsets.insert(key, offset as u32);
+        }
     }
     if let Some(push) = &layout.push_constants {
         packed.push_constants = vec![0; push.size as usize];
@@ -350,7 +415,7 @@ mod tests {
         arena.alloc(10); // something drawn before
         let mut issues = Vec::new();
 
-        let packed = pack_draw(&layout, &values, &mut arena, &mut issues);
+        let packed = pack_draw(&layout, &values, &mut arena, &mut issues, None);
 
         assert_eq!(issues, []);
         assert_eq!(packed.block_offsets, [256]);
@@ -358,6 +423,66 @@ mod tests {
         assert_eq!(&block[..64], mat_bytes(translation(2.0)));
         assert_eq!(&block[64..], mat_bytes(translation(3.0)));
         assert_eq!(packed.push_constants, mat_bytes(translation(1.0)));
+    }
+
+    #[test]
+    fn blocks_of_the_same_shader_and_material_are_shared() {
+        // The basic shader's block holds view and projection; the model is a push constant.
+        let layout = ShaderLayout::reflect(VERT, FRAG).unwrap();
+        let engine = named([
+            ("model", UniformValue::Mat4(translation(1.0))),
+            ("view", UniformValue::Mat4(translation(2.0))),
+            ("proj", UniformValue::Mat4(translation(3.0))),
+        ]);
+        let material_values = Uniforms::new();
+        let none = Uniforms::new();
+        let mut overriding = Uniforms::new();
+        overriding.set("view", Mat4::identity());
+        let model = [UniformName::new("model")];
+        let mut arena = UniformArena::new(256);
+        let mut shared = SharedBlocks::default();
+        let mut issues = Vec::new();
+        let mut pack = |arena: &mut UniformArena,
+                        shared: &mut SharedBlocks,
+                        material: usize,
+                        per_node: &[UniformName],
+                        own: &Uniforms| {
+            let values = UniformValues {
+                engine: &engine,
+                node: &material_values,
+            };
+            let sharing = Sharing {
+                blocks: shared,
+                shader: 7,
+                material,
+                per_node,
+                overrides: [own, &none],
+            };
+            pack_draw(&layout, &values, arena, &mut issues, Some(sharing))
+        };
+
+        let first = pack(&mut arena, &mut shared, 1, &model, &none);
+        let second = pack(&mut arena, &mut shared, 1, &model, &none);
+        // Packed once, shared by the second draw; push constants stay per draw.
+        assert_eq!(first.block_offsets, [0]);
+        assert_eq!(second.block_offsets, [0]);
+        assert_eq!(second.push_constants, mat_bytes(translation(1.0)));
+        assert_eq!(arena.bytes().len(), 128);
+        assert_eq!(shared.len(), 1);
+
+        // Another material: its own block.
+        assert_eq!(pack(&mut arena, &mut shared, 2, &model, &none).block_offsets, [256]);
+        // A node setting a member of the block: its own copy, not shared.
+        assert_eq!(pack(&mut arena, &mut shared, 1, &model, &overriding).block_offsets, [512]);
+        // A block reading a per-node engine value: never shared.
+        let view = [UniformName::new("view")];
+        assert_eq!(pack(&mut arena, &mut shared, 1, &view, &none).block_offsets, [768]);
+        assert_eq!(pack(&mut arena, &mut shared, 1, &view, &none).block_offsets, [1024]);
+        // The first material's block is still shared.
+        assert_eq!(pack(&mut arena, &mut shared, 1, &model, &none).block_offsets, [0]);
+        assert_eq!(shared.len(), 2);
+        drop(pack);
+        assert_eq!(issues, []);
     }
 
     /// Material texture slots holding `textures` from slot 0 on.
@@ -603,7 +728,7 @@ mod tests {
         let mut arena = UniformArena::new(64);
         let mut issues = Vec::new();
 
-        let packed = pack_draw(&layout, &values, &mut arena, &mut issues);
+        let packed = pack_draw(&layout, &values, &mut arena, &mut issues, None);
 
         assert_eq!(
             issues,

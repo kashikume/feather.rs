@@ -124,9 +124,9 @@ pub unsafe fn record_command_buffer(
     Ok(binds)
 }
 
-/// Records `draws` inside a begun render pass covering `render_area`, binding pipelines and
-/// buffers only when they change (descriptor sets every draw, for its dynamic offsets). Gives
-/// what it bound.
+/// Records `draws` inside a begun render pass covering `render_area`, binding pipelines,
+/// descriptor sets (with their dynamic offsets) and buffers only when they change. Gives what
+/// it bound.
 pub unsafe fn record_draws(
     device: &Device,
     command_buffer: vk::CommandBuffer,
@@ -135,6 +135,9 @@ pub unsafe fn record_draws(
 ) -> BindCounts {
     let mut binds = BindCounts::default();
     let mut bound_sets = None;
+    // The layout, sets and dynamic offsets last bound: a draw sharing all of them (shared
+    // uniform blocks, push constants for the rest) doesn't bind them again.
+    let mut bound_binding: Option<(vk::PipelineLayout, DescriptorSets, &[u32])> = None;
     let depth_clear_value = vk::ClearValue {
         depth_stencil: vk::ClearDepthStencilValue {
             depth: 1.0,
@@ -171,7 +174,14 @@ pub unsafe fn record_draws(
             bound_sets = Some(draw.descriptor_sets);
             binds.descriptor_sets += 1;
         }
-        if !draw.descriptor_sets.as_slice().is_empty() {
+        let binding = (
+            draw.pipeline_layout,
+            draw.descriptor_sets,
+            draw.dynamic_offsets.as_slice(),
+        );
+        if !draw.descriptor_sets.as_slice().is_empty() && bound_binding != Some(binding) {
+            bound_binding = Some(binding);
+            binds.descriptor_set_calls += 1;
             device.cmd_bind_descriptor_sets(
                 command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,

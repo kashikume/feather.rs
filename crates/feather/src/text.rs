@@ -1191,7 +1191,7 @@ mod tests {
                     engine: &engine,
                     node: node.dynamic_uniforms(),
                 };
-                pack_draw(shader.get_layout(), &values, &mut arena, &mut issues);
+                pack_draw(shader.get_layout(), &values, &mut arena, &mut issues, None);
                 issues.clear();
             }
         }

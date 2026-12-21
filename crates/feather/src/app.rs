@@ -73,7 +73,8 @@ use super::syncobjects::create_sync_objects;
 use super::texture::Texture;
 use super::touch::{MouseCall, TouchAsMouse};
 use super::uniformdata::{
-    engine_uniforms, pack_draw, sampler_sources, SamplerSource, UniformArena, UniformValues,
+    engine_uniforms, pack_draw, sampler_sources, SamplerSource, SharedBlocks, Sharing, UniformArena,
+    UniformValues,
 };
 use super::zoom::{WheelZoom, Zoom};
 use cgmath::SquareMatrix;
@@ -614,6 +615,9 @@ impl App {
 
         draws.reserve(items.len());
         let mut issues = Vec::new();
+        // Blocks that read only the frame's and the material's values, packed once for the
+        // scene's draws.
+        let mut shared = SharedBlocks::default();
         for item in items {
             let key = PipelineKey {
                 shader: item.shader,
@@ -700,7 +704,20 @@ impl App {
                 engine: &engine,
                 node: node.dynamic_uniforms(),
             };
-            let packed = pack_draw(shader.get_layout(), &values, arena, &mut issues);
+            let sharing = Sharing {
+                blocks: &mut shared,
+                shader: item.shader,
+                material: item.material,
+                per_node: shader.get_uniform_ids().model.as_slice(),
+                overrides: [node.uniforms(), node.inherited_uniforms()],
+            };
+            let packed = pack_draw(
+                shader.get_layout(),
+                &values,
+                arena,
+                &mut issues,
+                Some(sharing),
+            );
             for issue in issues.drain(..) {
                 if gpu.reported_uniform_issues.insert((item.shader, issue)) {
                     log::warn!(

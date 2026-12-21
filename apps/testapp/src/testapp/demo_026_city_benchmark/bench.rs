@@ -168,6 +168,8 @@ pub struct ViewResult {
     /// Pipelines, other descriptor sets and mesh buffers bound per frame (means, all scenes).
     pub pipeline_binds: f32,
     pub set_binds: f32,
+    /// Descriptor set binds issued (`BindCounts::descriptor_set_calls`).
+    pub set_calls: f32,
     pub buffer_binds: f32,
     /// The frame's CPU time split (`FrameTimings`), means per frame in milliseconds.
     pub cpu_ms: CpuTimes,
@@ -231,6 +233,7 @@ impl ViewResult {
             shadow_draws: mean(&|s| s.shadow_draws as f32),
             pipeline_binds: mean(&|s| s.binds.pipelines as f32),
             set_binds: mean(&|s| s.binds.descriptor_sets as f32),
+            set_calls: mean(&|s| s.binds.descriptor_set_calls as f32),
             buffer_binds: mean(&|s| s.binds.vertex_buffers as f32),
             cpu_ms: CpuTimes::of(samples),
         }
@@ -362,6 +365,7 @@ mod tests {
             binds: BindCounts {
                 pipelines: 4,
                 descriptor_sets: 20,
+                descriptor_set_calls: 30,
                 vertex_buffers: 6,
             },
             timings: FrameTimings {
@@ -386,6 +390,7 @@ mod tests {
         assert_eq!(result.draws, 110.0);
         assert_eq!(result.culled, 10.0);
         assert_eq!(result.set_binds, 20.0);
+        assert_eq!(result.set_calls, 30.0);
         assert!((result.cpu_ms.wait - 4.0).abs() < 1e-4);
         assert!((result.cpu_ms.pack - 1.0).abs() < 1e-4);
         assert_eq!(result.cpu_ms.sort, 0.0);

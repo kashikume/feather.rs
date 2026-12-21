@@ -192,12 +192,15 @@ def main():
         w("What each frame's command buffer bound, all scenes, means per frame: pipelines, draws with other "
           "descriptor sets than the draw before (another material's textures), and mesh buffers (vertex and index).")
         w("")
-        w("| Level | Camera | city draws | pipelines | descriptor sets | mesh buffers |")
-        w("| --- | --- | --- | --- | --- | --- |")
+        calls = all("set_calls" in v for r in reports.values() for v in r["views"])
+        w("| Level | Camera | city draws | pipelines | descriptor sets |" + (" set binds issued |" if calls else "")
+          + " mesh buffers |")
+        w("| --- | --- | --- | --- | --- |" + (" --- |" if calls else "") + " --- |")
         for level, r in reports.items():
             for v in r["views"]:
                 w(f"| {level.capitalize()} | {v['view']} | {v['draws']:,.0f} | {fmt(v['pipeline_binds'])} | "
-                  f"{v['set_binds']:,.0f} | {v['buffer_binds']:,.0f} |")
+                  f"{v['set_binds']:,.0f} |" + (f" {v['set_calls']:,.0f} |" if calls else "")
+                  + f" {v['buffer_binds']:,.0f} |")
         w("")
     note = PERF / f"{name}.md"
     note.write_text("\n".join(out), encoding="utf-8", newline="\n")

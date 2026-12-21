@@ -258,4 +258,12 @@ Each step is its own commit, with tests:
     - Walking and culling the nodes costs little. Packing the draws' uniforms
       (part B), `update_nodes` (`prepare`), and `sync` (the GPU state check plus the app's
       `on_render`, to be looked into) are where the CPU time goes.
+- **Step 2 done** (2026-12-21).
+  - `pack_draw` takes a `Sharing` (`uniformdata.rs`). A block reading no per-node engine value
+    (the model matrix), none of whose members the node's own or inherited uniforms set, is
+    packed once per scene and frame for each (shader, block, material) (`SharedBlocks`) and its
+    offset is reused.
+  - `record_draws` binds descriptor sets only when the layout, the sets or the dynamic offsets
+    change (`BindCounts::descriptor_set_calls`, `set_calls` in demo 26's reports).
+  - Measured in [../perf/](../perf/).
 - The other steps are not started.

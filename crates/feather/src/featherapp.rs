@@ -239,9 +239,12 @@ pub struct BindCounts {
     /// Pipelines bound: one per change of shader (or transparency).
     pub pipelines: usize,
     /// Draws whose descriptor sets differ from the previous draw's (another material's
-    /// textures). Sets are bound for every draw, for its uniforms' offsets; these are the ones
-    /// with other sets.
+    /// textures).
     pub descriptor_sets: usize,
+    /// Descriptor set binds issued: one per draw whose sets or uniform offsets differ from the
+    /// previous draw's. Draws whose uniform blocks are all shared (`SharedBlocks`) don't need
+    /// one.
+    pub descriptor_set_calls: usize,
     /// Vertex and index buffers bound: one per change of mesh buffer.
     pub vertex_buffers: usize,
 }
@@ -250,6 +253,7 @@ impl std::ops::AddAssign for BindCounts {
     fn add_assign(&mut self, other: Self) {
         self.pipelines += other.pipelines;
         self.descriptor_sets += other.descriptor_sets;
+        self.descriptor_set_calls += other.descriptor_set_calls;
         self.vertex_buffers += other.vertex_buffers;
     }
 }
