@@ -71,6 +71,15 @@ the device and ignores it otherwise.
 
 **Check**: time to the first frame on the second start, especially on Android.
 
+**Done** (2026-12-21): `pipelinecache.rs`. The app names its storage with `FeatherApp::storage`
+(default `None`, nothing kept); the engine creates one `vk::PipelineCache` at start from
+`feather/pipeline_cache.bin` there, if its header names this vendor, device and cache UUID, and
+uses it for every pipeline (the shadow pass's too, through `PipelineTarget::cache`). It is saved
+when the app is suspended (Android may kill the process after that) and when the engine is
+destroyed. Windows, release, demo 26: the 10 pipelines take 123 ms to create without the cache
+and 1.4–2.0 ms with it (265 KB). **Not measured on Android** (the phone wasn't connected); the
+Android build compiles.
+
 ## CPU per frame
 
 ### 4. Cheaper hierarchy traversal

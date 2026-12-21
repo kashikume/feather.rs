@@ -60,6 +60,7 @@ use super::material::MAX_MATERIAL_TEXTURES;
 use super::math::Mat4;
 use super::object::Object;
 use super::physicaldevice::{pick_physical_device, DeviceFeatures};
+use super::pipelinecache::{create_pipeline_cache, save_pipeline_cache, CacheIdentity};
 use super::pipeline::{
     create_render_pass, DescriptorSets, PipelineKey, PipelineTarget, SamplerBindings, ShaderPipeline,
 };
@@ -152,6 +153,7 @@ impl App {
             swapchain: Swapchain::default(),
             render_pass: vk::RenderPass::default(),
             render_pass_format: vk::Format::UNDEFINED,
+            pipeline_cache: vk::PipelineCache::null(),
             min_uniform_alignment: 1,
             framebuffers: Vec::new(),
             command_pool: vk::CommandPool::default(),
@@ -178,11 +180,14 @@ impl App {
         pick_physical_device(&instance, &mut data)?;
         let queue_families =
             QueueFamilyIndices::get(&instance, data.surface, data.physical_device)?;
-        data.min_uniform_alignment = instance
-            .get_physical_device_properties(data.physical_device)
-            .limits
-            .min_uniform_buffer_offset_alignment;
+        let properties = instance.get_physical_device_properties(data.physical_device);
+        data.min_uniform_alignment = properties.limits.min_uniform_buffer_offset_alignment;
         let device = create_logical_device(&entry, &instance, &mut data)?;
+        data.pipeline_cache = create_pipeline_cache(
+            &device,
+            CacheIdentity::of(&properties),
+            data.app.storage(),
+        )?;
         data.swapchain = Swapchain::create(window, &instance, &device, &data, true)?;
         data.swapchain.create_image_views(&device)?;
         create_render_pass(&instance, &device, &mut data)?;
@@ -217,6 +222,7 @@ impl App {
             &instance,
             &device,
             data.physical_device,
+            data.pipeline_cache,
         )?);
         data.app.on_create()?;
         create_command_buffers(&device, &mut data)?;
@@ -254,6 +260,8 @@ impl App {
         }
         log::info!("Suspended: releasing the surface and the swapchain.");
         self.device.device_wait_idle()?;
+        // On Android the process may be killed from here on without `destroy`.
+        save_pipeline_cache(&self.device, self.data.pipeline_cache, self.data.app.storage());
         self.destroy_swapchain();
         self.instance.destroy_surface_khr(self.data.surface, None);
         self.data.surface = vk::SurfaceKHR::null();
@@ -446,6 +454,7 @@ impl App {
                 sample_shading: self.data.features.sample_rate_shading
                     && samples != vk::SampleCountFlags::_1,
                 extent: pass.extent,
+                cache: self.data.pipeline_cache,
             };
             let first_draw = frame.draws.len();
             self.collect_scene_draws(
@@ -469,6 +478,7 @@ impl App {
             msaa_samples: self.data.msaa_samples,
             sample_shading: self.data.features.sample_rate_shading,
             extent: self.data.swapchain.swapchain_extent,
+            cache: self.data.pipeline_cache,
         };
         for index in 0..self.data.app.get_num_scenes_to_render() {
             let first_draw = frame.draws.len();
@@ -631,10 +641,12 @@ impl App {
             }
             let shader = scene.get_shader(item.shader).unwrap();
             if !gpu.shader_pipelines.contains_key(&key) {
+                let started = Instant::now();
                 match ShaderPipeline::create(&self.device, target, shader, key.transparent) {
                     Ok(pipeline) => {
                         log::debug!(
-                            "Pipeline created: shader {}{}",
+                            "Pipeline created in {:.1} ms: shader {}{}",
+                            started.elapsed().as_secs_f32() * 1000.0,
                             shader.get_name().unwrap_or_else(|| item.shader.to_string()),
                             if key.transparent { " (transparent)" } else { "" }
                         );
@@ -1173,6 +1185,7 @@ impl App {
     pub unsafe fn destroy(&mut self) {
         self.data.app.on_destroy();
         self.device.device_wait_idle().unwrap();
+        save_pipeline_cache(&self.device, self.data.pipeline_cache, self.data.app.storage());
 
         if !self.suspended {
             self.destroy_swapchain();
@@ -1183,6 +1196,7 @@ impl App {
         self.data.image_available_semaphores.iter().for_each(|s| self.device.destroy_semaphore(*s, None));
         self.data.scenes.drain().for_each(|(_, mut s)| s.destroy(&self.device));
         self.device.destroy_render_pass(self.data.render_pass, None);
+        self.device.destroy_pipeline_cache(self.data.pipeline_cache, None);
         if let Some(fallback) = self.data.fallback_texture.take() {
             fallback.destroy(&self.device);
         }

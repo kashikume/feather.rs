@@ -38,6 +38,8 @@ pub struct AppData {
     pub render_pass: vk::RenderPass,
     /// The swapchain format `render_pass` was made for.
     pub render_pass_format: vk::Format,
+    /// The device's pipeline cache, kept between runs (`pipelinecache.rs`).
+    pub pipeline_cache: vk::PipelineCache,
     /// `minUniformBufferOffsetAlignment` of the device: uniform blocks of a frame start at
     /// multiples of it.
     pub min_uniform_alignment: u64,

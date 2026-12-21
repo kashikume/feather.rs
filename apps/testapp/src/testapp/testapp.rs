@@ -352,6 +352,10 @@ impl FeatherApp for TestApp {
         self.hud.update(time)
     }
 
+    fn storage(&self) -> Option<&dyn StorageProvider> {
+        Some(self.storage.as_ref())
+    }
+
     fn render_settings(&self) -> RenderSettings {
         RenderSettings {
             max_msaa_samples: self.msaa,

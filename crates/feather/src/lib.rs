@@ -40,6 +40,7 @@ pub mod object;
 pub mod other;
 pub mod physicaldevice;
 pub mod pipeline;
+pub mod pipelinecache;
 pub mod queuefamilyindices;
 pub mod scene;
 pub mod scenefile;

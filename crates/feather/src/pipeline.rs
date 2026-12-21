@@ -138,6 +138,8 @@ pub struct PipelineTarget {
     /// Whether to shade per sample (`DeviceFeatures::sample_rate_shading`).
     pub sample_shading: bool,
     pub extent: vk::Extent2D,
+    /// The device's pipeline cache (`pipelinecache.rs`).
+    pub cache: vk::PipelineCache,
 }
 
 /// Identifies a pipeline: a shader drawn either opaque or transparent (`Node::is_transparent`).
@@ -671,7 +673,7 @@ unsafe fn create_graphics_pipeline(
         .render_pass(target.render_pass)
         .subpass(0);
 
-    let result = device.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None);
+    let result = device.create_graphics_pipelines(target.cache, &[info], None);
 
     // Cleanup
 

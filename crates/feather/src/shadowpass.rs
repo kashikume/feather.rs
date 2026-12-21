@@ -32,6 +32,7 @@ impl ShadowRenderer {
         instance: &Instance,
         device: &Device,
         physical_device: vk::PhysicalDevice,
+        cache: vk::PipelineCache,
     ) -> Result<Self> {
         let format = shadow_format(instance, physical_device)?;
         let mut renderer = Self {
@@ -41,14 +42,14 @@ impl ShadowRenderer {
             pipeline: vk::Pipeline::null(),
             sampler: vk::Sampler::null(),
         };
-        if let Err(e) = renderer.create_objects(device) {
+        if let Err(e) = renderer.create_objects(device, cache) {
             renderer.destroy(device);
             return Err(e);
         }
         Ok(renderer)
     }
 
-    unsafe fn create_objects(&mut self, device: &Device) -> Result<()> {
+    unsafe fn create_objects(&mut self, device: &Device, cache: vk::PipelineCache) -> Result<()> {
         self.render_pass = create_shadow_render_pass(device, self.format)?;
 
         let ranges = &[vk::PushConstantRange::builder()
@@ -58,7 +59,7 @@ impl ShadowRenderer {
             .build()];
         let info = vk::PipelineLayoutCreateInfo::builder().push_constant_ranges(ranges);
         self.layout = device.create_pipeline_layout(&info, None)?;
-        self.pipeline = create_shadow_pipeline(device, self.render_pass, self.layout)?;
+        self.pipeline = create_shadow_pipeline(device, self.render_pass, self.layout, cache)?;
 
         let info = vk::SamplerCreateInfo::builder()
             .mag_filter(vk::Filter::NEAREST)
@@ -166,6 +167,7 @@ unsafe fn create_shadow_pipeline(
     device: &Device,
     render_pass: vk::RenderPass,
     layout: vk::PipelineLayout,
+    cache: vk::PipelineCache,
 ) -> Result<vk::Pipeline> {
     let bytecode = Bytecode::new(SHADOW_VERT)?;
     let info = vk::ShaderModuleCreateInfo::builder()
@@ -219,7 +221,7 @@ unsafe fn create_shadow_pipeline(
         .layout(layout)
         .render_pass(render_pass)
         .subpass(0);
-    let result = device.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None);
+    let result = device.create_graphics_pipelines(cache, &[info], None);
     device.destroy_shader_module(module, None);
     Ok(result?.0[0])
 }

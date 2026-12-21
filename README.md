@@ -485,6 +485,13 @@ it when no demo is given on the command line. The same file keeps the demos' own
 (`Demo::settings`, e.g. the city benchmark's load level) and the MSAA samples the app starts
 with.
 
+An app that returns its storage from `FeatherApp::storage` lets the engine keep its **pipeline
+cache** there, in `feather/pipeline_cache.bin`: what the driver learned compiling the shaders'
+pipelines, loaded when the engine starts and saved when the app is suspended and when it is
+destroyed. The next start then creates pipelines from the cache instead of compiling them (demo
+26 on Windows: its 10 pipelines in 1.4 ms instead of 123 ms). Data from another device or driver
+is recognised by its header and not used. The test app returns its storage.
+
 ## Logging
 
 Logging uses [`pretty_env_logger`](https://docs.rs/pretty_env_logger) and is controlled by `RUST_LOG`.
@@ -635,6 +642,9 @@ pub trait FeatherApp {
 
     /// Optional: the window title. `None` leaves the title the window was created with.
     fn window_title(&self) -> Option<String> { None }
+
+    /// Optional: where the engine keeps its pipeline cache between runs (see "Storage").
+    fn storage(&self) -> Option<&dyn StorageProvider> { None }
 }
 ```
 

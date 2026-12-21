@@ -1,4 +1,5 @@
 use crate::scene::Scene;
+use crate::storageprovider::StorageProvider;
 use anyhow::Result;
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
@@ -121,6 +122,14 @@ pub trait FeatherApp {
     /// Text for the window's title bar. `None` leaves the title the window was created with.
     /// The engine applies this at startup and after each key press or mouse click.
     fn window_title(&self) -> Option<String> {
+        None
+    }
+
+    /// Where the engine may keep its own files between runs: the pipeline cache
+    /// (`feather/pipeline_cache.bin`), which makes the next start create pipelines faster,
+    /// especially on Android. `None` (the default) keeps nothing. Read when the engine starts,
+    /// is suspended and is destroyed.
+    fn storage(&self) -> Option<&dyn StorageProvider> {
         None
     }
 
