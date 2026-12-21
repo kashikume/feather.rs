@@ -1,7 +1,7 @@
 //! The benchmark run: its script (a warm-up, then each camera in turn), the frames measured
 //! and the statistics of the report.
 
-use feather::featherapp::BindCounts;
+use feather::featherapp::{BindCounts, FrameTimings};
 use serde::Serialize;
 
 /// The demo's clock advances this much per frame during a run, whatever the wall clock does,
@@ -27,6 +27,8 @@ pub struct Sample {
     pub shadow_draws: usize,
     /// What the frame's command buffer bound (`FrameStats::binds`, all scenes).
     pub binds: BindCounts,
+    /// Where the frame's CPU time went (`FrameStats::timings`).
+    pub timings: FrameTimings,
 }
 
 /// A run in progress: frames counted on the demo's clock, samples per camera.
@@ -167,6 +169,44 @@ pub struct ViewResult {
     pub pipeline_binds: f32,
     pub set_binds: f32,
     pub buffer_binds: f32,
+    /// The frame's CPU time split (`FrameTimings`), means per frame in milliseconds.
+    pub cpu_ms: CpuTimes,
+}
+
+/// `FrameTimings` in milliseconds, for the report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct CpuTimes {
+    pub update: f32,
+    pub prepare: f32,
+    pub sync: f32,
+    pub wait: f32,
+    pub draw_items: f32,
+    pub sort: f32,
+    pub pack: f32,
+    pub upload: f32,
+    pub record: f32,
+    pub present: f32,
+}
+
+impl CpuTimes {
+    /// The mean of `samples`' timings, in milliseconds.
+    pub fn of(samples: &[Sample]) -> Self {
+        let mut sum = FrameTimings::default();
+        samples.iter().for_each(|s| sum += s.timings);
+        let t = sum.scaled(1000.0 / samples.len().max(1) as f32);
+        Self {
+            update: t.update,
+            prepare: t.prepare,
+            sync: t.sync,
+            wait: t.wait,
+            draw_items: t.draw_items,
+            sort: t.sort,
+            pack: t.pack,
+            upload: t.upload,
+            record: t.record,
+            present: t.present,
+        }
+    }
 }
 
 impl ViewResult {
@@ -192,6 +232,7 @@ impl ViewResult {
             pipeline_binds: mean(&|s| s.binds.pipelines as f32),
             set_binds: mean(&|s| s.binds.descriptor_sets as f32),
             buffer_binds: mean(&|s| s.binds.vertex_buffers as f32),
+            cpu_ms: CpuTimes::of(samples),
         }
     }
 
@@ -323,6 +364,11 @@ mod tests {
                 descriptor_sets: 20,
                 vertex_buffers: 6,
             },
+            timings: FrameTimings {
+                wait: 0.004,
+                pack: 0.001,
+                ..FrameTimings::default()
+            },
         };
         let samples: Vec<Sample> = (0..9)
             .map(|_| sample(0.010, 100))
@@ -340,6 +386,9 @@ mod tests {
         assert_eq!(result.draws, 110.0);
         assert_eq!(result.culled, 10.0);
         assert_eq!(result.set_binds, 20.0);
+        assert!((result.cpu_ms.wait - 4.0).abs() < 1e-4);
+        assert!((result.cpu_ms.pack - 1.0).abs() < 1e-4);
+        assert_eq!(result.cpu_ms.sort, 0.0);
         // No frames: zeros, not NaN.
         let empty = ViewResult::of("Above", &[]);
         assert_eq!(

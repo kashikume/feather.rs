@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Result};
 
 use feather::assetsprovider::AssetsProvider;
-use feather::featherapp::{FrameStats, SceneStats};
+use feather::featherapp::{FrameStats, FrameTimings, SceneStats};
 use feather::math::Vec4;
 use feather::scene::Scene;
 use feather::text::{create_text_material, TextBuilder, TextMethod};
@@ -75,6 +75,8 @@ pub struct TestHud {
     texture_stats: Vec<SceneStats>,
     demo_scenes: usize,
     collect_time: f32,
+    /// The frames' CPU time split, summed like `collect_time`.
+    timings: FrameTimings,
     stats_frames: u32,
 }
 
@@ -177,6 +179,7 @@ impl TestHud {
             texture_stats: Vec::new(),
             demo_scenes: 0,
             collect_time: 0.0,
+            timings: FrameTimings::default(),
             stats_frames: 0,
         })
     }
@@ -214,12 +217,14 @@ impl TestHud {
     /// The engine's stats of the frame just collected, shown with the frame rate: the collect
     /// time averaged over the frames since the last time, then two lines per scene: the
     /// texture scenes' ("Texture 0", ...), the demo's ("Scene 0", ...) and the last
-    /// `hud_scenes`, the HUD's own, drawn after them ("HUD").
+    /// `hud_scenes`, the HUD's own, drawn after them ("HUD"). When the engine measured them,
+    /// two more lines give the frame's CPU time split (`FrameTimings`), averaged too.
     pub fn set_frame_stats(&mut self, stats: &FrameStats, hud_scenes: usize) {
         self.stats.clone_from(&stats.scenes);
         self.texture_stats.clone_from(&stats.texture_scenes);
         self.demo_scenes = stats.scenes.len().saturating_sub(hud_scenes);
         self.collect_time += stats.collect_time;
+        self.timings += stats.timings;
         self.stats_frames += 1;
     }
 
@@ -271,7 +276,7 @@ impl TestHud {
                         };
                         (name, s)
                     });
-                    let lines = textures
+                    let mut lines: Vec<(String, String)> = textures
                         .chain(scenes)
                         .map(|(name, s)| {
                             let draws = format!(
@@ -285,8 +290,12 @@ impl TestHud {
                             (draws, counts)
                         })
                         .collect();
+                    if self.timings.total() > 0.0 {
+                        lines.push(timing_lines(&self.timings, self.stats_frames));
+                    }
                     self.panel_mut().set_scene_lines(lines);
                     self.collect_time = 0.0;
+                    self.timings = FrameTimings::default();
                     self.stats_frames = 0;
                 }
                 self.panel_mut().fps.set_text(shown);
@@ -449,5 +458,52 @@ impl Widget for InfoPanel {
             top += STATS_HEIGHT + LINE_GAP;
         }
         Ok(Vec::new())
+    }
+}
+
+/// The two HUD lines of the CPU time split, `sum` over `frames` frames, in ms per frame.
+fn timing_lines(sum: &FrameTimings, frames: u32) -> (String, String) {
+    let ms = |s: f32| s / frames.max(1) as f32 * 1000.0;
+    (
+        format!(
+            "CPU ms: update {:.1}  prepare {:.1}  sync {:.1}  wait {:.1}",
+            ms(sum.update),
+            ms(sum.prepare),
+            ms(sum.sync),
+            ms(sum.wait)
+        ),
+        format!(
+            "items {:.1}  sort {:.1}  pack {:.1}  upload {:.1}  record {:.1}  present {:.1}",
+            ms(sum.draw_items),
+            ms(sum.sort),
+            ms(sum.pack),
+            ms(sum.upload),
+            ms(sum.record),
+            ms(sum.present)
+        ),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timing_lines_show_milliseconds_per_frame() {
+        // Two frames' sums.
+        let sum = FrameTimings {
+            update: 0.002,
+            wait: 0.010,
+            draw_items: 0.006,
+            present: 0.001,
+            ..FrameTimings::default()
+        };
+        assert_eq!(
+            timing_lines(&sum, 2),
+            (
+                "CPU ms: update 1.0  prepare 0.0  sync 0.0  wait 5.0".to_string(),
+                "items 3.0  sort 0.0  pack 0.0  upload 0.0  record 0.0  present 0.5".to_string()
+            )
+        );
     }
 }

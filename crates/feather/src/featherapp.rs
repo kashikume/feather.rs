@@ -145,10 +145,91 @@ pub struct FrameStats {
     /// The stats of every texture scene, by index (`FeatherApp::get_texture_scene`).
     pub texture_scenes: Vec<SceneStats>,
     /// How long the engine took to collect the draws of every scene and pack their uniforms, in
-    /// seconds.
+    /// seconds (`timings`: `draw_items` + `sort` + `pack`).
     pub collect_time: f32,
+    /// Where the frame's time went on the CPU.
+    pub timings: FrameTimings,
     /// What the frame's main and texture passes bound (shadow passes apart).
     pub binds: BindCounts,
+}
+
+/// Where a frame's time went on the CPU (`FrameStats::timings`), in seconds, in the order the
+/// engine spends it. Together they make up nearly the whole frame; what is left out (handling
+/// window events, the app's `on_frame_stats`) is small.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameTimings {
+    /// The app's `on_update`.
+    pub update: f32,
+    /// Getting the scenes ready: animations, new meshes placed in mesh buffers, node transforms
+    /// and uniforms (`Scene::update_nodes`).
+    pub prepare: f32,
+    /// Bringing the GPU in line with the scenes (uploading new meshes and atlases, releasing
+    /// removed ones), then the app's `on_render`.
+    pub sync: f32,
+    /// Waiting for an earlier frame to finish on the GPU and for a swapchain image: time spent
+    /// waiting for the GPU or the display. Large when the GPU, not the CPU, sets the frame rate.
+    pub wait: f32,
+    /// Walking the scenes' nodes and culling them (`Scene::draw_items`).
+    pub draw_items: f32,
+    /// Sorting the draws (`sort_for_rendering`).
+    pub sort: f32,
+    /// The rest of collecting the draws: pipelines, textures, the shadow casters and packing
+    /// every draw's uniforms.
+    pub pack: f32,
+    /// Copying the uniforms into the frame's GPU buffer and finding the draws' descriptor sets.
+    pub upload: f32,
+    /// Recording the command buffer.
+    pub record: f32,
+    /// Submitting and presenting the *previous* frame (this frame's isn't done when its stats
+    /// are reported). With vsync it includes waiting for the display.
+    pub present: f32,
+}
+
+impl std::ops::AddAssign for FrameTimings {
+    fn add_assign(&mut self, other: Self) {
+        self.update += other.update;
+        self.prepare += other.prepare;
+        self.sync += other.sync;
+        self.wait += other.wait;
+        self.draw_items += other.draw_items;
+        self.sort += other.sort;
+        self.pack += other.pack;
+        self.upload += other.upload;
+        self.record += other.record;
+        self.present += other.present;
+    }
+}
+
+impl FrameTimings {
+    /// Every part multiplied by `factor` (e.g. `1 / frames` to average a sum).
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self {
+            update: self.update * factor,
+            prepare: self.prepare * factor,
+            sync: self.sync * factor,
+            wait: self.wait * factor,
+            draw_items: self.draw_items * factor,
+            sort: self.sort * factor,
+            pack: self.pack * factor,
+            upload: self.upload * factor,
+            record: self.record * factor,
+            present: self.present * factor,
+        }
+    }
+
+    /// All the parts added together.
+    pub fn total(&self) -> f32 {
+        self.update
+            + self.prepare
+            + self.sync
+            + self.wait
+            + self.draw_items
+            + self.sort
+            + self.pack
+            + self.upload
+            + self.record
+            + self.present
+    }
 }
 
 /// How many times a frame's command buffer binds things (`FrameStats::binds`): what sorting the
@@ -244,3 +325,27 @@ impl Default for RenderSettings {
 
 /// How many pixels of touchpad scrolling make one line of `FeatherApp::on_mouse_wheel`.
 pub const PIXELS_PER_WHEEL_LINE: f32 = 20.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_timings_add_up_and_scale() {
+        let frame = FrameTimings {
+            update: 0.001,
+            wait: 0.004,
+            pack: 0.002,
+            present: 0.003,
+            ..FrameTimings::default()
+        };
+        assert!((frame.total() - 0.010).abs() < 1e-6);
+        let mut sum = FrameTimings::default();
+        sum += frame;
+        sum += frame;
+        let mean = sum.scaled(0.5);
+        assert!((mean.wait - 0.004).abs() < 1e-6);
+        assert!((mean.total() - 0.010).abs() < 1e-6);
+        assert_eq!(mean.sort, 0.0);
+    }
+}

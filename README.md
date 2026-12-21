@@ -110,7 +110,10 @@ to the previous and next demo; after the last demo comes the first. Over every d
 left corner shows the demo's number and name, the frame rate, and what the engine draws per frame
 (the time taken to collect the draws, then per scene, the demo's and the HUD's own: main-pass
 draws, i.e. nodes drawn, nodes culled as out of view and shadow draws, and the scene's nodes,
-meshes, mesh buffers and atlases; from `FeatherApp::on_frame_stats`). All are the app's own HUD
+meshes, mesh buffers and atlases; then where the frame's CPU time goes, in ms: the app's update,
+preparing the scenes, syncing the GPU state, waiting for the GPU or the display, walking the nodes,
+sorting, packing uniforms, uploading them, recording and presenting; from
+`FeatherApp::on_frame_stats`, `FrameStats::timings`). All are the app's own HUD
 (`apps/testapp/src/testapp/testapp_hud.rs`), made with [`feather-ui`](#ui) and drawn after the
 demo's scenes, so it shows in full screen too. It takes the mouse first; demos get what it
 doesn't take. **H** hides it (and shows it again), e.g. for screenshots; while hidden, the mouse
@@ -188,8 +191,9 @@ forward and back. It flies through buildings, but stays between 1.6 m and 300 m 
 so that every run starts from the same state, then advances the demo's clock 1/60 s per frame
 whatever the wall clock does (so every run draws the same frames): 2 s of warm-up, then 10 s on
 each camera. For each camera it measures the frame time (mean, p50, p95, p99, worst), the frame
-rate, the engine's collect time, the demo's own update time and the draws, culled nodes and
-shadow draws. The results are shown, logged, and written with the settings, the platform and
+rate, the engine's collect time, the demo's own update time, the draws, culled nodes and
+shadow draws, what the command buffers bound, and the split of the frame's CPU time
+(`cpu_ms`, the engine's `FrameTimings`). The results are shown, logged, and written with the settings, the platform and
 the load times to the app's storage as `bench/<unix time>_<level>.json`
 (`%LOCALAPPDATA%\FeatherTestApp\bench\` on Windows; on Android see
 [doc/android.md](doc/android.md#storage)). Measure release builds (`cargo run --release -- 26`). Measurements, with the commit and the hardware they were made on, are kept in

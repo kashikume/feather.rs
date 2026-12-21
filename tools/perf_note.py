@@ -153,6 +153,23 @@ def main():
             w(f"| {level.capitalize()} | {r['nodes']:,} | {fmt(t['fps'])} | {fmt(fm['mean'])} / {fmt(fm['p95'])} | "
               f"{fmt(t['collect_ms'], 2)} | {fmt(t['update_ms'], 2)} |")
     w("")
+    # Reports from demo 26 after the frame timing split (FrameStats::timings) have it.
+    parts = ["update", "prepare", "sync", "wait", "draw_items", "sort", "pack", "upload", "record", "present"]
+    if all("cpu_ms" in r["total"] for r in reports.values()):
+        w("### Where the frame's time goes")
+        w("")
+        w("The engine's split of each frame (`FrameTimings`), ms per frame, all cameras: the app's update, "
+          "preparing the scenes (animations, node transforms and uniforms), syncing the GPU state, waiting "
+          "for the GPU or the display, then collecting the draws (walking the nodes, sorting, packing), "
+          "uploading the uniforms, recording, and presenting.")
+        w("")
+        w("| Level | " + " | ".join(p.replace("_", " ") for p in parts) + " | sum | frame |")
+        w("|" + " --- |" * (len(parts) + 3))
+        for level, r in reports.items():
+            c = r["total"]["cpu_ms"]
+            w(f"| {level.capitalize()} | " + " | ".join(fmt(c[p], 2) for p in parts)
+              + f" | {fmt(sum(c[p] for p in parts), 2)} | {fmt(r['total']['frame_ms']['mean'], 2)} |")
+        w("")
     w("### Per camera")
     w("")
     w("Draws, culled nodes and shadow draws are means per frame; times in ms." + (" *fps before*: the baseline's." if base else ""))

@@ -246,4 +246,16 @@ Each step is its own commit, with tests:
 
 ## Status
 
-Plan only; nothing implemented.
+- **Step 1 done** (2026-12-21).
+  - `FrameStats::timings` (`FrameTimings`) splits each frame into update, prepare, sync, wait,
+    draw items, sort, pack, upload, record, and the previous frame's present.
+  - The HUD shows it in two lines; the engine's debug log line has it; demo 26's reports have it
+    per camera (`cpu_ms`); `tools/perf_note.py` adds a table.
+  - First reading, demo 26 at Medium on Windows (release, all cameras, ms per frame):
+    - pack 3.1, prepare 2.2, wait 2.2, sync 1.8, record 0.6, update 0.4, draw items 0.3,
+      present 0.2, sort 0.1, upload 0.04;
+    - together 11.0 of an 11.1 ms frame.
+    - Walking and culling the nodes costs little. Packing the draws' uniforms
+      (part B), `update_nodes` (`prepare`), and `sync` (the GPU state check plus the app's
+      `on_render`, to be looked into) are where the CPU time goes.
+- The other steps are not started.

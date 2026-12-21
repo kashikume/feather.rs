@@ -50,7 +50,7 @@ use super::colorobjects::create_color_objects;
 use super::commandbuffers::{create_command_buffers, record_command_buffer, GpuDraw};
 use super::commandpool::create_command_pool;
 use super::dephobjects::{create_depth_objects, get_depth_format};
-use super::featherapp::{FeatherApp, FrameStats, SceneStats, PIXELS_PER_WHEEL_LINE};
+use super::featherapp::{FeatherApp, FrameStats, FrameTimings, SceneStats, PIXELS_PER_WHEEL_LINE};
 use super::framebuffers::create_framebuffers;
 use super::gpuimage::{create_texture_sampler, GpuImage, UploadContext};
 use super::gpumeshbuffer::GpuMeshBuffer;
@@ -128,6 +128,9 @@ pub struct App {
     suspended: bool,
     /// When the frame stats were last logged (at `debug` level, about once a second).
     stats_logged: Instant,
+    /// How long submitting and presenting the last frame took, in seconds
+    /// (`FrameTimings::present` of the next frame).
+    last_present: f32,
 }
 
 impl App {
@@ -228,6 +231,7 @@ impl App {
             queue_families,
             suspended: false,
             stats_logged: Instant::now(),
+            last_present: 0.0,
         })
     }
 
@@ -327,10 +331,24 @@ impl App {
         self.data.app.on_frame_stats(stats);
         if self.stats_logged.elapsed().as_secs_f32() >= 1.0 {
             self.stats_logged = Instant::now();
+            let t = &stats.timings;
+            let ms = |s: f32| s * 1000.0;
             log::debug!(
-                "Frame: {} scenes collected in {:.2} ms",
+                "Frame: {} scenes collected in {:.2} ms; update {:.2}, prepare {:.2}, sync {:.2}, \
+                 wait {:.2}, draw items {:.2}, sort {:.2}, pack {:.2}, upload {:.2}, record {:.2}, \
+                 present {:.2} ms",
                 stats.scenes.len(),
-                stats.collect_time * 1000.0
+                ms(stats.collect_time),
+                ms(t.update),
+                ms(t.prepare),
+                ms(t.sync),
+                ms(t.wait),
+                ms(t.draw_items),
+                ms(t.sort),
+                ms(t.pack),
+                ms(t.upload),
+                ms(t.record),
+                ms(t.present)
             );
             for (index, s) in stats.scenes.iter().enumerate() {
                 log::debug!(
@@ -433,6 +451,7 @@ impl App {
                 &HashSet::new(),
                 &mut frame,
                 &mut scene_stats,
+                &mut stats.timings,
             )?;
             scene_stats.draws = frame.draws.len() - first_draw;
             pass.draws = first_draw..frame.draws.len();
@@ -457,6 +476,7 @@ impl App {
                 &drawn,
                 &mut frame,
                 &mut scene_stats,
+                &mut stats.timings,
             )?;
             scene_stats.draws = frame.draws.len() - first_draw;
             stats.scenes.push(scene_stats);
@@ -473,7 +493,8 @@ impl App {
     /// Adds the draws of the scene in `slot`, drawn into `target`, to `frame.draws`, and its
     /// shadow pass to `frame.shadow_passes` (see `collect_draws`). Its samplers sample its
     /// scene textures that were `drawn` this frame (by `(scene id, atlas)`); the others sample
-    /// the fallback texture. `stats` gets the scene's resources, culled nodes and shadow draws.
+    /// the fallback texture. `stats` gets the scene's resources, culled nodes and shadow draws;
+    /// `timings` the time taken walking the nodes and sorting.
     unsafe fn collect_scene_draws(
         &mut self,
         slot: SceneSlot,
@@ -481,6 +502,7 @@ impl App {
         drawn: &HashSet<(u64, usize)>,
         frame: &mut FrameDraws,
         stats: &mut SceneStats,
+        timings: &mut FrameTimings,
     ) -> Result<()> {
         let FrameDraws {
             draws,
@@ -534,7 +556,9 @@ impl App {
         // What may be seen: by the camera (the main pass) or by the shadow light (casters).
         let light = scene.get_shadow_light().map(|l| l.view_projection);
         let culling = Culling::new(&(proj * view), light.as_ref());
+        let started = Instant::now();
         let items = scene.draw_items(Some(&culling));
+        timings.draw_items += started.elapsed().as_secs_f32();
         stats.culled = culling.culled_count();
 
         // Pipelines built for another target (e.g. the scene's texture changed) are rebuilt.
@@ -584,7 +608,9 @@ impl App {
         // The main pass: what the camera may see. Opaque nodes first, by shader; then
         // transparent ones, back to front.
         let mut items: Vec<_> = items.into_iter().filter(|item| item.in_view).collect();
+        let started = Instant::now();
         sort_for_rendering(&mut items, &view);
+        timings.sort += started.elapsed().as_secs_f32();
 
         draws.reserve(items.len());
         let mut issues = Vec::new();
@@ -961,11 +987,26 @@ impl App {
 
     /// Renders a frame for our Vulkan app.
     pub unsafe fn render(&mut self, window: &Window) -> Result<()> {
+        let mut timings = FrameTimings {
+            present: self.last_present,
+            ..FrameTimings::default()
+        };
+        let mut started = Instant::now();
+        // Time since `started`, which restarts.
+        let mut lap = || {
+            let now = Instant::now();
+            let seconds = (now - started).as_secs_f32();
+            started = now;
+            seconds
+        };
         let time = self.start.elapsed().as_secs_f32();
         self.data.app.on_update(time)?;
+        timings.update = lap();
         self.prepare_scenes(time)?;
+        timings.prepare = lap();
         self.sync_gpu_state()?;
         self.data.app.on_render()?;
+        timings.sync = lap();
         let in_flight_fence = self.data.in_flight_fences[self.frame];
 
         self.device
@@ -991,12 +1032,18 @@ impl App {
         }
 
         self.data.images_in_flight[image_index] = in_flight_fence;
+        timings.wait = lap();
 
-        let collect_start = Instant::now();
-        let mut stats = FrameStats::default();
+        let mut stats = FrameStats {
+            timings,
+            ..FrameStats::default()
+        };
         let mut frame = self.collect_draws(&mut stats)?;
-        stats.collect_time = collect_start.elapsed().as_secs_f32();
+        stats.collect_time = lap();
+        stats.timings.pack =
+            (stats.collect_time - stats.timings.draw_items - stats.timings.sort).max(0.0);
         self.upload_uniforms(image_index, &frame.arena, &mut frame.draws)?;
+        stats.timings.upload = lap();
         stats.binds = record_command_buffer(
             &self.device,
             &self.data,
@@ -1006,7 +1053,9 @@ impl App {
             &frame.draws,
             frame.window_draws.clone(),
         )?;
+        stats.timings.record = lap();
         self.report_frame_stats(&stats);
+        let present_started = Instant::now();
 
         let wait_semaphores = &[self.data.image_available_semaphores[self.frame]];
         let wait_stages = &[vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
@@ -1033,6 +1082,7 @@ impl App {
         let result = self
             .device
             .queue_present_khr(self.data.present_queue, &present_info);
+        self.last_present = present_started.elapsed().as_secs_f32();
         // Suboptimal: the swapchain no longer matches the surface (e.g. a resize), unless it was
         // made that way on purpose (`Swapchain::suboptimal_expected`: Android in landscape).
         let suboptimal = result == Ok(vk::SuccessCode::SUBOPTIMAL_KHR)
