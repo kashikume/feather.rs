@@ -196,7 +196,8 @@ the load times to the app's storage as `bench/<unix time>_<level>.json`
 [doc/perf/](doc/perf): a note a measurement, named `<date>_<hhmm>_<commit>.md` (when the note was
 made, so that several a day still sort by time), with the runs' reports in a folder of the same
 name. The first: [2026-12-21_1519_bdbc861.md](doc/perf/2026-12-21_1519_bdbc861.md), Windows and
-the Galaxy S25.
+the Galaxy S25. `tools/perf_note.py` writes such a note from a set of Windows runs (the hardware read
+with PowerShell), compared with an earlier one (`--baseline`).
 
 The load level and switches are kept in `state.json` with the demo shown last.
 

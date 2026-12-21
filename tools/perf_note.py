@@ -1,0 +1,173 @@
+"""Writes a performance note for demo 26 (the city benchmark) measured on Windows.
+
+    python tools/perf_note.py --commit <commit> --reports <file.json>... [--baseline <note.md>]
+                              [--title <what changed>]
+
+The reports are the runs' `bench/<unix time>_<level>.json` (one per load level). The note goes
+to `doc/perf/<date>_<hhmm>_<short commit>.md` (the time it is written, so that several a day
+sort by time), the reports, unchanged, to the folder of the same name (`windows/`). It gives
+the commit, the toolchain, this computer's hardware (read with PowerShell), the settings the
+reports say, the results by level and by camera, and with `--baseline` (an earlier note) how
+each level's frame rate changed against it. See doc/perf/ and the README's *The city
+benchmark*.
+"""
+
+import argparse
+import datetime
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PERF = ROOT / "doc" / "perf"
+LEVELS = ["light", "medium", "heavy", "extreme"]
+
+
+def run(*args: str) -> str:
+    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", check=True, cwd=ROOT).stdout.strip()
+
+
+def powershell(command: str) -> str:
+    return run("powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + command)
+
+
+def hardware() -> list[tuple[str, str]]:
+    system = powershell("$c = Get-CimInstance Win32_ComputerSystem; \"$($c.Manufacturer)|$($c.Model)|$($c.TotalPhysicalMemory)\"").split("|")
+    cpu = powershell("$p = Get-CimInstance Win32_Processor; \"$($p.Name)|$($p.NumberOfCores)|$($p.MaxClockSpeed)\"").split("|")
+    gpu = powershell("$g = Get-CimInstance Win32_VideoController | Select-Object -First 1; \"$($g.Name)|$($g.DriverVersion)|$($g.DriverDate.ToString('yyyy-MM-dd'))|$($g.CurrentHorizontalResolution)|$($g.CurrentVerticalResolution)|$($g.CurrentRefreshRate)\"").split("|")
+    os = powershell("$o = Get-CimInstance Win32_OperatingSystem; \"$($o.Caption)|$($o.Version)\"").split("|")
+    power = powershell("$b = Get-CimInstance Win32_Battery; if ($b) { \"$($b.BatteryStatus)|$($b.EstimatedChargeRemaining)\" } else { 'none|' }").split("|")
+    # powercfg writes in the console's code page.
+    scheme = subprocess.run(["powercfg", "/getactivescheme"], capture_output=True, check=True).stdout.decode("oem").strip()
+    scheme = scheme[scheme.find("(") + 1:scheme.rfind(")")] if "(" in scheme else scheme
+    plugged = "on the charger" if power[0] == "2" else "on battery" if power[0] == "1" else f"battery status {power[0]}"
+    memory = int(system[2])
+    return [
+        ("Computer", f"{system[0]} {system[1]}, {round(memory / 2**30)} GB RAM ({memory:,} bytes)"),
+        ("CPU", f"{cpu[0]}, {cpu[1]} cores, {int(cpu[2]) / 1000:.1f} GHz"),
+        ("GPU", f"{gpu[0]}, driver {gpu[1]} ({gpu[2]})"),
+        ("OS", f"{os[0]} {os[1]}"),
+        ("Display", f"{gpu[3]}×{gpu[4]}, {gpu[5]} Hz"),
+        ("Power", f"{plugged} (battery {power[1]} %), power plan *{scheme}*"),
+    ]
+
+
+def load(paths: list[Path]) -> dict[str, dict]:
+    reports = {}
+    for path in paths:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        reports[report["level"]] = report | {"_path": path}
+    return dict(sorted(reports.items(), key=lambda kv: LEVELS.index(kv[0])))
+
+
+def baseline_reports(note: Path) -> dict[str, dict]:
+    folder = note.with_suffix("") / "windows"
+    return load(sorted(folder.glob("*.json")))
+
+
+def fmt(x: float, digits: int = 1) -> str:
+    return f"{x:,.{digits}f}"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--reports", required=True, nargs="+", type=Path)
+    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--title", default="")
+    args = parser.parse_args()
+
+    full = run("git", "rev-parse", args.commit)
+    short = full[:7]
+    when, subject = run("git", "show", "-s", "--format=%ci%x00%s", full).split("\0")
+    subject = subject.split(". ")[0].split(" (")[0] if len(subject) > 120 else subject
+    now = datetime.datetime.now()
+    name = f"{now:%Y-%m-%d_%H%M}_{short}"
+    reports = load(args.reports)
+    first = next(iter(reports.values()))
+    base = baseline_reports(args.baseline) if args.baseline else {}
+
+    folder = PERF / name / "windows"
+    folder.mkdir(parents=True, exist_ok=True)
+    for report in reports.values():
+        shutil.copy2(report["_path"], folder / report["_path"].name)
+
+    rustc = run("rustc", "--version")
+    out = []
+    w = out.append
+    w(f"# Performance: demo 26 (city benchmark) on Windows, {now:%Y-%m-%d %H:%M}")
+    w("")
+    if args.title:
+        w(args.title)
+        w("")
+    w(f"The reports the runs wrote are next to this note, unchanged: [windows/]({name}/windows) "
+      "(`<unix time>_<level>.json`; see the README's *The city benchmark*). Written by "
+      "`tools/perf_note.py`.")
+    w("")
+    w("## What was measured")
+    w("")
+    w(f"- **Commit**: `{full}` (`{short}`, *{subject}*, {when}).")
+    w(f"- **Toolchain**: {rustc}.")
+    w(f"- **Build**: `cargo build --release -p testapp` ({first['os']}, {first['arch']}, "
+      f"{first['profile']}), drawing area {first['window'][0]}×{first['window'][1]}.")
+    w(f"- **Settings**: shadows {first['shadow_map'] or 'off'}, culling {'on' if first['culling'] else 'off'}, "
+      f"extras {'on' if first['extras'] else 'off'}, interiors {'on' if first['interiors'] else 'off'}, "
+      f"rooms {'on' if first['rooms'] else 'off'}, MSAA {first['msaa']}; each run started with "
+      "`start_run` in `state.json`, on a newly created demo.")
+    w("- **A run**: 2 s of warm-up, then 10 s on each camera, the demo's clock 1/60 s a frame, so "
+      "every run draws the same 2,400 measured frames.")
+    if args.baseline:
+        w(f"- **Compared with**: [{args.baseline.stem}]({args.baseline.name}) (the same computer and settings).")
+    w("")
+    w("| | |")
+    w("| --- | --- |")
+    for key, value in hardware():
+        w(f"| {key} | {value} |")
+    w("")
+    w("## Results")
+    w("")
+    w("All cameras together (2,400 frames); *collect* is the engine's collect time, *update* the "
+      "demo's own (ms, means).")
+    w("")
+    if base:
+        w("| Level | Nodes | fps | before | change | mean / p95 ms | before | collect | before | update |")
+        w("| ----- | ----- | --- | ------ | ------ | ------------- | ------ | ------- | ------ | ------ |")
+    else:
+        w("| Level | Nodes | fps | mean / p95 ms | collect | update |")
+        w("| ----- | ----- | --- | ------------- | ------- | ------ |")
+    for level, r in reports.items():
+        t = r["total"]
+        fm = t["frame_ms"]
+        if base and level in base:
+            b = base[level]["total"]
+            change = (t["fps"] / b["fps"] - 1) * 100
+            w(f"| {level.capitalize()} | {r['nodes']:,} | {fmt(t['fps'])} | {fmt(b['fps'])} | {change:+.1f} % | "
+              f"{fmt(fm['mean'])} / {fmt(fm['p95'])} | {fmt(b['frame_ms']['mean'])} / {fmt(b['frame_ms']['p95'])} | "
+              f"{fmt(t['collect_ms'], 2)} | {fmt(b['collect_ms'], 2)} | {fmt(t['update_ms'], 2)} |")
+        else:
+            w(f"| {level.capitalize()} | {r['nodes']:,} | {fmt(t['fps'])} | {fmt(fm['mean'])} / {fmt(fm['p95'])} | "
+              f"{fmt(t['collect_ms'], 2)} | {fmt(t['update_ms'], 2)} |")
+    w("")
+    w("### Per camera")
+    w("")
+    w("Draws, culled nodes and shadow draws are means per frame; times in ms." + (" *fps before*: the baseline's." if base else ""))
+    w("")
+    head = "| Level | Camera | fps |" + (" fps before |" if base else "") + " mean | p95 | p99 | worst | draws | culled | shadow | collect | update |"
+    w(head)
+    w("|" + " --- |" * (head.count("|") - 1))
+    for level, r in reports.items():
+        for k, v in enumerate(r["views"]):
+            fm = v["frame_ms"]
+            before = f" {fmt(base[level]['views'][k]['fps'])} |" if base and level in base else (" |" if base else "")
+            w(f"| {level.capitalize()} | {v['view']} | {fmt(v['fps'])} |{before} {fmt(fm['mean'])} | {fmt(fm['p95'])} | "
+              f"{fmt(fm['p99'])} | {fmt(fm['worst'])} | {v['draws']:,.0f} | {v['culled']:,.0f} | {v['shadow_draws']:,.0f} | "
+              f"{fmt(v['collect_ms'], 2)} | {fmt(v['update_ms'], 2)} |")
+    w("")
+    note = PERF / f"{name}.md"
+    note.write_text("\n".join(out), encoding="utf-8", newline="\n")
+    print(note)
+
+
+if __name__ == "__main__":
+    main()
