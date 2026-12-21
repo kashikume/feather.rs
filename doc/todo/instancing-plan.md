@@ -367,7 +367,7 @@ Each step is its own commit, with tests:
     30.68 ms, so the frame rate is the same (11.67 → 11.64 fps). Packing now fills an
     instance struct per node, and for the city's people hashes their `Lighting` block; which
     of the two costs more is for step 8 to find, and to bring pack back down.
-- **Step 8 done on Windows** (2026-12-21); Android not measured (no phone connected).
+- **Step 8 done** (2026-12-21 on Windows, 2026-12-22 on Android).
   - Profiling the slower packing of step 7 found three costs per draw, fixed in 3d6f6b6:
     `UniformValue::write_bytes` allocated for every value it wrote; `unused_uniforms` and the
     shared-block key scanned the shader's members for every node uniform (now `NameSet` bit
@@ -375,6 +375,10 @@ Each step is its own commit, with tests:
   - Demo 26 against 2f9d277 ([2026-12-21_2349_3d6f6b6](../perf/2026-12-21_2349_3d6f6b6.md)):
     Light +3.4 %, Medium +6.0 %, Heavy +14.8 %, Extreme +17.8 % fps; at Extreme 1,021 draw
     calls for 18,716 nodes, *pack* 25.97 → 19.50 ms, *record* 2.94 → 0.39 ms.
+  - Android, Galaxy S25, against bdbc861 (before all of this plan and items 2–6 of
+    engine-performance-improvements.md;
+    [2026-12-22_0006_656c788](../perf/2026-12-22_0006_656c788.md)): Light +88 %, Medium
+    +47 %, Heavy +120 %, Extreme +52 % fps; 1,341 draw calls for 25,043 nodes at Extreme.
   - Not done: the engine benchmark with three scene shapes (copies of one mesh, all different,
     a mix). Demo 27 covers the first; the fixes above made the case with nothing to group
     faster, not slower, since they apply to every draw.
