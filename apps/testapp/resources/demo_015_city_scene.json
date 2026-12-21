@@ -72,6 +72,30 @@
       "file": "city_person.fmesh"
     },
     {
+      "name": "person_torso_mesh",
+      "file": "city_person_torso.fmesh"
+    },
+    {
+      "name": "person_upper_arm_mesh",
+      "file": "city_person_upper_arm.fmesh"
+    },
+    {
+      "name": "person_forearm_mesh",
+      "file": "city_person_forearm.fmesh"
+    },
+    {
+      "name": "person_thigh_mesh",
+      "file": "city_person_thigh.fmesh"
+    },
+    {
+      "name": "person_shin_mesh",
+      "file": "city_person_shin.fmesh"
+    },
+    {
+      "name": "person_foot_mesh",
+      "file": "city_person_foot.fmesh"
+    },
+    {
       "name": "leg_mesh",
       "file": "city_leg.fmesh"
     },

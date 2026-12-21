@@ -5,12 +5,16 @@
 //! - billboards showing pictures (screenshots of other demos, `billboards.png`) that change
 //!   every few seconds, their brightness changing every frame: packing uniforms that change;
 //! - glass bus shelters: transparent nodes to sort;
-//! - a departure board on every shelter, one-mesh text changing every second.
+//! - a departure board on every shelter, one-mesh text changing every second;
+//! - people standing: in twos and threes talking on the sidewalks (one group a block, by the
+//!   buildings) and waiting in the bus shelters, posed by the standing and talking clips every
+//!   frame: more bones to pose (the walkers stopping at shop windows are the city's,
+//!   `CityOptions::behaviours`).
 //!
 //! (Cars getting new nodes as they come back, the fifth part, is the city's
 //! `CityOptions::recreate_cars`.)
 
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use anyhow::{anyhow, Result};
 use cgmath::Rad;
@@ -28,6 +32,7 @@ use feather::text::{create_text_material, HorizontalAlign, Text, TextBuilder, Ve
 
 use super::super::demo_015_city::{block_centre, BLOCK, CURB, SIDEWALK};
 use super::super::random::Random;
+use super::super::walking::{Body, Clips, PersonMeshes};
 
 /// From a block's centre to the furniture along the curb, and to the shelters.
 const FURNITURE_DISTANCE: f32 = BLOCK / 2.0 + SIDEWALK - 0.6;
@@ -38,6 +43,29 @@ const BOARD_COLOR: [f32; 4] = [1.0, 0.62, 0.12, 1.0];
 const DESTINATIONS: [&str; 8] = [
     "Centrum", "Dworzec", "Lotnisko", "Stadion", "Port", "Uczelnia", "Szpital", "Zoo",
 ];
+
+/// From a block's centre to the groups talking: on the buildings' side of the sidewalk, which
+/// the walkers keep off (`CityOptions::behaviours`).
+const GROUP_DISTANCE: f32 = BLOCK / 2.0 + 0.75;
+/// How far the people in a group stand from its middle.
+const GROUP_RADIUS: f32 = 0.5;
+/// The shirts of the people standing.
+const SHIRTS: [Vec3; 6] = [
+    Vec3::new(0.75, 0.15, 0.12),
+    Vec3::new(0.12, 0.28, 0.7),
+    Vec3::new(0.9, 0.9, 0.88),
+    Vec3::new(0.2, 0.45, 0.25),
+    Vec3::new(0.85, 0.6, 0.15),
+    Vec3::new(0.35, 0.3, 0.55),
+];
+
+/// A person standing, talking or not.
+struct Stander {
+    body: Body,
+    talking: bool,
+    /// Seconds into their clip at time 0.
+    offset: f32,
+}
 
 /// The pictures in `billboards.png` (a 4 × 3 grid, `tools/make_billboards.py`).
 pub(super) const PICTURES: u32 = 12;
@@ -81,6 +109,8 @@ impl Billboard {
 /// The extras, as built, with what changes every frame.
 pub struct Extras {
     billboards: Vec<Billboard>,
+    standing: Vec<Stander>,
+    clips: Clips,
     boards: Vec<Board>,
     /// The second the boards show (`None` before the first update).
     shown_second: Option<i64>,
@@ -215,9 +245,15 @@ impl Extras {
         let (text_material, font) = text_material(scene, assets)?;
         let boards_root = scene.create_root_node(Some("Boards".into()));
         let group = scene.create_node(Some("Extras".into()), city)?;
+        let standing_group = scene.create_node(Some("Standing".into()), city)?;
+        let person_meshes = PersonMeshes::find(scene)?;
+        // Where the shelters are, for the people waiting in them.
+        let mut shelters = Vec::new();
 
         let mut extras = Self {
             billboards: Vec::new(),
+            standing: Vec::new(),
+            clips: Clips::load(assets)?,
             boards: Vec::new(),
             shown_second: None,
         };
@@ -291,6 +327,7 @@ impl Extras {
                     });
                     if side == 0 {
                         let shelter = at(-6.0, SHELTER_DISTANCE);
+                        shelters.push((shelter, turn));
                         extras.add_shelter(
                             scene,
                             &mut part,
@@ -304,8 +341,70 @@ impl Extras {
                 }
             }
         }
+        // People standing: a group a block talking, and some waiting in each shelter.
+        let person = |extras: &mut Self,
+                          scene: &mut Scene,
+                          random: &mut Random,
+                          at: Vec3,
+                          heading: f32,
+                          talking: bool|
+         -> Result<()> {
+            let shirt = SHIRTS[(random.next() * SHIRTS.len() as f32) as usize % SHIRTS.len()];
+            let body = Body::build(scene, standing_group, &person_meshes, shirt)?;
+            body.place(scene, at, heading, random.range(0.93, 1.07));
+            extras.standing.push(Stander {
+                body,
+                talking,
+                offset: random.range(0.0, 10.0),
+            });
+            Ok(())
+        };
+        for bi in 0..blocks {
+            for bj in 0..blocks {
+                let centre = Vec3::new(block_centre(blocks, bi), block_centre(blocks, bj), CURB);
+                let side = (random.next() * 4.0) as usize % 4;
+                let turn = [PI, -FRAC_PI_2, 0.0, FRAC_PI_2][side];
+                // Off the shelter (side 0, at -8 to -4 m), the bins and benches.
+                let along = match side {
+                    0 => random.range(-2.0, 10.0),
+                    _ => random.range(-10.0, 10.0),
+                };
+                let rotation = Mat4::from_angle_z(Rad(turn));
+                let middle = centre + (rotation * Vec4::new(along, GROUP_DISTANCE, 0.0, 0.0)).truncate();
+                let count = if random.next() < 0.5 { 2 } else { 3 };
+                let start = random.range(0.0, TAU);
+                for k in 0..count {
+                    let angle = start + k as f32 * TAU / count as f32 + random.range(-0.3, 0.3);
+                    let at = middle + Vec3::new(angle.cos(), angle.sin(), 0.0) * GROUP_RADIUS;
+                    // Facing the middle, more or less.
+                    let heading = angle + PI + random.range(-0.25, 0.25);
+                    let talking = random.next() < 0.7;
+                    person(&mut extras, scene, random, at, heading, talking)?;
+                }
+            }
+        }
+        for (shelter, turn) in shelters {
+            let waiting = 1 + (random.next() * 3.0) as usize % 3;
+            let mut along = random.range(-1.6, -0.9);
+            for _ in 0..waiting {
+                let at = (shelter * Vec4::new(along, random.range(-0.45, -0.2), 0.0, 1.0)).truncate();
+                // Facing the street (the shelter's +Y), looking out for the bus.
+                let heading = turn + FRAC_PI_2 + random.range(-0.5, 0.5);
+                person(&mut extras, scene, random, at, heading, false)?;
+                along += random.range(0.9, 1.3);
+            }
+        }
+        if let Some(stander) = extras.standing.first() {
+            stander.body.check(&extras.clips.stand)?;
+            stander.body.check(&extras.clips.talk)?;
+        }
         extras.update(scene, 0.0)?;
         Ok(extras)
+    }
+
+    /// The people standing (talking or waiting).
+    pub fn standing_count(&self) -> usize {
+        self.standing.len()
     }
 
     /// A glass shelter at `transform`, with its departure board.
@@ -370,8 +469,15 @@ impl Extras {
     }
 
     /// Billboards change their brightness every frame and their picture every few seconds;
-    /// boards count down every second.
+    /// boards count down every second; the people standing move a little, every frame.
     pub fn update(&mut self, scene: &mut Scene, time: f32) -> Result<()> {
+        for stander in &self.standing {
+            let clip = match stander.talking {
+                true => &self.clips.talk,
+                false => &self.clips.stand,
+            };
+            stander.body.pose(scene, &clip.sample(time + stander.offset))?;
+        }
         for billboard in &self.billboards {
             let (slide, next, blend) = billboard.slides(time);
             if let Some(node) = scene.get_node_mut(billboard.picture) {

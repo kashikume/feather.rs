@@ -26,5 +26,6 @@ pub mod demo_024_drive_in_spider;
 pub mod demo_025_zoom;
 pub mod demo_026_city_benchmark;
 pub mod random;
+pub mod walking;
 pub mod testapp;
 pub mod testapp_hud;

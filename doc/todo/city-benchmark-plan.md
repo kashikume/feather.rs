@@ -164,6 +164,11 @@ report. The check for the pipeline cache (item 3) and fewer allocations and wait
    (items 4, 5). Later (2026-12-21) they show pictures, screenshots of other demos,
    and their brightness changes every frame instead of their colour
    ([billboard-images-plan.md](billboard-images-plan.md)).
+
+Later (2026-12-21) the people walk on bones (11 parts and a root each, posed by clips every
+frame), and the extras add people standing and talking, waiting in the shelters, and walkers
+stopping at the shop windows ([walking-people-plan.md](walking-people-plan.md)): a load of its
+own, many more nodes and draws and the engine's animation path; Heavy went from 45 to 24 fps.
 3. **Glass bus shelters**: transparent panels (the city shader gets a `transparency` uniform,
    0 by default, so demo 15 looks the same). Sorting transparent items (item 6).
 4. **Departure boards**: a one-mesh text on every shelter, counting down every second. The GPU

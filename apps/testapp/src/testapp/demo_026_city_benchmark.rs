@@ -86,6 +86,7 @@ impl Level {
             recreate_cars: extras,
             interiors,
             rooms,
+            behaviours: extras,
         }
     }
 }
@@ -220,6 +221,11 @@ pub struct CityBenchmarkDemo {
 }
 
 impl CityBenchmarkDemo {
+    /// The people standing (the extras'), none without the extras.
+    fn standing_count(&self) -> usize {
+        self.extras.as_ref().map_or(0, Extras::standing_count)
+    }
+
     pub fn new(context: &DemoContext) -> Result<Self> {
         let created = Instant::now();
         let mut settings = Settings::from_json(context.settings);
@@ -414,6 +420,7 @@ impl CityBenchmarkDemo {
             nodes: self.nodes,
             cars: self.city.car_count(),
             people: self.city.people_count(),
+            standing: self.standing_count(),
             riders: self.city.riders_count(),
             shopkeepers: self.city.shopkeepers_count(),
             load: self.load,
@@ -445,12 +452,13 @@ impl CityBenchmarkDemo {
         let options = self.city.options();
         let mut lines = vec![
             format!(
-                "{}: {}x{} tiles, {} cars, {} people, {} riding, {} nodes",
+                "{}: {}x{} tiles, {} cars, {} people, {} standing, {} riding, {} nodes",
                 s.level.name(),
                 options.tiles,
                 options.tiles,
                 self.city.car_count(),
                 self.city.people_count(),
+                self.standing_count(),
                 self.city.riders_count(),
                 self.nodes
             ),

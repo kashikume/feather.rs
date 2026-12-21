@@ -235,6 +235,9 @@ pub struct Report {
     pub nodes: usize,
     pub cars: usize,
     pub people: usize,
+    /// People standing (talking, waiting at the bus shelters: the extras).
+    #[serde(default)]
+    pub standing: usize,
     /// People riding in the cars, drivers included.
     pub riders: usize,
     /// Shopkeepers in the shops.

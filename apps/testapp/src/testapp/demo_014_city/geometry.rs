@@ -374,73 +374,40 @@ fn normal_matrix(m: Mat4) -> Mat4 {
     m.invert().unwrap_or(Mat4::identity()).transpose()
 }
 
-/// A person's body without legs, facing +X, about 1.75 m tall standing on z = 0 (the legs,
-/// `leg`, hang from the hips at z = 0.9 and y = +-0.09).
-pub fn person_body() -> MeshData {
+/// The person in parts, for walking on bones (`walking.rs`): torso (with the head, from the
+/// hips' joint), upper arm (from the shoulder), forearm with the hand (from the elbow), thigh
+/// (from the hip joint), shin (from the knee) and foot (from the ankle); each facing +X, its
+/// origin at its joint. The person demo 14 had before, cut at the joints.
+pub fn person_parts() -> [MeshData; 6] {
     use person_regions::*;
-    let mut m = MeshData::default();
     let at = |x: f32, y: f32, z: f32| Mat4::from_translation(Vec3::new(x, y, z));
+    const HIPS: f32 = 0.93;
+    let mut torso = MeshData::default();
     let parts: [(Mat4, Vec3, [f32; 4]); 8] = [
-        (at(0.0, 0.0, 1.645), Vec3::new(0.1, 0.09, 0.115), SKIN),
-        (at(-0.012, 0.0, 1.685), Vec3::new(0.105, 0.098, 0.09), HAIR),
-        (at(0.0, 0.0, 1.49), Vec3::new(0.05, 0.05, 0.07), SKIN),
-        (at(0.0, 0.0, 1.3), Vec3::new(0.11, 0.18, 0.18), SHIRT),
-        (at(0.0, 0.0, 1.08), Vec3::new(0.095, 0.15, 0.14), SHIRT),
-        (at(0.0, 0.0, 0.93), Vec3::new(0.1, 0.16, 0.1), PANTS),
-        (at(0.0, -0.19, 1.4), Vec3::new(0.065, 0.065, 0.06), SHIRT),
-        (at(0.0, 0.19, 1.4), Vec3::new(0.065, 0.065, 0.06), SHIRT),
+        (at(0.0, 0.0, 1.645 - HIPS), Vec3::new(0.1, 0.09, 0.115), SKIN),
+        (at(-0.012, 0.0, 1.685 - HIPS), Vec3::new(0.105, 0.098, 0.09), HAIR),
+        (at(0.0, 0.0, 1.49 - HIPS), Vec3::new(0.05, 0.05, 0.07), SKIN),
+        (at(0.0, 0.0, 1.3 - HIPS), Vec3::new(0.11, 0.18, 0.18), SHIRT),
+        (at(0.0, 0.0, 1.08 - HIPS), Vec3::new(0.095, 0.15, 0.14), SHIRT),
+        (at(0.0, 0.0, 0.0), Vec3::new(0.1, 0.16, 0.1), PANTS),
+        (at(0.0, -0.19, 1.4 - HIPS), Vec3::new(0.065, 0.065, 0.06), SHIRT),
+        (at(0.0, 0.19, 1.4 - HIPS), Vec3::new(0.065, 0.065, 0.06), SHIRT),
     ];
     for (t, r, region) in parts {
-        m.ellipsoid(t, r, 14, 8, region);
+        torso.ellipsoid(t, r, 14, 8, region);
     }
-    for side in [-1.0f32, 1.0] {
-        let tilt = |deg: f32| Mat4::from_angle_x(cgmath::Deg(deg * side));
-        m.ellipsoid(
-            at(0.0, side * 0.235, 1.23) * tilt(9.0),
-            Vec3::new(0.05, 0.048, 0.16),
-            10,
-            8,
-            SHIRT,
-        );
-        m.ellipsoid(
-            at(0.01, side * 0.28, 0.95) * tilt(7.0),
-            Vec3::new(0.042, 0.04, 0.14),
-            10,
-            8,
-            SKIN,
-        );
-        m.ellipsoid(
-            at(0.015, side * 0.305, 0.765) * tilt(5.0),
-            Vec3::new(0.045, 0.03, 0.07),
-            8,
-            6,
-            SKIN,
-        );
-    }
-    m
-}
-
-/// A leg hanging from the hip at the origin, foot on z = -0.9 pointing +X.
-pub fn leg() -> MeshData {
-    use person_regions::*;
-    let mut m = MeshData::default();
-    let at = |x: f32, z: f32| Mat4::from_translation(Vec3::new(x, 0.0, z));
-    m.ellipsoid(at(0.0, -0.22), Vec3::new(0.075, 0.07, 0.24), 10, 8, PANTS);
-    m.ellipsoid(
-        at(-0.01, -0.62),
-        Vec3::new(0.055, 0.052, 0.22),
-        10,
-        8,
-        PANTS,
-    );
-    m.ellipsoid(
-        at(0.06, -0.865),
-        Vec3::new(0.12, 0.045, 0.036),
-        10,
-        6,
-        SHOES,
-    );
-    m
+    let mut upper_arm = MeshData::default();
+    upper_arm.ellipsoid(at(0.0, 0.0, -0.15), Vec3::new(0.05, 0.048, 0.16), 10, 8, SHIRT);
+    let mut forearm = MeshData::default();
+    forearm.ellipsoid(at(0.01, 0.0, -0.13), Vec3::new(0.042, 0.04, 0.14), 10, 8, SKIN);
+    forearm.ellipsoid(at(0.015, 0.0, -0.32), Vec3::new(0.045, 0.03, 0.07), 8, 6, SKIN);
+    let mut thigh = MeshData::default();
+    thigh.ellipsoid(at(0.0, 0.0, -0.22), Vec3::new(0.075, 0.07, 0.25), 10, 8, PANTS);
+    let mut shin = MeshData::default();
+    shin.ellipsoid(at(-0.01, 0.0, -0.19), Vec3::new(0.055, 0.052, 0.22), 10, 8, PANTS);
+    let mut foot = MeshData::default();
+    foot.ellipsoid(at(0.06, 0.0, -0.015), Vec3::new(0.12, 0.045, 0.036), 10, 6, SHOES);
+    [torso, upper_arm, forearm, thigh, shin, foot]
 }
 
 /// A sphere seen from inside, for the sky: radius 1, facing its centre.
@@ -568,11 +535,12 @@ mod tests {
 
     #[test]
     fn people_stand_on_the_ground() {
-        let body = person_body();
-        let top = body.vertices.iter().map(|v| v.pos.z).fold(0.0, f32::max);
+        // Standing straight (the bones at rest, `walking.rs`): the head at the top, the soles
+        // on the ground.
+        let [torso, .., foot] = person_parts();
+        let top = torso.vertices.iter().map(|v| v.pos.z).fold(0.0, f32::max) + 0.93;
         assert!((1.7..1.85).contains(&top), "{top}");
-        let leg = leg();
-        let bottom = leg.vertices.iter().map(|v| v.pos.z).fold(0.0, f32::min);
-        assert!((bottom + 0.9).abs() < 0.01, "{bottom}");
+        let bottom = foot.vertices.iter().map(|v| v.pos.z).fold(0.0, f32::min);
+        assert!((bottom + 0.93 - 0.03 - 0.44 - 0.41).abs() < 0.01, "{bottom}");
     }
 }

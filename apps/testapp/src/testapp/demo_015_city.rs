@@ -6,7 +6,11 @@
 //! `CityAssetsDemo::with_options` builds a bigger or busier city, for demo 26 (the city
 //! benchmark): the static city repeated in tiles, more cars and people, cars recreated as they
 //! come back, shadows and culling switched, vehicles with see-through windows and an
-//! interior (`interiors`), and rooms behind the buildings' windows (`rooms`).
+//! interior (`interiors`), rooms behind the buildings' windows (`rooms`), and people stopping
+//! now and then to look at the shop windows (`behaviours`).
+//!
+//! The people walk on the engine's bones (`walking.rs`): a person in parts, posed by a walk
+//! clip played by the distance walked, so their feet don't slide.
 
 mod ground;
 mod interiors;
@@ -26,6 +30,7 @@ use feather::shadow::ShadowLight;
 
 use super::random::Random;
 use super::testapp::Demo;
+use super::walking::{self, Body, Clips, PersonMeshes};
 use traffic::{signal, Axis, Car, Lane, Signal, Traffic, LANE_LENGTH};
 
 /// Blocks along each side of one tile of the city (the generated static city).
@@ -82,6 +87,10 @@ pub struct CityOptions {
     /// Rooms behind the buildings' windows (interior mapping) and a few real shops along the
     /// Street camera's routes (`rooms`), from demo 26's scene file.
     pub rooms: bool,
+    /// People stopping now and then to look at the shop windows, and keeping off the
+    /// buildings' side of the sidewalk (where demo 26's extras put people standing and
+    /// talking).
+    pub behaviours: bool,
 }
 
 impl Default for CityOptions {
@@ -93,6 +102,7 @@ impl Default for CityOptions {
             recreate_cars: false,
             interiors: false,
             rooms: false,
+            behaviours: false,
         }
     }
 }
@@ -180,16 +190,51 @@ fn linear(srgb: [f32; 3]) -> Vec3 {
     Vec3::new(srgb[0].powf(2.2), srgb[1].powf(2.2), srgb[2].powf(2.2))
 }
 
+/// A person walking around a block on its sidewalk.
 pub(super) struct Person {
-    body: usize,
-    legs: [usize; 2],
+    body: Body,
     centre: Vec2,
+    /// Half the side of the square they walk around.
     half: f32,
     distance: f32,
     speed: f32,
+    /// +1 counter-clockwise, -1 clockwise.
     direction: f32,
     height: f32,
+    /// How far they have walked: where they are in the walk (always forward).
+    walked: f32,
+    /// Their arms' swing, each person a little their own (their steps are as long as their
+    /// size makes them: longer or shorter, the feet would slide).
+    arms: f32,
+    /// How fast they go, as a part of `speed`: 0 standing.
+    pace: f32,
+    /// How far they have turned from the way they go (radians), to look at a window.
+    turn: f32,
+    /// Seconds into the standing clip at time 0: people stand differently.
+    stand_offset: f32,
+    stop: Stop,
 }
+
+/// Whether a person is walking on or stopped to look at the shop windows
+/// (`CityOptions::behaviours`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stop {
+    /// Walking on for good.
+    Never,
+    /// Walking, stopping after `left` seconds.
+    Walking { left: f32 },
+    /// Stopping and standing for `left` seconds more, turned `look` to the buildings.
+    Looking { left: f32, look: f32 },
+}
+
+/// How long a person walks between stops, and stands, in seconds (`CityOptions::behaviours`).
+const WALK_BETWEEN_STOPS: (f32, f32) = (12.0, 35.0);
+const STOP_LENGTH: (f32, f32) = (3.0, 7.0);
+/// Seconds to come to a stop (and to get going again), and turning speed (radians a second).
+const STOPPING: f32 = 0.7;
+const TURNING: f32 = 2.0;
+/// The part of the people who stop now and then.
+const WINDOW_SHOPPERS: f32 = 0.6;
 
 /// Demo 15: same busy city as demo 14, loaded from OBJ meshes and a PNG atlas.
 pub struct CityAssetsDemo {
@@ -230,6 +275,8 @@ pub struct CityAssetsDemo {
     traffic: Traffic,
     car_nodes: Vec<usize>,
     people: Vec<Person>,
+    /// The people's walk and standing clips.
+    clips: Clips,
     lamps: Vec<([usize; 2], Axis, Mat4)>,
     last_time: Option<f32>,
 }
@@ -320,8 +367,16 @@ impl CityAssetsDemo {
             true => Some(rooms::load(assets)?),
             false => None,
         };
+        let clips = Clips::load(assets)?;
         let seconds = start.elapsed().as_secs_f32();
-        let mut demo = Self::build(scene, random, options, vehicles.as_ref(), shops.as_ref())?;
+        let mut demo = Self::build(
+            scene,
+            random,
+            options,
+            vehicles.as_ref(),
+            shops.as_ref(),
+            clips,
+        )?;
         // New cars' paints (`CityOptions::recreate_cars`) from a generator of their own.
         demo.random = Random::from_seed((random.next() * u32::MAX as f32) as u32);
         Ok((demo, seconds))
@@ -334,6 +389,7 @@ impl CityAssetsDemo {
         options: CityOptions,
         vehicles: Option<&interiors::VehiclesData>,
         shops: Option<&rooms::ShopsData>,
+        clips: Clips,
     ) -> Result<Self> {
         let tiles = options.tiles.max(1);
         let options = CityOptions { tiles, ..options };
@@ -499,6 +555,7 @@ impl CityAssetsDemo {
             },
             car_nodes: Vec::new(),
             people: Vec::new(),
+            clips,
             lamps: Vec::new(),
             last_time: None,
         };
@@ -541,6 +598,17 @@ impl CityAssetsDemo {
             let node = scene.create_node(Some(node_name.to_string()), tile)?;
             scene.node_set_mesh(node, mesh(scene, mesh_name)?)?;
             scene.node_set_material(node, material(scene, material_name)?)?;
+            scene.get_node_mut(node).unwrap().set_casts_shadow(true);
+        }
+        if !ground {
+            // The park's lawn is in the tile's grass, left out with the rest of it.
+            let lawn = match scene.find_mesh("city park lawn") {
+                Some(mesh) => mesh,
+                None => ground::park_lawn().build(scene, "city park lawn")?,
+            };
+            let node = scene.create_node(Some("Park lawn".to_string()), tile)?;
+            scene.node_set_mesh(node, lawn)?;
+            scene.node_set_material(node, material(scene, "grass")?)?;
             scene.get_node_mut(node).unwrap().set_casts_shadow(true);
         }
         Ok(())
@@ -676,63 +744,55 @@ impl CityAssetsDemo {
     fn add_people(&mut self, random: &mut Random) -> Result<()> {
         let city = self.city;
         let blocks = self.blocks;
-        let body = self
-            .scene
-            .find_mesh("person_mesh")
-            .ok_or_else(|| anyhow!("the scene has no mesh `person_mesh`"))?;
-        let leg = self
-            .scene
-            .find_mesh("leg_mesh")
-            .ok_or_else(|| anyhow!("the scene has no mesh `leg_mesh`"))?;
-        let person_material = self
-            .scene
-            .find_material("person")
-            .ok_or_else(|| anyhow!("the scene has no material `person`"))?;
+        let meshes = PersonMeshes::find(&self.scene)?;
         let group = self.scene.create_node(Some("People".into()), city)?;
-        let shirts = [
-            Vec3::new(0.8, 0.1, 0.1),
-            Vec3::new(0.1, 0.3, 0.8),
-            Vec3::new(0.95, 0.95, 0.95),
-            Vec3::new(0.1, 0.1, 0.1),
-            Vec3::new(0.9, 0.75, 0.1),
-            Vec3::new(0.2, 0.6, 0.3),
-            Vec3::new(0.6, 0.3, 0.7),
-            Vec3::new(0.15, 0.55, 0.65),
-        ];
+        let behaviours = self.options.behaviours;
         for bi in 0..blocks {
             for bj in 0..blocks {
                 for _ in 0..self.options.people_per_block {
-                    let node = self.scene.create_node(None, group)?;
-                    self.scene.node_set_mesh(node, body)?;
-                    self.scene.node_set_material(node, person_material)?;
-                    let shirt =
-                        shirts[(random.next() * shirts.len() as f32) as usize % shirts.len()];
-                    let n = self.scene.get_node_mut(node).unwrap();
-                    n.set_casts_shadow(true);
-                    n.uniforms_mut().set("tint", shirt);
-                    let mut legs = [0; 2];
-                    for leg_node in &mut legs {
-                        *leg_node = self.scene.create_node(None, node)?;
-                        self.scene.node_set_mesh(*leg_node, leg)?;
-                        self.scene.node_set_material(*leg_node, person_material)?;
-                        self.scene
-                            .get_node_mut(*leg_node)
-                            .unwrap()
-                            .set_casts_shadow(true);
-                    }
-                    let half = BLOCK / 2.0 + SIDEWALK / 2.0 + random.range(-1.2, 0.5);
+                    let shirt = SHIRTS[(random.next() * SHIRTS.len() as f32) as usize % SHIRTS.len()];
+                    let body = Body::build(&mut self.scene, group, &meshes, shirt)?;
+                    let across = random.range(-1.2, 0.5);
+                    // With the behaviours, off the buildings' side of the sidewalk.
+                    let across = match behaviours {
+                        true => -0.4 + (across + 1.2) / 1.7 * 0.9,
+                        false => across,
+                    };
+                    let half = BLOCK / 2.0 + SIDEWALK / 2.0 + across;
+                    let distance = random.range(0.0, 8.0 * half);
+                    let speed = random.range(1.1, 1.6);
+                    let direction = if random.next() < 0.5 { 1.0 } else { -1.0 };
+                    let height = random.range(0.92, 1.08);
+                    // The rest from a generator of the person's own, so the city is placed as
+                    // it was before people walked on bones.
+                    let mut own = Random::from_seed((distance * 1000.0) as u32 ^ 0x9e37_79b9);
+                    let stop = match behaviours && own.next() < WINDOW_SHOPPERS {
+                        true => Stop::Walking {
+                            left: own.range(0.0, WALK_BETWEEN_STOPS.1),
+                        },
+                        false => Stop::Never,
+                    };
                     self.people.push(Person {
-                        body: node,
-                        legs,
+                        body,
                         centre: Vec2::new(block_centre(blocks, bi), block_centre(blocks, bj)),
                         half,
-                        distance: random.range(0.0, 8.0 * half),
-                        speed: random.range(1.1, 1.6),
-                        direction: if random.next() < 0.5 { 1.0 } else { -1.0 },
-                        height: random.range(0.92, 1.08),
+                        distance,
+                        speed,
+                        direction,
+                        height,
+                        walked: own.range(0.0, 10.0),
+                        arms: own.range(0.75, 1.25),
+                        pace: 1.0,
+                        turn: 0.0,
+                        stand_offset: own.range(0.0, 10.0),
+                        stop,
                     });
                 }
             }
+        }
+        if let Some(person) = self.people.first() {
+            person.body.check(&self.clips.walk)?;
+            person.body.check(&self.clips.stand)?;
         }
         Ok(())
     }
@@ -752,9 +812,7 @@ impl CityAssetsDemo {
             .map(|(index, _)| index)
             .collect();
         for person in &mut self.people {
-            let loop_length = 8.0 * person.half;
-            person.distance =
-                (person.distance + person.speed * dt * person.direction).rem_euclid(loop_length);
+            person.walk(dt);
         }
         wrapped
     }
@@ -785,22 +843,20 @@ impl CityAssetsDemo {
             } else {
                 heading + PI
             };
-            let step = person.distance / 0.75 * PI;
-            let swing = 0.45 * step.sin();
-            let bob = 0.03 * step.sin().abs();
-            let position = Vec3::new(person.centre.x + p.x, person.centre.y + p.y, CURB + bob);
-            self.scene.get_node_mut(person.body).unwrap().set_transform(
-                Mat4::from_translation(position)
-                    * Mat4::from_angle_z(Rad(heading))
-                    * Mat4::from_scale(person.height),
-            );
-            for (k, &leg) in person.legs.iter().enumerate() {
-                let side = if k == 0 { -1.0 } else { 1.0 };
-                self.scene.get_node_mut(leg).unwrap().set_transform(
-                    Mat4::from_translation(Vec3::new(0.0, side * 0.09, 0.9 - bob))
-                        * Mat4::from_angle_y(Rad(swing * side)),
-                );
+            let position = Vec3::new(person.centre.x + p.x, person.centre.y + p.y, CURB);
+            person
+                .body
+                .place(&mut self.scene, position, heading + person.turn, person.height);
+            let mut pose = self
+                .clips
+                .walking(person.walked, person.height);
+            if person.pace < 1.0 {
+                let stand = self.clips.stand.sample(time + person.stand_offset);
+                pose = walking::blend(&pose, &stand, 1.0 - person.pace);
             }
+            walking::swing_arms(&mut pose, person.arms);
+            // Bones the clips have, checked when built.
+            person.body.pose(&mut self.scene, &pose).ok();
         }
 
         const RED_GLOW: (usize, Vec3) = (0, Vec3::new(4.0, 0.2, 0.12));
@@ -1085,7 +1141,79 @@ impl Demo for CityAssetsDemo {
 }
 
 fn square_loop(half: f32, distance: f32) -> (Vec2, f32) {
-    rounded_square(half, 1.0, distance)
+    rounded_square(half, PEOPLE_CORNER, distance)
+}
+
+/// The radius of the corners people walk around.
+const PEOPLE_CORNER: f32 = 1.0;
+
+/// The length of a square of half side `half` with corners rounded by `radius`.
+fn rounded_square_length(half: f32, radius: f32) -> f32 {
+    4.0 * (2.0 * (half - radius) + FRAC_PI_2 * radius)
+}
+
+/// The people's shirts (the `tint` of their root nodes).
+const SHIRTS: [Vec3; 8] = [
+    Vec3::new(0.8, 0.1, 0.1),
+    Vec3::new(0.1, 0.3, 0.8),
+    Vec3::new(0.95, 0.95, 0.95),
+    Vec3::new(0.1, 0.1, 0.1),
+    Vec3::new(0.9, 0.75, 0.1),
+    Vec3::new(0.2, 0.6, 0.3),
+    Vec3::new(0.6, 0.3, 0.7),
+    Vec3::new(0.15, 0.55, 0.65),
+];
+
+impl Person {
+    /// Walks on (or stops, looks and gets going again) by `dt` seconds.
+    fn walk(&mut self, dt: f32) {
+        let mut target_turn = 0.0;
+        let mut going = true;
+        match &mut self.stop {
+            Stop::Never => {}
+            Stop::Walking { left } => {
+                *left -= dt * self.pace;
+                if *left <= 0.0 {
+                    // To the buildings: on the left going counter-clockwise.
+                    let mut own = Random::from_seed((self.walked * 1000.0) as u32 | 1);
+                    let look = self.direction * own.range(1.2, 1.7);
+                    self.stop = Stop::Looking {
+                        left: own.range(STOP_LENGTH.0, STOP_LENGTH.1),
+                        look,
+                    };
+                    going = false;
+                }
+            }
+            Stop::Looking { left, look } => {
+                going = false;
+                if self.pace <= 0.0 {
+                    target_turn = *look;
+                    *left -= dt;
+                    if *left <= 0.0 {
+                        let mut own = Random::from_seed((self.walked * 1000.0) as u32 ^ 0x5bd1);
+                        self.stop = Stop::Walking {
+                            left: own.range(WALK_BETWEEN_STOPS.0, WALK_BETWEEN_STOPS.1),
+                        };
+                        target_turn = 0.0;
+                    }
+                }
+            }
+        }
+        // Turned back first, then off.
+        if matches!(self.stop, Stop::Walking { .. }) && self.turn.abs() > 0.15 {
+            going = false;
+        }
+        let step = TURNING * dt;
+        self.turn += (target_turn - self.turn).clamp(-step, step);
+        self.pace = match going {
+            true => (self.pace + dt / STOPPING).min(1.0),
+            false => (self.pace - dt / STOPPING).max(0.0),
+        };
+        let moved = self.speed * self.pace * dt;
+        self.walked += moved;
+        self.distance = (self.distance + moved * self.direction)
+            .rem_euclid(rounded_square_length(self.half, PEOPLE_CORNER));
+    }
 }
 
 fn route(half: f32, distance: f32) -> (Vec2, f32) {

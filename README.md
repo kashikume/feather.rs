@@ -132,7 +132,7 @@ goes to the demo alone.
 | 11   | Overlay     | Two scenes together: demo 0's spinning room behind, and in front a 2D overlay seen by an orthographic camera, with see-through panels, text and the room's texture as an image, which slide and fade in at the start with eased scene animations |
 | 12   | Simple shadow | A human figure (a generated mesh) standing on a floor, casting its shadow from a fixed light; nothing moves, the shader takes one shadow-map sample |
 | 13   | Shadows     | A sun going round the sky over a ring of stone pillars, a spinning golden cube on a pedestal and bouncing balls; their soft-edged shadows turn and stretch with it |
-| 14   | City        | A busy city a camera glides through, with cuts to a second camera above an intersection (a scene animation switching the active camera): 5 x 5 blocks of buildings in four styles, streets with lanes, crosswalks and traffic lights, trees, lamps and a park; over 100 cars stopping at red lights and keeping their distance, over 100 people walking; everything textured (textures painted in code, no image files) and casting shadows from the afternoon sun, with sky reflections on glass and fog into a sky dome |
+| 14   | City        | A busy city a camera glides through, with cuts to a second camera above an intersection (a scene animation switching the active camera): 5 x 5 blocks of buildings in four styles, streets with lanes, crosswalks and traffic lights, trees, lamps and a park; over 100 cars stopping at red lights and keeping their distance, over 100 people walking (on bones, knees bending and feet rolling, see [The city's people](#the-citys-people)); everything textured (textures painted in code, no image files) and casting shadows from the afternoon sun, with sky reflections on glass and fog into a sky dome |
 | 15   | City (assets) | The same city as demo 14, but every model is an OBJ and every texture is a PNG packed into an atlas at build time (`tools/generate_demo_015_city_assets.py`); denser geometry (recessed windows, richer people and trees); eight low-poly vehicles (cars, a van, a bus, trucks) imported from one OBJ, with a generated texture and per-car paint. A tap or click switches cameras: through the streets, above a crossroads, chasing a car, circling above the city |
 | 16   | Bouncing balls (shadows) | Balls dropping onto a floor plate, bouncing off its edge and out of the screen, in a loop, casting real shadows into a shadow map; no textures, every object has its own `color` uniform |
 | 17   | Vases (shadows) | Demo 6 again, with real shadows: the vases, glass included, cast onto the turning floor |
@@ -144,7 +144,7 @@ goes to the demo alone.
 | 23   | Drive-in    | A drive-in cinema at night: two of the city's cars parked before a big screen that shows demo 0's turning room, live: the room's scene is drawn into a scene texture every frame. The screen lights the lot and the cars with the movie's average colour (the texture's smallest mipmap); the camera sways behind the cars |
 | 24   | Drive-in (spider) | The drive-in again, showing demo 19's walking spider with its shadow (the movie has its own shadow pass) on a canvas screen hanging from a beam and waving in the wind like demo 3's plates; its folds turn brighter or darker towards the projector |
 | 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
-| 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards showing screenshots of other demos, changing picture every few seconds and brightness every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
+| 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards showing screenshots of other demos, changing picture every few seconds and brightness every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back, people standing in twos and threes talking and waiting in the shelters, walkers stopping now and then at the shop windows), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -197,6 +197,35 @@ come from `tools/import_demo_015_city_vehicles.py` and `tools/vehicle_interiors.
 scene file from `tools/generate_demo_015_city_assets.py`; demo 15 keeps its own vehicles. With
 `I` off the cars are demo 15's, so a run compares with runs made before the interiors (reports
 say `interiors` and `riders`). Plan: [doc/todo/car-interiors-plan.md](doc/todo/car-interiors-plan.md).
+
+**The city's people.** In demos 14, 15 and 26 people walk on the engine's bones
+([Bones and animation](#bones-and-animation)): a person is a root node (where they stand,
+which way they face, their size) and 11 parts, each a bone: `Hips` (torso and head), and on
+each side `Shoulder` (upper arm), `Elbow` (forearm and hand), `Hip` (thigh), `Knee` (shin) and
+`Ankle` (foot); shared by the demos in `apps/testapp/src/testapp/walking.rs`. Their meshes are
+demo 15's person cut at the joints (`person_torso` ... `person_foot`, from
+`generate_demo_015_city_assets.py`; demo 14 makes the same in code). A walk clip
+(`city_person_walk.json`) poses them, played by the distance walked, not the time: one cycle
+(two steps) is 1.2 m for a person of scale 1, so the foot on the ground stays put. The clip is
+worked out by `tools/make_person_clips.py`: where each foot is on the ground first (striking
+with the heel, flat, rolling onto the toes, then swung forward), then the legs' angles from it
+(two-bone inverse kinematics, the hip also rolling sideways as the hips sway and turn), the hips
+as high as the legs allow; it checks the soles against the ground as the engine plays the clip
+(they slide less than 1 cm). It also writes the standing and talking clips
+(`city_person_stand.json`, `city_person_talk.json`). After changing it:
+
+```powershell
+python tools\make_person_clips.py
+```
+
+In demo 26, with the extras, there is more (`CityOptions::behaviours` and the extras): six in
+ten walkers stop now and then (every 12 to 35 s) for 3 to 7 s, slowing down into the standing
+clip, turn to look at the shop windows, then turn back and walk on; groups of two or three
+stand and talk (one group a block, by the buildings: the walkers keep off that side of the
+sidewalk) and one to three people wait in each bus shelter, facing the street. A person is 12
+nodes instead of demo 15's 3 before (a body and two legs), so the people cost much more: on
+Heavy, all cameras, 45 to 24 fps (twice the draws, 3 ms more update); see the plan:
+[doc/todo/walking-people-plan.md](doc/todo/walking-people-plan.md).
 
 **The billboards.** One of the extras: a panel on a pole on each side of every block (100 on
 Medium), showing pictures: screenshots of 12 other demos, in `billboards.png` in the city atlas
@@ -795,7 +824,9 @@ skeleton.apply(&mut scene, &walk.sample(time))?;
 Each key is `[time, [x, y, z]]`, times in seconds in `0..duration`, in increasing order. The
 animation is rigid: meshes hang from bones as child nodes (unnamed, so they aren't bones) and move
 as a whole; they don't bend at the joints (there is no mesh skinning). Demo 7 builds a person this
-way (`demo_007_walker_scene.json`), and demo 8 a spider (`demo_008_spider_scene.json`).
+way (`demo_007_walker_scene.json`), and demo 8 a spider (`demo_008_spider_scene.json`). A bone
+can also carry a mesh itself: the city's people are made so ([The city's
+people](#the-citys-people)), their clips played by the distance walked.
 
 ### Text
 

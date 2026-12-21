@@ -11,7 +11,10 @@ use feather::mesh::Mesh;
 use feather::scene::Scene;
 use feather::vertex::Vertex;
 
-use super::{street, ROAD_HALF};
+use super::{block_centre, street, BLOCK, BLOCKS, CURB, ROAD_HALF};
+
+/// The park's block in a tile, as `generate_demo_015_city_assets.py` has it.
+const PARK: (usize, usize) = (3, 1);
 
 /// Flat quads facing up, as the generator's `Mesh.top` and `Mesh.strip` make them.
 #[derive(Default)]
@@ -123,6 +126,17 @@ pub(super) fn intersections(blocks: usize) -> Flat {
 pub(super) fn grass(half: f32) -> Flat {
     let mut mesh = Flat::default();
     mesh.top((-half, -half), (half, half), -0.02, 4.0);
+    mesh
+}
+
+/// The park's lawn in one tile (block `PARK` of the tile's blocks, at the curb's height): in the
+/// tile's own grass mesh, which a city of more than one tile leaves out.
+pub(super) fn park_lawn() -> Flat {
+    let half = BLOCK / 2.0;
+    let centre = |i: usize| block_centre(BLOCKS, i);
+    let (cx, cy) = (centre(PARK.0), centre(PARK.1));
+    let mut mesh = Flat::default();
+    mesh.top((cx - half, cy - half), (cx + half, cy + half), CURB, 4.0);
     mesh
 }
 

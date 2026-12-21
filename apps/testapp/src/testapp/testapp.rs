@@ -1674,6 +1674,152 @@ mod tests {
         assert_eq!(scene.active_camera_handle(), Some(street));
     }
 
+    /// The nodes under `node` (itself included) named `name`.
+    fn named_below(scene: &Scene, node: usize, name: &str) -> Option<usize> {
+        let n = scene.get_node(node)?;
+        if n.get_name().as_deref() == Some(name) {
+            return Some(node);
+        }
+        n.get_children()
+            .iter()
+            .find_map(|&child| named_below(scene, child, name))
+    }
+
+    /// Where `point`, in node `node`'s frame, is.
+    fn world_point(
+        scene: &Scene,
+        node: usize,
+        point: feather::math::Vec3,
+    ) -> feather::math::Vec3 {
+        let m = scene.get_node(node).unwrap().get_global_transform().unwrap();
+        (m * point.extend(1.0)).truncate()
+    }
+
+    #[test]
+    fn city_people_walk_on_bones_without_sliding() {
+        use super::super::demo_015_city::CURB;
+        use cgmath::InnerSpace;
+        use feather::math::Vec3;
+        use std::collections::HashMap;
+        let mut demo = demo(15);
+        let people: Vec<usize> = {
+            let scene = demo.scene();
+            let group = scene.find_node("People").unwrap();
+            let mut people: Vec<usize> =
+                scene.get_node(group).unwrap().get_children().iter().copied().collect();
+            people.sort();
+            people
+        };
+        assert_eq!(people.len(), 125);
+        // A root and its 11 parts (bones) each.
+        let parts = [
+            "Hips", "LeftShoulder", "LeftElbow", "LeftHip", "LeftKnee", "LeftAnkle",
+            "RightShoulder", "RightElbow", "RightHip", "RightKnee", "RightAnkle",
+        ];
+        for &person in &people {
+            for part in parts {
+                assert!(named_below(demo.scene(), person, part).is_some(), "no {part}");
+            }
+        }
+        // Their soles: always one on the ground, and a point on the ground stays where it is
+        // (but as they turn round a corner).
+        let soles = [Vec3::new(-0.06, 0.0, -0.051), Vec3::new(0.18, 0.0, -0.051)];
+        let mut planted: HashMap<(usize, usize, usize), Vec3> = HashMap::new();
+        let mut headings = HashMap::new();
+        let (mut worst_slide, mut lowest, mut highest) = (0.0f32, f32::MAX, f32::MIN);
+        let knee = named_below(demo.scene(), people[0], "LeftKnee").unwrap();
+        let mut knees = Vec::new();
+        for step in 1..=240 {
+            demo.update(step as f32 / 120.0).unwrap();
+            let scene = demo.scene();
+            scene.update_nodes();
+            knees.push(scene.get_node(knee).unwrap().get_transform());
+            for (index, &person) in people.iter().enumerate().take(50) {
+                let root = scene.get_node(person).unwrap().get_global_transform().unwrap();
+                let heading = root.x.y.atan2(root.x.x);
+                let turned = headings
+                    .insert(index, heading)
+                    .is_some_and(|before: f32| (heading - before).abs() > 1e-4);
+                let mut low = f32::MAX;
+                for (foot, name) in ["LeftAnkle", "RightAnkle"].into_iter().enumerate() {
+                    let ankle = named_below(scene, person, name).unwrap();
+                    for (k, &sole) in soles.iter().enumerate() {
+                        let p = world_point(scene, ankle, sole);
+                        low = low.min(p.z);
+                        let key = (index, foot, k);
+                        if p.z < CURB + 0.006 && !turned {
+                            let start = *planted.entry(key).or_insert(p);
+                            worst_slide = worst_slide.max((p - start).truncate().magnitude());
+                        } else {
+                            planted.remove(&key);
+                        }
+                    }
+                }
+                lowest = lowest.min(low - CURB);
+                highest = highest.max(low - CURB);
+            }
+        }
+        assert!(worst_slide < 0.03, "a sole slides {worst_slide} m");
+        assert!(lowest > -0.01 && highest < 0.01, "soles {lowest}..{highest} m off the ground");
+        // The knees bend and straighten.
+        assert!(knees.windows(2).filter(|w| w[0] != w[1]).count() > 200);
+    }
+
+    #[test]
+    fn city_people_stop_at_shop_windows_with_behaviours() {
+        let options = CityOptions {
+            behaviours: true,
+            ..CityOptions::default()
+        };
+        let mut demo =
+            CityAssetsDemo::with_options(&SourceAssets, Random::from_seed(1), options).unwrap();
+        let roots = |demo: &mut CityAssetsDemo| -> Vec<Mat4> {
+            let scene = demo.scene();
+            let group = scene.find_node("People").unwrap();
+            let mut children: Vec<usize> =
+                scene.get_node(group).unwrap().get_children().iter().copied().collect();
+            children.sort();
+            children
+                .iter()
+                .map(|&n| scene.get_node(n).unwrap().get_transform())
+                .collect()
+        };
+        // Over 40 s, most of the window shoppers (60 %) stop, stand still and walk on.
+        let mut before = roots(&mut demo);
+        let mut stood = vec![false; before.len()];
+        let mut walked_after = vec![false; before.len()];
+        for step in 1..=400 {
+            demo.update(step as f32 * 0.1).unwrap();
+            let now = roots(&mut demo);
+            for (k, (a, b)) in before.iter().zip(&now).enumerate() {
+                if a == b {
+                    stood[k] = true;
+                } else if stood[k] {
+                    walked_after[k] = true;
+                }
+            }
+            before = now;
+        }
+        let stopped = stood.iter().filter(|&&s| s).count();
+        let went_on = walked_after.iter().filter(|&&w| w).count();
+        assert!((30..=100).contains(&stopped), "{stopped} stopped");
+        assert!(went_on > stopped / 2, "{went_on} of {stopped} walked on");
+        // Without the behaviours, nobody stops.
+        let mut plain = CityAssetsDemo::with_options(
+            &SourceAssets,
+            Random::from_seed(1),
+            CityOptions::default(),
+        )
+        .unwrap();
+        let mut before = roots(&mut plain);
+        for step in 1..=100 {
+            plain.update(step as f32 * 0.1).unwrap();
+            let now = roots(&mut plain);
+            assert!(before.iter().zip(&now).all(|(a, b)| a != b));
+            before = now;
+        }
+    }
+
     #[test]
     fn city_assets_demo_switches_cameras_on_taps() {
         let mut demo = demo(15);
@@ -1788,8 +1934,11 @@ mod tests {
         // Medium: demo 15's city.
         assert_eq!(children(scene, "Cars"), 144);
         assert_eq!(children(scene, "People"), 125);
-        // The extras: furniture, billboards and shelters per block, a board per shelter.
+        // The extras: furniture, billboards and shelters per block, a board per shelter; people
+        // standing, a group of two or three a block and one to three in each shelter.
         assert_eq!(children(scene, "Boards"), 25);
+        let standing = children(scene, "Standing");
+        assert!((25 * 3..=25 * 6).contains(&standing), "{standing} standing");
         assert!(children(scene, "Extras") > 25 * 20);
         scene.build_missing_mesh_buffers().unwrap();
         scene.update_nodes();
@@ -2033,6 +2182,7 @@ mod tests {
             recreate_cars: false,
             interiors: false,
             rooms: false,
+            behaviours: false,
         };
         let mut demo =
             CityAssetsDemo::with_options(&SourceAssets, Random::from_seed(1), options).unwrap();
@@ -2048,6 +2198,8 @@ mod tests {
         assert_eq!(named("Grass"), 1);
         assert_eq!(named("Intersections"), 1);
         assert_eq!(named("Crosswalks"), 4);
+        // The park's lawn, part of a tile's grass, in every tile.
+        assert_eq!(named("Park lawn"), 4);
         assert_eq!(named("Tile 1 0"), 1);
         // 11 streets, 4 lanes each, 610 m long: 2 cars a lane.
         assert_eq!(children(scene, "Cars"), 11 * 4 * 2);

@@ -783,6 +783,66 @@ def person_body():
     return m
 
 
+# A person in parts for walking on bones (demos 15 and 26; demo 14 builds the same in code,
+# `demo_014_city/geometry.rs`): each part's origin at its joint, the person facing +X, standing
+# on z = 0. The joints (`walking.rs` places the bones there): the hips 0.93 up; from them the
+# hip joints (0, ±0.09, -0.03) and shoulders (0, ±0.235, 0.45); the knees 0.44 below the hip
+# joints, the ankles 0.41 below the knees; the elbows 0.30 below the shoulders.
+HIPS_Z = 0.93
+
+
+def person_torso():
+    """Head, neck, chest, belly and hips, from the hips' joint."""
+    m = Mesh()
+    def at(x, y, z): return tr(V(x, y, z - HIPS_Z))
+    for t, r, reg in [
+        (at(0,0,1.645), V(0.105,0.095,0.12), PERSON["SKIN"]),
+        (at(-0.012,0,1.69), V(0.11,0.102,0.095), PERSON["HAIR"]),
+        (at(0,0,1.49), V(0.055,0.055,0.075), PERSON["SKIN"]),
+        (at(0,0,1.31), V(0.12,0.19,0.19), PERSON["SHIRT"]),
+        (at(0,0,1.08), V(0.105,0.16,0.145), PERSON["SHIRT"]),
+        (at(0,0,0.93), V(0.11,0.17,0.105), PERSON["PANTS"]),
+    ]:
+        m.ellipsoid(t, r, 18, 12, reg)
+    return m
+
+
+def person_upper_arm():
+    """From the shoulder down to the elbow (the same for both sides)."""
+    m = Mesh()
+    m.ellipsoid(tr(V(0, 0, -0.15)), V(0.05, 0.048, 0.17), 14, 10, PERSON["SHIRT"])
+    return m
+
+
+def person_forearm():
+    """From the elbow: the forearm and the hand."""
+    m = Mesh()
+    m.ellipsoid(tr(V(0.01, 0, -0.13)), V(0.042, 0.04, 0.15), 14, 10, PERSON["SKIN"])
+    m.ellipsoid(tr(V(0.015, 0, -0.32)), V(0.045, 0.03, 0.07), 12, 8, PERSON["SKIN"])
+    return m
+
+
+def person_thigh():
+    """From the hip joint down to the knee."""
+    m = Mesh()
+    m.ellipsoid(tr(V(0, 0, -0.22)), V(0.075, 0.07, 0.25), 14, 10, PERSON["PANTS"])
+    return m
+
+
+def person_shin():
+    """From the knee down to the ankle."""
+    m = Mesh()
+    m.ellipsoid(tr(V(-0.01, 0, -0.19)), V(0.056, 0.053, 0.23), 14, 10, PERSON["PANTS"])
+    return m
+
+
+def person_foot():
+    """From the ankle: the shoe, its sole 0.051 below the ankle."""
+    m = Mesh()
+    m.ellipsoid(tr(V(0.06, 0, -0.015)), V(0.12, 0.045, 0.036), 12, 8, PERSON["SHOES"])
+    return m
+
+
 def leg_mesh():
     m = Mesh()
     m.ellipsoid(tr(V(0, 0, -0.22)), V(0.075, 0.07, 0.24), 14, 10, PERSON["PANTS"])
@@ -978,6 +1038,12 @@ def main():
     demo_026 = make_rooms(rooms)
     meshes.update({
         "person_mesh": person_body(),
+        "person_torso_mesh": person_torso(),
+        "person_upper_arm_mesh": person_upper_arm(),
+        "person_forearm_mesh": person_forearm(),
+        "person_thigh_mesh": person_thigh(),
+        "person_shin_mesh": person_shin(),
+        "person_foot_mesh": person_foot(),
         "leg_mesh": leg_mesh(),
         "lamp_mesh": lamp_mesh(),
         "sky_dome_mesh": sky_dome(),
