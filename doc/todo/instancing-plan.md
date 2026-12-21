@@ -1,9 +1,14 @@
-# Instancing: plan
+# Instancing and shared uniform data: plan
 
-Item 1 of [engine-performance-improvements.md](engine-performance-improvements.md): draw repeated
-meshes (the city's people, cars, benches, lamps) with one instanced draw per group instead of one
-draw per node. The goal is fewer draw calls, less uniform packing and fewer descriptor and push
-constant updates per frame, in the main pass and in the shadow pass.
+Item 1 of [engine-performance-improvements.md](engine-performance-improvements.md). The aim is an
+engine that draws many nodes cheaply in any application, and stays easy to use:
+
+- every application should gain without changing anything, wherever that is possible;
+- where the shader has to take part, writing it should take one documented pattern, with no new
+  API and nothing new in the scene format;
+- a scene with nothing to group must not get slower.
+
+Demo 26 serves as one measurement among others, not as the goal.
 
 ## What there is today
 
@@ -16,71 +21,91 @@ GuitarPrompter doesn't draw repeated meshes. There is nothing to port; the desig
 
 - `Scene::draw_items` gives one `DrawItem` per visible node, culled per node; `sort_for_rendering`
   groups opaque items by (shader, material, mesh buffer) and puts transparent ones back to front.
-- For each item, the engine:
-  - resolves the pipeline and the textures;
-  - builds `engine_uniforms` (model, view, projection, shadow matrix, texture rectangles);
-  - packs every uniform block of the shader into the frame's arena (`pack_draw`), even blocks
-    whose values are the same for every node (the camera);
-  - fills the push constants;
-  - pushes a `GpuDraw`.
-- `record_draws` then:
-  - binds the descriptor sets for every draw (its dynamic offsets differ);
-  - pushes constants;
-  - issues `cmd_draw_indexed` with an instance count of 1.
-- The shadow pass (`shadowpass.rs`) draws every caster with the engine's `shadow.vert`. Each
-  caster gets two matrices in push constants and its own `cmd_draw_indexed`.
-- Demo 15's static meshes are already merged per block, so instancing is about the repeated,
-  moving or scattered objects.
-- The city shaders read the model matrix from push constants (`Object { mat4 model; }`). They read
-  the per-node values from the `Lighting` uniform block: `tint`, `emissive`, `reflectivity`,
-  `transparency`, rooms' `skyColor`/`groundColor`, and the billboards' `slide`, `next`, `blend`
-  and `brightness`. That block also holds the scene-wide values (the sun, the fog).
+- For each item, `pack_draw` writes *every* uniform block of the shader into the frame's arena
+  (`uniformdata.rs`), followed by the push constants. A block's members come from:
+  - the engine (`engine_uniforms`): the model matrix (per node); view, projection and shadow
+    matrix (per frame); the texture rectangles (per material);
+  - the node's dynamic uniforms: the material's uniforms, overridden by those inherited from
+    ancestors, overridden by the node's own.
+  So a block that reads only per-frame and material values (a camera block, a lighting block) is
+  packed again, with the same bytes, for every node.
+- `record_draws` binds the descriptor sets for every draw (its dynamic offsets differ), pushes
+  constants and issues `cmd_draw_indexed` with an instance count of 1.
+- The shadow pass (`shadowpass.rs`) draws every caster with the engine's own `shadow.vert`: two
+  matrices in push constants and one `cmd_draw_indexed` per caster, whatever its material.
+- Shaders choose freely where the model matrix goes (a push constant in most demos, or a member
+  of a uniform block).
 
-### How much there is to group (demo 26, measured 2026-12-21)
+### How much repetition there is in a real scene (demo 26, 2026-12-21)
 
 The numbers come from a temporary counter in `collect_scene_draws`: main-pass items grouped by
-(shader, transparency, material, mesh buffer, index range). It was a Windows release build during
-benchmark runs, and the counter was removed afterwards.
+(shader, transparency, material, mesh buffer, index range). It was a Windows release build, and
+the counter was removed afterwards.
 
 | Level | Camera | draws | groups | groups if node uniforms must match |
 | ----- | ------ | ----- | ------ | ---------------------------------- |
 | Medium | Street | 600–810 | 69–78 | 180–230 |
-| Medium | Above | 1,621 | 77 | 272 |
 | Heavy | Street | 4,947 | 93 | 349 |
-| Heavy | Crossroads | about 1,100 | 72 | about 218 |
 
-The largest groups at Heavy:
+- The largest groups are parts of people (572 of each limb mesh at Heavy), seated passengers,
+  benches, lamps and car parts.
+- About a quarter of the nodes carry uniforms of their own (tints, glass values).
+- Shadow casters repeat the same way: up to 1,591 shadow draws per frame at Medium.
 
-| Mesh | Draws | Note |
-| ---- | ----- | ---- |
-| Person's thigh, shin, foot, upper arm, forearm | 572 each | two per person |
-| Torso | 286 | |
-| Seated passenger | 237 | |
-| Seated driver | 159 | |
-| Bench seat, bench base | 120 | |
-| Lamp | 84 | |
-| Billboard parts | 70 | |
-| Bin | 68 | |
-| Each hatchback part | 42 | |
-
-About a quarter of the nodes carry uniforms of their own (1,343 of 4,947 at Heavy), mostly
-shirt and upholstery tints and glass values. Those values must become per-instance data, or the
-groups split (the last column).
-
-The shadow pass has the same pattern: up to 1,591 shadow draws per frame at Medium (Above).
+Any scene built from a library of props (a game level, a city, a crowd, a chart with many
+identical markers) looks like this.
 
 ## Proposal
 
-### Shaders opt in with an instance buffer
+Three parts, from the most automatic to the one that needs the shader's help. Each is useful on
+its own.
 
-A shader that can be instanced declares its per-instance values as an array of structs in a
-read-only storage buffer and indexes it with `gl_InstanceIndex`:
+### A. Frame timing in `FrameStats` (diagnostics for every application)
+
+- **What.** `FrameStats` gains the split of the collect time:
+  - drawing items (walk and culling);
+  - sorting;
+  - packing uniforms;
+  - recording the command buffer.
+- **Who sees it.** The HUD and demo 26's reports show it; any application can log it.
+- **Why first.** It tells where a frame goes before and after each change below, in any scene,
+  not only in demo 26.
+
+### B. Shared uniform blocks packed once (automatic)
+
+- **When a block is shared.** A uniform block is shared by the draws of a frame when, for a
+  draw:
+  - it doesn't read the model matrix;
+  - the node's own and inherited uniforms set none of the block's members.
+  Its bytes then depend only on (shader, block, material) and the frame.
+- **How.** The engine packs such a block once per frame and key, and gives every draw with that
+  key the same offset.
+  - For each shader, the names of each block (and whether it reads the model matrix) are
+    worked out once, at reflection.
+  - The test per draw only looks up the block's few names in the node's own and inherited
+    uniforms. Both lists are empty for most nodes, so it costs next to nothing.
+- **Who gains.** Every shader in every application, with no change: a camera block and a
+  material-only lighting block are written once instead of once per node. Nodes with their own
+  values for a block still get their own copy, as today.
+- **A side gain.** Draws that share every block offset and have no push constants can skip
+  rebinding descriptor sets in `record_draws`.
+
+### C. Instancing (one documented pattern in the shader)
+
+Vulkan can't change uniform values or push constants within one instanced draw, so per-node
+values must come from somewhere the shader indexes by instance. The shader has to take part; the
+engine keeps that to one pattern.
+
+#### The shader's side
+
+The shader declares its per-instance values as an array of structs in a read-only storage
+buffer and indexes it with `gl_InstanceIndex`:
 
 ```glsl
+// Per-node values, one entry per drawn node (feather fills it).
 struct Instance {
-    mat4 model;      // the engine's model matrix (the shader's model_uniform name)
-    vec4 tint;       // node uniforms, by member name
-    float reflectivity;
+    mat4 model;          // the shader's model uniform name
+    vec3 tint;           // any node uniform, by name
     float transparency;
 };
 layout(std430, binding = 5) readonly buffer Instances {
@@ -90,140 +115,134 @@ layout(std430, binding = 5) readonly buffer Instances {
 void main() {
     Instance inst = instances[gl_InstanceIndex];
     vec4 world = inst.model * vec4(inPosition, 1.0);
-    // ...values the fragment shader needs go out as `flat` varyings
+    // values the fragment shader needs go out as `flat` varyings
 }
 ```
 
-- **Reflection.** `ShaderLayout` gets `instance_block: Option<InstanceBlock>` (set, binding,
-  stages, array stride, members with std430 offsets). It covers one storage buffer whose only
-  member is a runtime array of a struct of the types `UniformType` already knows. Any other
-  storage buffer is still refused.
-- **Filling an instance.** Members are filled like uniform block members today (`fill_members`):
-  - the engine's names first (the model matrix, and the texture rectangles if a shader wants
-    them per instance);
-  - then the node's dynamic uniforms.
-- **Per group, not per node.** Everything outside the instance struct (uniform blocks and push
-  constants) is packed once per group, from the group's first node.
-- **Old path kept.** Shaders without an instance block are drawn as today, one draw per node.
-  Nothing changes for demos that don't opt in.
+- **Nothing to register.** Reflection finds the block: one storage buffer whose only member is
+  a runtime array of a struct with members of the types `UniformType` knows. There is nothing to
+  name in Rust or the scene file.
+- **The same names.** Members are filled by name, the same way as uniform block members: first
+  the engine's names (model matrix, texture rectangles), then the node's dynamic uniforms.
+  Missing or mistyped members are reported once, like uniform issues today.
+- **Per group, not per node.** Uniform blocks and push constants outside the struct are filled
+  once per group, using part B.
+- **Shaders without the block** are drawn one node at a time, as today. Existing applications
+  keep working unchanged.
 
-### Grouping
+#### Grouping
 
-- **Draw items stay per node.** Culling and the node walk don't change, so instancing reduces the
-  work after `draw_items`, not before it.
-- **Consecutive runs.** After sorting, consecutive opaque items with the same (pipeline,
-  material, mesh buffer, first index, index count) form a group. The sort already puts them next
-  to each other once its key includes the index range.
-- **When a group splits.** A group also splits where a node's value differs from the group's
-  for a uniform the shader reads *outside* the instance struct. For each shader, the engine
-  keeps the list of node-supplied names its blocks and push constants read, and compares only
-  those.
-  - For the city shaders after they are converted, that list is empty or nearly so, so groups
-    don't split.
-- **Transparent items.** These are drawn back to front. Only runs of consecutive items with the
-  same key become groups; the order is never changed for them.
-- **One `GpuDraw` per group.** It gets `instance_count` and an instance buffer offset.
-  `record_draws` passes `instance_count` to `cmd_draw_indexed`, with `first_instance` 0.
+- **Draw items stay per node.** Culling and the node walk don't change.
+- **Runs of sorted items.** After sorting (its key gains the index range), consecutive opaque
+  items with the same (pipeline, material, mesh buffer, first index, index count) form a group.
+- **When a group splits.** A group also splits where a node's own or inherited uniforms give a
+  different value to a member read *outside* the instance struct, so the image is always what
+  it would be without instancing. The first such split per shader is logged once, naming the
+  uniform, because moving it into the instance struct would remove the split.
+- **Transparent items** group only in runs of consecutive equal items, so the back-to-front order
+  is never changed.
+- **One `GpuDraw` per group**, with `instance_count` and the instance data's offset;
+  `record_draws` passes `instance_count` to `cmd_draw_indexed`.
 
-### GPU data
+#### GPU data
 
 - **Instance buffer.** One storage buffer per swapchain image, grown like the uniform buffer.
-  `FrameUniformBuffer` gains a usage flag, or a sibling type is added.
-  - Each group's instances are written to it at an offset aligned to
-    `minStorageBufferOffsetAlignment`.
-  - The descriptor is `STORAGE_BUFFER_DYNAMIC`, so the descriptor sets are still cached per
-    (image, textures) and the group's offset is a dynamic offset.
-- **Dynamic offsets.** Vulkan takes dynamic offsets in (set, binding) order across *all*
-  dynamic descriptors. Today they follow `uniform_blocks` order, which matches only because
-  every dynamic descriptor is a uniform block. The packed offsets must be put in binding order
-  once storage buffers join.
-- **Pools.** Descriptor pool sizes and `write_descriptor_sets` gain the storage buffer type.
-- **Limits.** A group is capped by `maxStorageBufferRange` (at least 2^27 bytes, about 1.3 million
-  instances of 96 bytes), so no practical limit.
+  Each group's instances start at an offset aligned to `minStorageBufferOffsetAlignment`.
+- **Descriptor.** The descriptor is `STORAGE_BUFFER_DYNAMIC`, so descriptor sets stay cached per
+  (image, textures); the group's offset is a dynamic offset.
+- **Dynamic offsets.** Vulkan takes dynamic offsets in (set, binding) order across all dynamic
+  descriptors. Today they follow `uniform_blocks` order, which is right only while every dynamic
+  descriptor is a uniform block. They must be put in binding order.
+- **Pools and writes.** Descriptor pool sizes and `write_descriptor_sets` gain the storage
+  buffer type.
+- **Size.** `maxStorageBufferRange` is at least 2^27 bytes, so a group has no practical limit.
 
-### Shadow pass
+#### Shadow pass (automatic)
 
-- **Batched by mesh, whatever the material.** The shadow pass uses the engine's own shader, so
-  casters group by mesh range alone, across materials and shaders.
-- **New shader.** `shadow_instanced.vert` reads the model matrices from a storage buffer (the
-  light's matrix stays a push constant). Each group is one draw.
-- **Instanced shadows don't depend on the material's shader.** Casters are grouped whether or
-  not their material's shader has an instance block: the shadow pass never used the material's
-  vertex shader anyway.
+- **New shader.** The engine's shadow shader gets an instanced variant: the light's matrix stays a
+  push constant, and the casters' model matrices go into the instance buffer.
+- **Grouping.** Casters group by mesh range alone, whatever their material, because the shadow
+  pass never used the material's shader.
+- **Who gains.** Every application with shadows gains without any change.
 
-### Statistics and the benchmark
+#### Making it easy to use
 
-- **Counters.**
-  - `SceneStats::draws` keeps counting nodes drawn.
-  - New `draw_calls` and `shadow_draw_calls` count the calls actually issued.
-- **HUD and demo 26.** The HUD shows both. Demo 26's report adds them per camera, and
-  `tools/perf_note.py` shows them.
-- **Switch.** A switch turns instancing off (an engine setting, toggled by a key and the menu in
-  demo 26), so one build can compare both. This was planned in
-  [city-benchmark-plan.md](city-benchmark-plan.md).
+- **Documentation.**
+  - The pattern above goes into the tutorial and into the shader section of
+    `doc/scene-format.md`.
+  - It covers which values belong in the struct (anything that differs between nodes drawn
+    with the same mesh and material) and passing them to the fragment shader as `flat`
+    varyings.
+- **A hint.** When a shader without an instance block draws the same mesh and material many
+  times in one frame (say 32 or more), the engine logs a hint once per shader, naming the shader
+  and the count.
+- **A switch.** A run-time engine setting turns instancing off. It is meant for checking that
+  an image doesn't change, and for comparing timings in one build. Demo 26 binds it to a key.
 
-### Demos
+### Statistics
 
-- **City shaders.**
-  - Convert `demo_015_city_shader.vert/.frag` (demo 15 and demo 26's `Lit` shader), demo 26's
-    window and billboard fragment shaders, and their scene files.
-  - The model matrix moves into the instance struct.
-  - The per-node `Lighting` members (`tint`, `emissive`, `reflectivity`, `transparency`, rooms'
-    sky and ground colours, the billboards' slide values) move into the instance struct.
-  - The scene-wide ones (the sun, sky, fog) stay in the uniform block.
-- **Other demos** keep their shaders: they test the old path.
+- `SceneStats::draws` keeps counting the nodes drawn.
+- New `draw_calls` and `shadow_draw_calls` count the calls actually issued, alongside the timing
+  split of part A.
+- The HUD, demo 26's reports and `tools/perf_note.py` show them.
+
+## How it is checked
+
+- **Unit tests on engine data, without a GPU:**
+  - shared-block detection;
+  - grouping and splitting of `DrawItem` lists;
+  - instance packing;
+  - std430 reflection;
+  - dynamic offsets in binding order.
+- **An engine benchmark** (a test-app demo or an `#[ignore]` test), with three scene shapes:
+  - N copies of one mesh;
+  - N different meshes;
+  - a mix.
+  It is run with instancing on and off. The case with nothing to group must not get slower.
+- **The same image.** Instancing on and off must give the same picture, checked by eye in the
+  demos with validation layers on.
+- **Demo 26** at every level on Windows and the Galaxy S25, with a note in `doc/perf/`.
 
 ## Steps
 
-1. **Profile first.** Split demo 26's collect time at Heavy into draw items, sorting, packing
-   and the rest, with temporary timers. This tells how much instancing can save on the CPU,
-   next to the GPU-side gain of fewer calls.
-2. **Reflection.** `InstanceBlock` in `ShaderLayout`, with tests for std430 offsets and stride,
-   and for refusing other storage buffers.
-3. **Pipeline and frame buffers.**
-   - The `STORAGE_BUFFER_DYNAMIC` descriptor.
-   - Dynamic offsets in binding order, with a test.
-   - The per-image instance buffer.
-4. **Grouping in `collect_scene_draws`.**
-   - The sort key gets the index range.
-   - Groups split on differing non-instance node uniforms.
-   - Instance packing; `GpuDraw::instance_count`.
-   - Tests on `DrawItem` lists, for grouping and splitting.
-5. **Shadow pass.** The instanced shadow shader and grouping of casters by mesh range.
-6. **Statistics.** Draw call counters, the HUD, demo 26's report and `perf_note.py`, and the
-   instancing switch.
-7. **Demo shaders.** Convert the city shaders and scene files, then check demos 15 and 26 by eye
-   on Windows and Android (people's shirts, glass, billboards, rooms, shadows) with validation
-   layers on.
-8. **Measure.**
-   - Demo 26 at every level on Windows and the Galaxy S25, instancing on and off.
-   - A perf note in `doc/perf/`.
-   - Update the engine-performance item and the docs: `doc/scene-format.md` and the tutorial,
-     on how a shader declares instance data.
+Each step is its own commit, with tests:
 
-Each step is its own commit; steps 2–6 leave everything drawn as before, because no shader has
-an instance block until step 7.
+1. **Timing split** in `FrameStats` (part A), shown in the HUD and the reports.
+2. **Shared uniform blocks** (part B). Measured on the engine benchmark and demo 26.
+3. **Reflection of instance blocks** and the `STORAGE_BUFFER_DYNAMIC` descriptor, with dynamic
+   offsets in binding order and the per-image instance buffer. No visible change.
+4. **Grouping and instanced draws** in the main pass, with draw call counters and the switch.
+   No visible change yet: no shader has an instance block.
+5. **Instanced shadow pass**: every application with shadows gains here.
+6. **Documentation and the hint**: the tutorial, `scene-format.md`, and the log hint.
+7. **Examples**, which also serve as the check:
+   - a small new demo drawing many copies of a mesh with per-instance colours, the shortest
+     example of the pattern;
+   - the city shaders (demos 15 and 26) converted, as the large example: people's shirts, glass,
+     billboards and rooms keep their looks.
+   Other demos keep their shaders, so they test the old path.
+8. **Measure** with the engine benchmark and demo 26, on Windows and Android. Write a perf note
+   and update the engine-performance item.
 
 ## Open questions (my proposed answer in bold)
 
-1. **Per-instance data source**: a storage buffer indexed by `gl_InstanceIndex`, or an instance
-   vertex buffer (`input_rate INSTANCE`, attributes per member)? **Storage buffer**:
-   - members keep their names and types, like uniform blocks, and reflection finds them;
+1. **Source of the per-instance data**: a storage buffer indexed by `gl_InstanceIndex`, or an
+   instance vertex buffer (`input_rate INSTANCE`, attributes per member)? **Storage buffer**:
+   - members keep names and types like uniform blocks, so reflection and the fill-by-name code
+     are the same;
    - no vertex attribute limit (a `mat4` takes 4 of the 16 guaranteed);
-   - one more descriptor rather than a second vertex binding per pipeline;
-   - reading a storage buffer in the vertex stage needs no extra feature in Vulkan 1.0.
-2. **Who decides what is per instance**: the shader, by putting the member in the instance
-   struct, or the scene file, by naming instance uniforms? **The shader**: one place, checked by
-   reflection; the scene file needs nothing new.
-3. **Groups with differing non-instance values**: split them (correct, but more draws), or warn
-   and take the first node's value? **Split**, and report the shader and uniform once, like
-   uniform issues, so the shader can move the value into the instance struct.
-4. **Transparent nodes**: instance only consecutive runs, or none? **Consecutive runs only**:
-   the back-to-front order stays exact, and glass of parked cars often comes in runs.
-5. **Instancing switch**: an engine setting toggled at run time (a key in demo 26), or a build
-   feature? **Run-time setting**, so a benchmark compares both in one build.
-6. **Node picking**: none exists today, so instancing doesn't need to keep any per-draw
-   identity. **Nothing to do.**
+   - reading a storage buffer in the vertex stage needs no optional feature in Vulkan 1.0.
+2. **Who decides what is per instance**: the shader (by putting the member in the struct), or
+   the application (an API or scene-file list)? **The shader**: one place, checked by
+   reflection, nothing new to learn in the API or the scene format.
+3. **Differing values outside the struct**: split the group (always correct), or take the first
+   node's value? **Split, and log it once** with the uniform's name.
+4. **Shared blocks (part B) as their own item** in engine-performance-improvements.md, done
+   before instancing? **Yes**: it helps every application with no shader change, and instancing
+   builds on it for its per-group blocks.
+5. **Order against items 2 and 3** (pipelines kept across resizes, a pipeline cache), which also
+   help every application with no change and are smaller? **Do 2 and 3 before step 3 of this
+   plan.** Steps 1 and 2 here can go first, since they tell what else is worth doing.
 
 ## Status
 

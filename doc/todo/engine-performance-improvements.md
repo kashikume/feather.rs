@@ -32,8 +32,11 @@ how shaders read their per-node values, so it needs a design of its own.
 
 **Check**: draw count and collect time in demo 15.
 
-**Plan**: [instancing-plan.md](instancing-plan.md). Demo 26 at Heavy draws 4,947 nodes in 93
-groups of the same mesh and material.
+**Plan**: [instancing-plan.md](instancing-plan.md). It also covers a frame timing split in
+`FrameStats`, uniform blocks shared by draws packed once (automatic, for every shader), and an
+instanced shadow pass (automatic). Instancing in the main pass needs one documented pattern in
+the shader. For scale: demo 26 at Heavy draws 4,947 nodes in 93 groups of the same mesh and
+material.
 
 ## Pipelines and swapchain
 
@@ -126,9 +129,16 @@ Together with item 1 of [text-performance-improvements.md](text-performance-impr
 
 ## Suggested order
 
-2 and 3 matter most for Android resume and rotation. 4–6 are small and local, but the last
-three CPU items done (uniform issues, descriptor sets, sort keys) moved demo 26's collect time by
-less than its noise, so the cost per draw is likely elsewhere (uniform packing, the node walk).
-Before 4 and 5, find where demo 26's collect time goes at its Heavy and Extreme levels (16 and
-53 ms), then measure them before and after. 1 (instancing) cuts that per-draw work itself and is the largest gain for the
-city; 1 and 7 are larger and need their own design.
+The aim is a general engine that is easy to use, not a fast demo: changes that help every
+application with no work on its side come first, and demo 26 is one measurement among others.
+
+1. Steps 1–2 of [instancing-plan.md](instancing-plan.md): a frame timing split in `FrameStats`
+   (where the collect time goes, in any scene) and uniform blocks shared by draws packed once.
+   The last three CPU items done (uniform issues, descriptor sets, sort keys) moved demo 26's
+   collect time by less than its noise, so the timing split comes before any more guessing.
+2. Items 2 and 3: pipelines kept across resizes and a pipeline cache matter most for Android
+   resume and rotation, and need nothing from applications.
+3. The rest of item 1: the instanced shadow pass (automatic), then main-pass instancing (one
+   documented pattern in the shader).
+4. Items 4–6, small and local, each measured before and after with the timing split.
+5. Item 7 is larger and needs its own design.
