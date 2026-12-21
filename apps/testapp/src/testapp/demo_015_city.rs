@@ -5,9 +5,11 @@
 //!
 //! `CityAssetsDemo::with_options` builds a bigger or busier city, for demo 26 (the city
 //! benchmark): the static city repeated in tiles, more cars and people, cars recreated as they
-//! come back, shadows and culling switched.
+//! come back, shadows and culling switched, and vehicles with see-through windows and an
+//! interior (`interiors`).
 
 mod ground;
+mod interiors;
 mod traffic;
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -73,6 +75,9 @@ pub struct CityOptions {
     /// A car leaving the end of its lane gets a new node (the old one removed) instead of
     /// only being moved back.
     pub recreate_cars: bool,
+    /// Vehicles with see-through windows, an interior, a driver and passengers (`interiors`),
+    /// from demo 26's scene file instead of demo 15's.
+    pub interiors: bool,
 }
 
 impl Default for CityOptions {
@@ -82,9 +87,14 @@ impl Default for CityOptions {
             cars_per_tile_lane: 6.0,
             people_per_block: 5,
             recreate_cars: false,
+            interiors: false,
         }
     }
 }
+
+/// The scene files: demo 15's, and demo 26's (demo 15's with the vehicles' interiors).
+const SCENE_FILE: &str = "demo_015_city_scene.json";
+const INTERIORS_SCENE_FILE: &str = "demo_026_city_benchmark_scene.json";
 
 /// A vehicle model: its mesh, its length (as the importer prints it), how often it comes up
 /// (the weights add up to 1) and the colours its body is painted in (sRGB; the first is the
@@ -195,6 +205,9 @@ pub struct CityAssetsDemo {
     car_meshes: Vec<usize>,
     car_material: usize,
     car_kinds: Vec<usize>,
+    /// The vehicles' interiors (`CityOptions::interiors`), and how many ride in each car.
+    interiors: Option<interiors::CarInteriors>,
+    car_riders: Vec<usize>,
     /// The cameras, in `View` order (named as the views in the scene file).
     cameras: [usize; View::ALL.len()],
     /// What the active camera shows.
@@ -286,16 +299,28 @@ impl CityAssetsDemo {
         options: CityOptions,
     ) -> Result<(Self, f32)> {
         let start = std::time::Instant::now();
-        let scene = Scene::load(assets, "demo_015_city_scene.json")?;
+        let (scene, vehicles) = if options.interiors {
+            (
+                Scene::load(assets, INTERIORS_SCENE_FILE)?,
+                Some(interiors::load(assets)?),
+            )
+        } else {
+            (Scene::load(assets, SCENE_FILE)?, None)
+        };
         let seconds = start.elapsed().as_secs_f32();
-        let mut demo = Self::build(scene, random, options)?;
+        let mut demo = Self::build(scene, random, options, vehicles.as_ref())?;
         // New cars' paints (`CityOptions::recreate_cars`) from a generator of their own.
         demo.random = Random::from_seed((random.next() * u32::MAX as f32) as u32);
         Ok((demo, seconds))
     }
 
     /// Fills `scene` (demo 15's, as loaded) with the city.
-    fn build(mut scene: Scene, random: &mut Random, options: CityOptions) -> Result<Self> {
+    fn build(
+        mut scene: Scene,
+        random: &mut Random,
+        options: CityOptions,
+        vehicles: Option<&interiors::VehiclesData>,
+    ) -> Result<Self> {
         let tiles = options.tiles.max(1);
         let options = CityOptions { tiles, ..options };
         let blocks = BLOCKS * tiles;
@@ -412,6 +437,16 @@ impl CityAssetsDemo {
             .map(|model| mesh(&scene, model.mesh))
             .collect::<Result<Vec<usize>>>()?;
         let car_material = material(&scene, "vehicles")?;
+        let interiors = match vehicles {
+            Some(vehicles) => {
+                let names: Vec<&str> = CAR_MODELS
+                    .iter()
+                    .map(|model| model.mesh.trim_end_matches("_mesh"))
+                    .collect();
+                Some(interiors::CarInteriors::new(&scene, vehicles, &names)?)
+            }
+            None => None,
+        };
         let cars_group = scene.create_node(Some("Cars".into()), city)?;
 
         let mut demo = Self {
@@ -426,6 +461,8 @@ impl CityAssetsDemo {
             car_meshes,
             car_material,
             car_kinds: Vec::new(),
+            interiors,
+            car_riders: Vec::new(),
             cameras,
             view: View::Street,
             chased: 0,
@@ -575,19 +612,25 @@ impl CityAssetsDemo {
                     speed: cruise * 0.5,
                     cruise,
                 });
-                let node = self.create_car_node(kind, random)?;
+                let (node, riders) = self.create_car_node(kind, random)?;
                 self.car_kinds.push(kind);
                 self.car_nodes.push(node);
+                self.car_riders.push(riders);
             }
         }
         Ok(())
     }
 
-    /// A node for a car of model `kind`, in one of its paints.
-    fn create_car_node(&mut self, kind: usize, random: &mut Random) -> Result<usize> {
+    /// A node for a car of model `kind`, in one of its paints; with `interiors`, its interior,
+    /// glass and riders as children. Gives the node and how many ride in it.
+    fn create_car_node(&mut self, kind: usize, random: &mut Random) -> Result<(usize, usize)> {
         let model = &CAR_MODELS[kind];
         let node = self.scene.create_node(None, self.cars_group)?;
-        self.scene.node_set_mesh(node, self.car_meshes[kind])?;
+        let body = match &self.interiors {
+            Some(interiors) => interiors.body(kind),
+            None => self.car_meshes[kind],
+        };
+        self.scene.node_set_mesh(node, body)?;
         self.scene.node_set_material(node, self.car_material)?;
         let paint =
             model.paints[(random.next() * model.paints.len() as f32) as usize % model.paints.len()];
@@ -595,7 +638,15 @@ impl CityAssetsDemo {
         n.set_casts_shadow(true);
         n.set_culled(self.culled);
         n.uniforms_mut().set("tint", linear(paint));
-        Ok(node)
+        let riders = match &self.interiors {
+            Some(interiors) => {
+                interiors
+                    .dress(&mut self.scene, node, kind, random, self.culled)?
+                    .people
+            }
+            None => 0,
+        };
+        Ok((node, riders))
     }
 
     fn add_people(&mut self, random: &mut Random) -> Result<()> {
@@ -688,9 +739,9 @@ impl CityAssetsDemo {
     fn recreate_car(&mut self, index: usize) -> Result<()> {
         self.scene.remove_node(self.car_nodes[index])?;
         let mut random = std::mem::replace(&mut self.random, Random::from_seed(1));
-        let node = self.create_car_node(self.car_kinds[index], &mut random);
+        let created = self.create_car_node(self.car_kinds[index], &mut random);
         self.random = random;
-        self.car_nodes[index] = node?;
+        (self.car_nodes[index], self.car_riders[index]) = created?;
         Ok(())
     }
 
@@ -877,6 +928,11 @@ impl CityAssetsDemo {
 
     pub(super) fn people_count(&self) -> usize {
         self.people.len()
+    }
+
+    /// How many ride in the cars (drivers included); none without `CityOptions::interiors`.
+    pub(super) fn riders_count(&self) -> usize {
+        self.car_riders.iter().sum()
     }
 
     /// Draws shadows into a map of `size` texels square, or no shadows.

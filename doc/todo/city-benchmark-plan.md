@@ -22,6 +22,10 @@ Steps 1–6 and 8 are done; see the README's *The city benchmark* for how to use
   report under `files/bench`, and the baseline measurements for `doc/performance.md`.
 - **Windows baseline** in `doc/performance.md`: one run so far (below), not yet written up.
 
+Later (2026-12-21): the vehicles' interiors (`I`, on by default, see
+[car-interiors-plan.md](car-interiors-plan.md)). With them on, Medium is no longer demo 15's city
+and the numbers below aren't comparable; turn them off to compare.
+
 What changed from the plan:
 
 - **The ground of a tiled city is built in code** (`demo_015_city/ground.rs`): the generated

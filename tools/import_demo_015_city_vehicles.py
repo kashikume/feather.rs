@@ -16,6 +16,10 @@ texture, `atlases/images/city/vehicles.png`, generated here: a swatch per colour
 darker towards the ground, glass reflecting the sky, rubber, ...). Each face is mapped onto its
 swatch by where it lies on its vehicle, so the shading runs across the whole body. The body paint
 of every vehicle uses a white swatch with alpha 1, so the demo can paint each car with `tint`.
+
+It also writes demo 26's vehicles, with see-through windows and an interior: see
+`vehicle_interiors.py`. Run `generate_demo_015_city_assets.py` after it: it lists them in demo
+26's scene file.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ from generate_demo_015_city_assets import (  # noqa: E402
     mesh_file,
     glass,
 )
+import vehicle_interiors as interiors  # noqa: E402
 
 # Metres per source unit: makes the hatchback about 3.9 m long and the truck about 9.5 m.
 SCALE = 0.9
@@ -224,31 +229,46 @@ def triangulate(points: list[V], normal: V) -> list[tuple[int, int, int]]:
     return out
 
 
-def build_vehicle(source: Source, objects: list[str], paint: str):
-    """The vehicle's mesh, its length and its faces (for the preview)."""
+def vehicle_faces(source: Source, objects: list[str], paint: str):
+    """The vehicle's faces as (object, material, positions), placed (Z up, front +X, centred on
+    the origin at ground level) but wound as in the source; its size; and whether the faces
+    must be reversed to wind counter-clockwise seen from outside."""
     faces = []
     for name in objects:
         tire = name.startswith("tire")
         for material, ps in source.objects[name]:
             # Source: Y up, front towards -Z, right towards +X. Ours: Z up, front +X, left +Y.
             pts = [V(-p[2], -p[0] * WIDTH, p[1]) * SCALE for p in ps]
-            faces.append(("paint" if material == paint and not tire else material, pts))
-    all_pts = [p for _, ps in faces for p in ps]
+            faces.append((name, "paint" if material == paint and not tire else material, pts))
+    all_pts = [p for _, _, ps in faces for p in ps]
     lo = V(min(p.x for p in all_pts), min(p.y for p in all_pts), min(p.z for p in all_pts))
     hi = V(max(p.x for p in all_pts), max(p.y for p in all_pts), max(p.z for p in all_pts))
     shift = V(-(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2, -lo.z)
     size = hi - lo
-    faces = [(m, [p + shift for p in ps]) for m, ps in faces]
+    faces = [(o, m, [p + shift for p in ps]) for o, m, ps in faces]
 
     # Are the faces wound counter-clockwise seen from outside? Ask the big, flat ones.
     out = sum(
         (1 if newell(ps).dot(sum(ps[1:], ps[0]) * (1 / len(ps)) - V(0, 0, size.z / 2)) > 0 else -1) * length(newell(ps))
-        for _, ps in faces
+        for _, _, ps in faces
     )
-    flip = out < 0
+    return faces, size, out < 0
 
+
+def build_vehicle(source: Source, objects: list[str], paint: str):
+    """The vehicle's mesh, its length and its faces (for the preview)."""
+    faces, size, flip = vehicle_faces(source, objects, paint)
+    mesh = body_mesh(faces, size, flip)
+    return mesh, size, [(m, ps) for _, m, ps in faces], flip
+
+
+def body_mesh(faces, size: V, flip: bool, keep=lambda _object, _material, _points: True) -> Mesh:
+    """The body from `faces` (as `vehicle_faces` gives them), those `keep` accepts, each face
+    mapped onto its material's swatch."""
     mesh = Mesh()
-    for material, ps in faces:
+    for name, material, ps in faces:
+        if not keep(name, material, ps):
+            continue
         if flip:
             ps = ps[::-1]
         normal = newell(ps)
@@ -267,7 +287,7 @@ def build_vehicle(source: Source, objects: list[str], paint: str):
         ids = [mesh.vertex(p, uv(p), normal) for p in ps]
         for i, j, k in triangulate(ps, normal):
             mesh.tri(ids[i], ids[j], ids[k])
-    return mesh, size, faces, flip
+    return mesh
 
 
 def preview(vehicles, path: Path):
@@ -334,6 +354,13 @@ def main():
         mesh.write(path)
         built.append((name, (mesh, size, faces, flip)))
         print(f"{name:10s} {size.x:5.2f} x {size.y:4.2f} x {size.z:4.2f} m  triangles={len(mesh.faces):5d}  flipped={flip}  {objects}")
+    # Demo 26's: see-through windows and an interior (vehicle_interiors.py).
+    interiors.make_texture(TEX_DIR / "vehicle_interior.png")
+    vehicles = {}
+    for name, objects in zip(VEHICLES, groups):
+        faces, size, flip = vehicle_faces(source, objects, PAINTS[name])
+        vehicles[name] = interiors.write_vehicle(name, faces, size, flip, body_mesh, triangulate, RES_DIR, mesh_file)
+    interiors.write_vehicles_file(RES_DIR / "city_vehicles.json", vehicles)
     if args.preview:
         preview(built, args.preview)
 

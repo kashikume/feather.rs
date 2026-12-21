@@ -737,6 +737,49 @@ def leg_mesh():
     return m
 
 
+def limb(m, a, b, radius, region, seg=8, rings=5):
+    """An ellipsoid from `a` to `b`, `radius` thick: an arm or a leg."""
+    d = b - a
+    length = math.sqrt(d.dot(d))
+    z = d.norm()
+    x = (V(0, 0, 1) if abs(z.z) < 0.9 else V(1, 0, 0)).cross(z).norm()
+    y = z.cross(x)
+    c = (a + b) * 0.5
+    mat = [[x.x, y.x, z.x, c.x], [x.y, y.y, z.y, c.y], [x.z, y.z, z.z, c.z], [0, 0, 0, 1]]
+    m.ellipsoid(mat, V(radius, radius, length / 2 + radius * 0.4), seg, rings, region)
+
+
+def seated_person(driving):
+    """A person sitting, for demo 26's vehicles: the hip at the origin, facing +X, the hands on a
+    steering wheel 0.47 m ahead and 0.4 m up (`driving`) or on the lap. Low-poly (ellipsoids of
+    8 x 5), as it is seen through glass and mostly from afar. In the person texture's regions,
+    the shirt tinted by the node's `tint`."""
+    m = Mesh()
+    def at(x, y, z): return tr(V(x, y, z))
+    for t, r, reg in [
+        (at(0.0, 0, 0.03), V(0.13, 0.17, 0.1), PERSON["PANTS"]),
+        (at(-0.03, 0, 0.18), V(0.1, 0.16, 0.14), PERSON["SHIRT"]),
+        (at(-0.06, 0, 0.38), V(0.11, 0.19, 0.18), PERSON["SHIRT"]),
+        (at(-0.07, 0, 0.69), V(0.105, 0.095, 0.12), PERSON["SKIN"]),
+        (at(-0.085, 0, 0.735), V(0.11, 0.102, 0.095), PERSON["HAIR"]),
+    ]:
+        m.ellipsoid(t, r, 8, 5, reg)
+    limb(m, V(-0.07, 0, 0.5), V(-0.07, 0, 0.6), 0.05, PERSON["SKIN"])
+    for side in (-1, 1):
+        shoulder = V(-0.06, side * 0.21, 0.48)
+        if driving:
+            elbow, hand = V(0.17, side * 0.23, 0.3), V(0.4, side * 0.17, 0.42)
+        else:
+            elbow, hand = V(-0.02, side * 0.24, 0.22), V(0.24, side * 0.15, 0.12)
+        limb(m, shoulder, elbow, 0.05, PERSON["SHIRT"])
+        limb(m, elbow, hand, 0.042, PERSON["SKIN"])
+        hip, knee, ankle = V(0.0, side * 0.1, 0.02), V(0.42, side * 0.11, 0.04), V(0.46, side * 0.11, -0.36)
+        limb(m, hip, knee, 0.075, PERSON["PANTS"])
+        limb(m, knee, ankle, 0.055, PERSON["PANTS"])
+        m.ellipsoid(tr(ankle + V(0.06, 0, -0.03)), V(0.12, 0.045, 0.036), 8, 5, PERSON["SHOES"])
+    return m
+
+
 def lamp_mesh():
     """The lit lens, placed by the demo where `traffic_light` puts the painted one (0.025 deep,
     0.11 wide): smaller and deeper, so it stands 1 cm proud of it instead of z-fighting with it,
@@ -754,8 +797,9 @@ def sky_dome():
 
 def make_scene_files(mesh_names):
     stems = ["glass_facade", "brick_facade", "concrete_facade", "stone_facade", "roof", "road", "intersection", "crosswalk", "sidewalk", "concrete", "grass", "bark", "leaves", "metal", "signal", "vehicles", "person"]
+    # The atlas also holds demo 26's vehicle interiors (made by import_demo_015_city_vehicles.py).
     with open(ATLAS_DIR / "demo_015_city_atlas.atlist", "w", encoding="ascii", newline="\n") as f:
-        f.write("\n".join(f"images/city/{s}.png" for s in stems) + "\n")
+        f.write("\n".join(f"images/city/{s}.png" for s in stems + ["vehicle_interior"]) + "\n")
     mats = []
     for s in stems:
         if s == "glass_facade":
@@ -794,6 +838,25 @@ def make_scene_files(mesh_names):
         ]},
     }
     (RES_DIR / "demo_015_city_scene.json").write_text(json.dumps(scene, indent=2) + "\n", encoding="ascii")
+    make_benchmark_scene_file(scene)
+
+
+def make_benchmark_scene_file(scene):
+    """Demo 26's scene: demo 15's, plus the vehicles with see-through windows and an interior
+    (`import_demo_015_city_vehicles.py` writes them and `city_vehicles.json`), the seated
+    people, and their materials: `vehicle_interior` (the seats tinted per car) and
+    `vehicle_glass` (drawn transparent; tint and transparency per car)."""
+    vehicles = json.loads((RES_DIR / "city_vehicles.json").read_text(encoding="ascii"))
+    names = ["seated_driver_mesh", "seated_passenger_mesh"]
+    for name in VEHICLES:
+        names += [f"{name}_open_mesh", f"{name}_interior_mesh", f"{name}_glass_front_mesh"]
+        if vehicles[name]["rear_glass"]:
+            names.append(f"{name}_glass_rear_mesh")
+    scene = json.loads(json.dumps(scene))
+    scene["meshes"] += [{"name": name, "file": f"{mesh_file(name)}.fmesh"} for name in names]
+    for name, texture, vals in [("vehicle_interior", "vehicle_interior", (20.0, 0.2, 0.0)), ("vehicle_glass", "vehicle_interior", (90.0, 1.0, 0.6))]:
+        scene["materials"].append({"name": name, "shader": "Lit", "texture": {"atlas": "City", "name": texture}, "uniforms": {"shininess": {"float": vals[0]}, "specularStrength": {"float": vals[1]}, "reflectivity": {"float": vals[2]}}})
+    (RES_DIR / "demo_026_city_benchmark_scene.json").write_text(json.dumps(scene, indent=2) + "\n", encoding="ascii")
 
 
 def main():
@@ -806,6 +869,10 @@ def main():
         "lamp_mesh": lamp_mesh(),
         "sky_dome_mesh": sky_dome(),
     })
+    # Demo 26's only: not in demo 15's scene file.
+    for name, mesh in {"seated_driver_mesh": seated_person(True), "seated_passenger_mesh": seated_person(False)}.items():
+        mesh.write(RES_DIR / f"{mesh_file(name)}.obj")
+        print(f"{name:24s} vertices={len(mesh.verts):7d} triangles={len(mesh.faces):7d}")
     for name, mesh in meshes.items():
         mesh.write(RES_DIR / f"{mesh_file(name)}.obj")
     make_scene_files(list(meshes.keys()) + [f"{name}_mesh" for name in VEHICLES])

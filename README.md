@@ -142,7 +142,7 @@ doesn't take.
 | 23   | Drive-in    | A drive-in cinema at night: two of the city's cars parked before a big screen that shows demo 0's turning room, live: the room's scene is drawn into a scene texture every frame. The screen lights the lot and the cars with the movie's average colour (the texture's smallest mipmap); the camera sways behind the cars |
 | 24   | Drive-in (spider) | The drive-in again, showing demo 19's walking spider with its shadow (the movie has its own shadow pass) on a canvas screen hanging from a beam and waving in the wind like demo 3's plates; its folds turn brighter or darker towards the projector |
 | 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
-| 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards changing colour every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back), and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
+| 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards changing colour every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -164,10 +164,11 @@ run's progress or results. Keys, or a long press on a touch screen for a menu wi
 
 | Key | What it does |
 | --- | ------------ |
-| `L` | Next load level: Light, Medium (demo 15's city), Heavy (2×2 tiles of it, about 9,000 nodes), Extreme (3×3, about 25,000) |
+| `L` | Next load level: Light, Medium (demo 15's city), Heavy (2×2 tiles of it, about 9,000 nodes; 13,500 with the interiors), Extreme (3×3, about 25,000; 36,000) |
 | `S` | Next shadow setting: off, 1024, 2048, 4096 (demo 15's) |
 | `C` | Culling on or off |
 | `X` | The extras on or off |
+| `I` | The vehicles' interiors on (the default) or off |
 | `M` | MSAA 1 or 4, from the next start of the app (the engine reads it once) |
 | `B` | Start a run, or stop the one going on |
 
@@ -182,6 +183,17 @@ the load times to the app's storage as `bench/<unix time>_<level>.json`
 [doc/android.md](doc/android.md#storage)). Measure release builds (`cargo run --release -- 26`).
 
 The load level and switches are kept in `state.json` with the demo shown last.
+
+**The vehicles' interiors.** With `I` on, each car is its body without the window faces, with
+children: its interior (a lining inside the body, the floor, dashboard, seats, steering wheel,
+...), seated people (a low-poly driver and passengers, about 1,000 triangles each: cars carry 1
+to 4, the bus 6 to 25, drivers included) and its glass (front and rear, drawn transparent, in one of five
+configurations picked at random per car). So a car is about 6 nodes instead of one, a third of
+them transparent and sorted every frame. The meshes and `city_vehicles.json` (where people sit)
+come from `tools/import_demo_015_city_vehicles.py` and `tools/vehicle_interiors.py`, demo 26's
+scene file from `tools/generate_demo_015_city_assets.py`; demo 15 keeps its own vehicles. With
+`I` off the cars are demo 15's, so a run compares with runs made before the interiors (reports
+say `interiors` and `riders`). Plan: [doc/todo/car-interiors-plan.md](doc/todo/car-interiors-plan.md).
 
 ### Android
 

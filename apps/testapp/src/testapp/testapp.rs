@@ -658,6 +658,7 @@ mod tests {
 
     use super::super::demo_015_city::{CityAssetsDemo, CityOptions};
     use super::super::random::Random;
+    use feather::uniform::UniformValue;
 
     /// The assets the app gets at runtime: `resources/` plus the shaders, atlases and meshes
     /// built by `build.rs`.
@@ -1779,17 +1780,25 @@ mod tests {
         scene.build_missing_mesh_buffers().unwrap();
         scene.update_nodes();
         let items = scene.draw_items(None);
+        // The shelters' glass (the cars' is in `vehicle_glass`).
+        let car_glass = scene.find_material("vehicle_glass").unwrap();
         let glass = items
             .iter()
             .filter(|item| {
                 let node = scene.get_node(item.node).unwrap();
-                node.is_transparent() && node.uniforms().get("transparency").is_some()
+                node.is_transparent()
+                    && node.uniforms().get("transparency").is_some()
+                    && node.get_material() != Some(car_glass)
             })
             .count();
         assert_eq!(glass, 25 * 3);
+        // The cars have interiors, people inside and glass.
+        let (riders, _) = check_interiors(scene);
+        assert!(riders >= 144, "{riders}");
         assert!(scene.get_shadow_light().is_some());
         let settings = demo.settings().unwrap();
         assert_eq!(settings["level"], "medium");
+        assert_eq!(settings["interiors"], true);
         assert_eq!(settings["shadows"], "4096");
         assert_eq!(settings["start_run"], false);
 
@@ -1831,6 +1840,12 @@ mod tests {
         demo.on_key_pressed(KeyCode::KeyC).unwrap();
         assert!(demo.scene().nodes.iter().all(|node| !node.is_culled()));
         assert!(demo.take_actions().is_empty());
+        // The interiors ask for the demo again.
+        demo.on_key_pressed(KeyCode::KeyI).unwrap();
+        assert_eq!(demo.take_actions(), vec![DemoAction::Recreate]);
+        assert_eq!(demo.settings().unwrap()["interiors"], false);
+        demo.on_key_pressed(KeyCode::KeyI).unwrap();
+        demo.take_actions();
         // The level asks for the demo again.
         demo.on_key_pressed(KeyCode::KeyL).unwrap();
         assert_eq!(demo.take_actions(), vec![DemoAction::Recreate]);
@@ -1961,6 +1976,7 @@ mod tests {
             cars_per_tile_lane: 1.0,
             people_per_block: 0,
             recreate_cars: false,
+            interiors: false,
         };
         let mut demo =
             CityAssetsDemo::with_options(&SourceAssets, Random::from_seed(1), options).unwrap();
@@ -1994,6 +2010,132 @@ mod tests {
             let on_street = |c: f32| ((c + 250.0).rem_euclid(50.0) - 25.0).abs() > 20.0;
             assert!(on_street(p.x) || on_street(p.y), "{p:?}");
         }
+    }
+
+    /// The cars' nodes, sorted.
+    fn car_nodes(scene: &Scene) -> Vec<usize> {
+        let cars = scene.find_node("Cars").unwrap();
+        let mut nodes: Vec<usize> = scene
+            .get_node(cars)
+            .unwrap()
+            .get_children()
+            .iter()
+            .copied()
+            .collect();
+        nodes.sort();
+        nodes
+    }
+
+    /// Checks every car of a city with interiors; gives how many ride and the glass
+    /// configurations seen (by their transparency).
+    fn check_interiors(scene: &Scene) -> (usize, Vec<u32>) {
+        let interior = scene.find_material("vehicle_interior").unwrap();
+        let glass = scene.find_material("vehicle_glass").unwrap();
+        let person = scene.find_material("person").unwrap();
+        let open: Vec<usize> = [
+            "hatchback",
+            "sedan",
+            "suv",
+            "van",
+            "delivery",
+            "truck",
+            "pickup",
+            "bus",
+        ]
+        .iter()
+        .map(|name| scene.find_mesh(&format!("{name}_open_mesh")).unwrap())
+        .collect();
+        let mut riders = 0;
+        let mut configurations = Vec::new();
+        for car in car_nodes(scene) {
+            let node = scene.get_node(car).unwrap();
+            assert!(open.contains(&node.get_mesh().unwrap()));
+            let parts: Vec<_> = node
+                .get_children()
+                .iter()
+                .map(|&child| scene.get_node(child).unwrap())
+                .collect();
+            let with = |material: usize| {
+                parts
+                    .iter()
+                    .filter(move |part| part.get_material() == Some(material))
+            };
+            assert_eq!(with(interior).count(), 1);
+            let panes: Vec<_> = with(glass).collect();
+            assert!((1..=2).contains(&panes.len()));
+            for pane in panes {
+                assert!(pane.is_transparent() && !pane.casts_shadow());
+                match pane.uniforms().get("transparency") {
+                    Some(UniformValue::Float(t)) => {
+                        let t = (t * 100.0).round() as u32;
+                        if !configurations.contains(&t) {
+                            configurations.push(t);
+                        }
+                    }
+                    other => panic!("glass transparency {other:?}"),
+                }
+            }
+            let people = with(person).count();
+            assert!(people >= 1, "no driver");
+            riders += people;
+            assert_eq!(parts.len(), 1 + people + with(glass).count());
+        }
+        (riders, configurations)
+    }
+
+    #[test]
+    fn cars_with_interiors_have_an_interior_glass_and_riders() {
+        let options = CityOptions {
+            interiors: true,
+            people_per_block: 0,
+            ..CityOptions::default()
+        };
+        let mut demo =
+            CityAssetsDemo::with_options(&SourceAssets, Random::from_seed(1), options).unwrap();
+        let (riders, configurations) = check_interiors(demo.scene());
+        assert_eq!(demo.riders_count(), riders);
+        assert!(riders > 144, "{riders}");
+        // Glass in several configurations: 70, 60, 20 and 35 % see-through.
+        assert!(configurations.len() >= 3, "{configurations:?}");
+        // Without interiors a car is one node, with demo 15's mesh.
+        let mut plain = CityAssetsDemo::with_options(
+            &SourceAssets,
+            Random::from_seed(1),
+            CityOptions::default(),
+        )
+        .unwrap();
+        let scene = plain.scene();
+        let sedan = scene.find_mesh("sedan_mesh").unwrap();
+        assert!(car_nodes(scene).iter().all(|&car| scene
+            .get_node(car)
+            .unwrap()
+            .get_children()
+            .is_empty()));
+        assert!(car_nodes(scene)
+            .iter()
+            .any(|&car| scene.get_node(car).unwrap().get_mesh() == Some(sedan)));
+        assert_eq!(plain.riders_count(), 0);
+    }
+
+    #[test]
+    fn recreated_cars_with_interiors_keep_their_riders_counted() {
+        let options = CityOptions {
+            interiors: true,
+            recreate_cars: true,
+            people_per_block: 0,
+            ..CityOptions::default()
+        };
+        let mut demo =
+            CityAssetsDemo::with_options(&SourceAssets, Random::from_seed(1), options).unwrap();
+        let count = demo.scene().nodes.len();
+        for step in 0..=120 {
+            demo.update(step as f32 * 0.5).unwrap();
+        }
+        let (riders, _) = check_interiors(demo.scene());
+        assert_eq!(demo.riders_count(), riders);
+        // Old cars' parts are removed with them: about as many nodes as before.
+        let now = demo.scene().nodes.len() as f32;
+        assert!((now / count as f32 - 1.0).abs() < 0.2, "{count} -> {now}");
     }
 
     #[test]

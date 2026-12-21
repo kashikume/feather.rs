@@ -227,10 +227,14 @@ pub struct Report {
     pub shadow_map: Option<u32>,
     pub culling: bool,
     pub extras: bool,
+    /// Vehicles with see-through windows, an interior and riders.
+    pub interiors: bool,
     pub msaa: u32,
     pub nodes: usize,
     pub cars: usize,
     pub people: usize,
+    /// People riding in the cars, drivers included.
+    pub riders: usize,
     pub load: LoadTimes,
     pub views: Vec<ViewResult>,
     /// Every camera's frames together.

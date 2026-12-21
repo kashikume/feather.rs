@@ -2,8 +2,8 @@
 //! switch, extra scene parts that load other paths of the engine, and a repeatable run that
 //! measures each camera and writes a report. See `doc/todo/city-benchmark-plan.md`.
 //!
-//! Keys: `L` next load level, `S` next shadow setting, `C` culling, `X` extras, `M` MSAA (from
-//! the next start), `B` start or stop a run. On a touch screen a long press opens a menu with
+//! Keys: `L` next load level, `S` next shadow setting, `C` culling, `X` extras, `I` the
+//! vehicles' interiors, `M` MSAA (from the next start), `B` start or stop a run. On a touch screen a long press opens a menu with
 //! the same; a tap switches cameras, as in demo 15.
 
 mod bench;
@@ -69,8 +69,8 @@ impl Level {
         Level::ALL[(self as usize + 1) % Level::ALL.len()]
     }
 
-    /// The city of this level, with or without its extras.
-    fn city(self, extras: bool) -> CityOptions {
+    /// The city of this level, with or without its extras and the vehicles' interiors.
+    fn city(self, extras: bool, interiors: bool) -> CityOptions {
         let (tiles, cars_per_tile_lane, people_per_block) = match self {
             Level::Light => (1, 3.0, 2),
             Level::Medium => (1, 6.0, 5),
@@ -82,6 +82,7 @@ impl Level {
             cars_per_tile_lane,
             people_per_block,
             recreate_cars: extras,
+            interiors,
         }
     }
 }
@@ -138,6 +139,8 @@ pub struct Settings {
     pub shadows: Shadows,
     pub culling: bool,
     pub extras: bool,
+    /// Vehicles with see-through windows, an interior, drivers and passengers.
+    pub interiors: bool,
     /// Start a run as soon as the demo is created again (`B` recreates the demo, so that every
     /// run starts from the same state). Not kept past that.
     pub start_run: bool,
@@ -150,6 +153,7 @@ impl Default for Settings {
             shadows: Shadows::Map4096,
             culling: true,
             extras: true,
+            interiors: true,
             start_run: false,
         }
     }
@@ -219,7 +223,7 @@ impl CityBenchmarkDemo {
         let (mut city, scene_seconds) = CityAssetsDemo::with_options_timed(
             context.assets,
             &mut random,
-            settings.level.city(settings.extras),
+            settings.level.city(settings.extras, settings.interiors),
         )?;
         let extras = if settings.extras {
             let blocks = city.blocks();
@@ -277,11 +281,12 @@ impl CityBenchmarkDemo {
     /// The load and the switches, in one line.
     fn describe(&self) -> String {
         format!(
-            "{}, {}, culling {}, extras {}, MSAA {}",
+            "{}, {}, culling {}, extras {}, interiors {}, MSAA {}",
             self.settings.level.name(),
             self.settings.shadows.name(),
             on_off(self.settings.culling),
             on_off(self.settings.extras),
+            on_off(self.settings.interiors),
             self.msaa
         )
     }
@@ -292,7 +297,11 @@ impl CityBenchmarkDemo {
         let before = self.settings;
         change(&mut self.settings);
         let after = self.settings;
-        if after.level != before.level || after.extras != before.extras || after.start_run {
+        if after.level != before.level
+            || after.extras != before.extras
+            || after.interiors != before.interiors
+            || after.start_run
+        {
             self.actions.push(DemoAction::Recreate);
         }
         if after.shadows != before.shadows {
@@ -331,6 +340,7 @@ impl CityBenchmarkDemo {
             MenuItem::Shadows => self.change(|s| s.shadows = s.shadows.next()),
             MenuItem::Culling => self.change(|s| s.culling = !s.culling),
             MenuItem::Extras => self.change(|s| s.extras = !s.extras),
+            MenuItem::Interiors => self.change(|s| s.interiors = !s.interiors),
             MenuItem::Msaa => self.toggle_msaa(),
             MenuItem::Run => {
                 self.overlay.set_menu_open(false);
@@ -387,10 +397,12 @@ impl CityBenchmarkDemo {
             shadow_map: self.settings.shadows.map_size(),
             culling: self.settings.culling,
             extras: self.settings.extras,
+            interiors: self.settings.interiors,
             msaa: self.msaa,
             nodes: self.nodes,
             cars: self.city.car_count(),
             people: self.city.people_count(),
+            riders: self.city.riders_count(),
             load: self.load,
             views,
             total,
@@ -420,19 +432,21 @@ impl CityBenchmarkDemo {
         let options = self.city.options();
         let mut lines = vec![
             format!(
-                "{}: {}x{} tiles, {} cars, {} people, {} nodes",
+                "{}: {}x{} tiles, {} cars, {} people, {} riding, {} nodes",
                 s.level.name(),
                 options.tiles,
                 options.tiles,
                 self.city.car_count(),
                 self.city.people_count(),
+                self.city.riders_count(),
                 self.nodes
             ),
             format!(
-                "{}, culling {}, extras {}, {}",
+                "{}, culling {}, extras {}, interiors {}, {}",
                 s.shadows.name(),
                 on_off(s.culling),
                 on_off(s.extras),
+                on_off(s.interiors),
                 self.msaa_text()
             ),
             format!(
@@ -472,7 +486,8 @@ impl CityBenchmarkDemo {
         lines.push(if cfg!(target_os = "android") {
             "Hold: menu   Tap: next camera".to_string()
         } else {
-            "L load  S shadows  C culling  X extras  M MSAA  B run  Hold: menu".to_string()
+            "L load  S shadows  C culling  X extras  I interiors  M MSAA  B run  Hold: menu"
+                .to_string()
         });
         lines.truncate(overlay::LINES);
         self.overlay.set_lines(&lines);
@@ -490,6 +505,7 @@ impl CityBenchmarkDemo {
             ),
             format!("Culling: {}", on_off(s.culling)),
             format!("Extras: {}", on_off(s.extras)),
+            format!("Interiors: {}", on_off(s.interiors)),
             format!("MSAA: {}", self.msaa_samples_text()),
             run.to_string(),
             "Close".to_string(),
@@ -638,6 +654,7 @@ impl Demo for CityBenchmarkDemo {
             KeyCode::KeyS => self.change(|s| s.shadows = s.shadows.next()),
             KeyCode::KeyC => self.change(|s| s.culling = !s.culling),
             KeyCode::KeyX => self.change(|s| s.extras = !s.extras),
+            KeyCode::KeyI => self.change(|s| s.interiors = !s.interiors),
             KeyCode::KeyM => self.toggle_msaa(),
             KeyCode::KeyB => self.start_or_stop_run(),
             _ => {}
