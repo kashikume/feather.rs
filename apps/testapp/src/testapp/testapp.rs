@@ -116,6 +116,10 @@ pub trait Demo {
     }
     /// What the engine drew in the last frame (`FeatherApp::on_frame_stats`).
     fn on_frame_stats(&mut self, _stats: &FrameStats) {}
+    /// Whether the engine draws nodes of instanced shaders together (`FeatherApp::instancing`).
+    fn instancing(&self) -> bool {
+        true
+    }
 
     /// The demo's settings, kept by the app between runs and given back to the demo when it
     /// is created again (`DemoContext::settings`); `None` for demos without settings.
@@ -491,6 +495,10 @@ impl FeatherApp for TestApp {
 
     fn window_title(&self) -> Option<String> {
         Some(demo_window_title(self.demo_index))
+    }
+
+    fn instancing(&self) -> bool {
+        self.demo.instancing()
     }
 
     fn on_frame_stats(&mut self, stats: &FrameStats) {
@@ -2753,6 +2761,7 @@ mod tests {
         // the latest stats of each scene: two demo scenes, then the HUD's.
         let scene = |draws, nodes| SceneStats {
             draws,
+            draw_calls: draws,
             culled: 205,
             shadow_draws: 40,
             nodes,

@@ -287,3 +287,27 @@ Each step is its own commit, with tests:
     draws correctly, one node per draw call. Checked by converting demo 16's shader for a
     run (model and colour per instance, the instance block between two uniform blocks): the
     same picture, no validation messages; demo 26 unchanged.
+- **Step 4 done** (2026-12-21).
+  - Grouping happens while the draws are packed (`collect_scene_draws`): a node of an instanced
+    shader whose draw has the same scene, pipeline, textures, mesh range, push constants and
+    uniform block offsets as the last draw becomes another instance of it
+    (`GpuDraw::takes_instance_of`, `instance_count`, at most `MAX_INSTANCES_PER_DRAW`). Equal
+    block offsets mean equal bytes, because shared blocks (step 2) are packed once; a block of
+    the node's own makes it a draw of its own, so the picture is what it would be without
+    instancing. The instances are gathered per group and copied into the arena when it
+    closes (`InstanceGroup`, `pack_instance`).
+  - Opaque items are sorted by mesh range too (`sort_for_rendering`), so nodes with the same
+    mesh come together; transparent ones keep their back-to-front order and group only when
+    consecutive.
+  - The first split by a value outside the instance struct is logged once per shader at
+    `info`, naming the uniform (the node's own first, then inherited ones) or the push
+    constants.
+  - `SceneStats::draw_calls` counts the calls issued (`draws` still counts the nodes). The
+    HUD shows "N draws (K calls)" when they differ; demo 26's reports have `draw_calls` and
+    `tools/perf_note.py` shows it.
+  - The switch is `FeatherApp::instancing` (read every frame, on by default); the test app
+    passes it to the demo (`Demo::instancing`), and demo 26 binds it to N.
+  - Checked with demo 16's shader converted for a run: 12 nodes in 2 calls with each ball's
+    model and colour per instance, the same picture, no validation messages; with the colour
+    left in a uniform block the balls are drawn apart and the log names `color`. Demo 26 draws
+    as before (no instanced shader yet).

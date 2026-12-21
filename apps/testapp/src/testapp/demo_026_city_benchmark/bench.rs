@@ -21,8 +21,9 @@ pub struct Sample {
     pub collect: f32,
     /// The demo's own update (simulation, placing nodes), in seconds.
     pub update: f32,
-    /// The demo scene's draws, nodes culled and shadow draws.
+    /// The demo scene's draws (nodes drawn), draw calls, nodes culled and shadow draws.
     pub draws: usize,
+    pub draw_calls: usize,
     pub culled: usize,
     pub shadow_draws: usize,
     /// What the frame's command buffer bound (`FrameStats::binds`, all scenes).
@@ -163,6 +164,8 @@ pub struct ViewResult {
     pub update_ms: f32,
     /// Means per frame.
     pub draws: f32,
+    /// Draw calls issued for `draws` (`SceneStats::draw_calls`).
+    pub draw_calls: f32,
     pub culled: f32,
     pub shadow_draws: f32,
     /// Pipelines, other descriptor sets and mesh buffers bound per frame (means, all scenes).
@@ -229,6 +232,7 @@ impl ViewResult {
             collect_ms: mean(&|s| s.collect) * 1000.0,
             update_ms: mean(&|s| s.update) * 1000.0,
             draws: mean(&|s| s.draws as f32),
+            draw_calls: mean(&|s| s.draw_calls as f32),
             culled: mean(&|s| s.culled as f32),
             shadow_draws: mean(&|s| s.shadow_draws as f32),
             pipeline_binds: mean(&|s| s.binds.pipelines as f32),
@@ -360,6 +364,7 @@ mod tests {
             collect: 0.002,
             update: 0.001,
             draws,
+            draw_calls: draws / 2,
             culled: 10,
             shadow_draws: 5,
             binds: BindCounts {
@@ -388,6 +393,7 @@ mod tests {
         assert!((result.collect_ms - 2.0).abs() < 1e-4);
         assert!((result.update_ms - 1.0).abs() < 1e-4);
         assert_eq!(result.draws, 110.0);
+        assert_eq!(result.draw_calls, 55.0);
         assert_eq!(result.culled, 10.0);
         assert_eq!(result.set_binds, 20.0);
         assert_eq!(result.set_calls, 30.0);

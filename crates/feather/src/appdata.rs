@@ -92,6 +92,9 @@ pub struct SceneGpuState {
     pub failed_pipelines: HashSet<PipelineKey>,
     /// Uniform problems already logged, per shader handle, so each is logged once.
     pub reported_uniform_issues: HashSet<(usize, UniformIssue)>,
+    /// Instanced shaders (by handle) whose nodes were drawn apart because of values outside
+    /// the instance struct, already logged.
+    pub reported_instance_splits: HashSet<usize>,
     /// Mesh buffers on the GPU, by mesh buffer handle.
     pub gpu_mesh_buffers: HashMap<usize, GpuMeshBuffer>,
     /// Atlases on the GPU, by atlas handle.

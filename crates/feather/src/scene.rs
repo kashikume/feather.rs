@@ -96,9 +96,9 @@ pub fn sort_for_rendering(items: &mut [DrawItem], view: &Mat4) {
         if item.transparent {
             // Distance in front of the camera (it looks down -Z in view space), farthest first.
             let depth = -(view * item.model.w).z;
-            (1u8, !ordered_bits(depth) as usize, 0, 0)
+            (1u8, !ordered_bits(depth) as usize, 0, 0, 0)
         } else {
-            (0u8, item.shader, item.material, item.mesh_buffer)
+            (0u8, item.shader, item.material, item.mesh_buffer, item.first_index)
         }
     });
 }

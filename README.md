@@ -645,6 +645,10 @@ pub trait FeatherApp {
 
     /// Optional: where the engine keeps its pipeline cache between runs (see "Storage").
     fn storage(&self) -> Option<&dyn StorageProvider> { None }
+
+    /// Optional: whether nodes of instanced shaders are drawn together, as instances of one
+    /// draw call (on by default; read every frame).
+    fn instancing(&self) -> bool { true }
 }
 ```
 

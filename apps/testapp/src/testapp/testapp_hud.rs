@@ -279,8 +279,14 @@ impl TestHud {
                     let mut lines: Vec<(String, String)> = textures
                         .chain(scenes)
                         .map(|(name, s)| {
+                            // Draw calls, when instancing makes them fewer than the nodes drawn.
+                            let calls = if s.draw_calls < s.draws {
+                                format!(" ({} calls)", s.draw_calls)
+                            } else {
+                                String::new()
+                            };
                             let draws = format!(
-                                "{name}: {} draws  {} culled  {} shadow",
+                                "{name}: {} draws{calls}  {} culled  {} shadow",
                                 s.draws, s.culled, s.shadow_draws
                             );
                             let counts = format!(

@@ -60,6 +60,8 @@ use super::material::MAX_MATERIAL_TEXTURES;
 use super::math::Mat4;
 use super::object::Object;
 use super::physicaldevice::{pick_physical_device, DeviceFeatures};
+use super::node::Node;
+use super::shaderlayout::ShaderLayout;
 use super::pipelinecache::{create_pipeline_cache, save_pipeline_cache, CacheIdentity};
 use super::pipeline::{
     create_render_pass, DescriptorSets, PipelineKey, PipelineTarget, SamplerBindings, ShaderPipeline,
@@ -74,7 +76,8 @@ use super::syncobjects::create_sync_objects;
 use super::texture::Texture;
 use super::touch::{MouseCall, TouchAsMouse};
 use super::uniformdata::{
-    engine_uniforms, pack_draw, sampler_sources, SamplerSource, SharedBlocks, Sharing, UniformArena,
+    engine_uniforms, pack_draw, pack_instance, sampler_sources, InstanceGroup, SamplerSource,
+    SharedBlocks, Sharing, UniformArena,
     UniformValues,
 };
 use super::zoom::{WheelZoom, Zoom};
@@ -108,6 +111,50 @@ fn scene_in(app: &mut dyn FeatherApp, slot: SceneSlot) -> &mut Scene {
 }
 
 /// Every scene the app gives the engine: the texture scenes, then the window's scenes.
+/// What keeps `next` from being drawn as another instance of `last` (see
+/// `GpuDraw::differs_only_in_uniforms`), for the log: a member of the first uniform block that
+/// differs, preferably one `node` sets itself, or the push constants.
+fn split_reason(
+    layout: &ShaderLayout,
+    last: &GpuDraw,
+    next: &GpuDraw,
+    offset_index: usize,
+    node: &Node,
+) -> String {
+    let differing = last
+        .dynamic_offsets
+        .iter()
+        .zip(&next.dynamic_offsets)
+        .enumerate()
+        .find(|(i, (a, b))| *i != offset_index && a != b)
+        .map(|(i, _)| if i < offset_index { i } else { i - 1 });
+    let Some(block) = differing.and_then(|i| layout.uniform_blocks.get(i)) else {
+        return "the push constants".to_string();
+    };
+    // The node's own values are what usually differs; inherited ones differ only between
+    // nodes inheriting from different ancestors.
+    let set_by_node = block
+        .members
+        .iter()
+        .find(|m| node.uniforms().contains(m.name))
+        .or_else(|| {
+            block
+                .members
+                .iter()
+                .find(|m| node.inherited_uniforms().contains(m.name))
+        });
+    match set_by_node {
+        Some(member) => format!(
+            "`{}` (uniform block at set {}, binding {})",
+            member.name, block.set, block.binding
+        ),
+        None => format!(
+            "the uniform block at set {}, binding {}",
+            block.set, block.binding
+        ),
+    }
+}
+
 fn scene_slots(app: &dyn FeatherApp) -> Vec<SceneSlot> {
     (0..app.get_num_texture_scenes())
         .map(SceneSlot::Texture)
@@ -469,7 +516,7 @@ impl App {
                 &mut scene_stats,
                 &mut stats.timings,
             )?;
-            scene_stats.draws = frame.draws.len() - first_draw;
+            scene_stats.count_draws(&frame.draws[first_draw..]);
             pass.draws = first_draw..frame.draws.len();
             frame.texture_passes.push(pass);
             stats.texture_scenes.push(scene_stats);
@@ -495,7 +542,7 @@ impl App {
                 &mut scene_stats,
                 &mut stats.timings,
             )?;
-            scene_stats.draws = frame.draws.len() - first_draw;
+            scene_stats.count_draws(&frame.draws[first_draw..]);
             stats.scenes.push(scene_stats);
             if index > 0 {
                 if let Some(draw) = frame.draws.get_mut(first_draw) {
@@ -529,6 +576,7 @@ impl App {
         } = frame;
         let extent = target.extent;
         let data = &mut self.data;
+        let instancing = data.app.instancing();
         let scene = scene_in(&mut *data.app, slot);
         let scene_id = scene.get_id();
         stats.nodes = scene.nodes.len();
@@ -635,6 +683,15 @@ impl App {
         // Blocks that read only the frame's and the material's values, packed once for the
         // scene's draws.
         let mut shared = SharedBlocks::default();
+        // The instances of the last draw, while it is an instanced shader's.
+        let mut group: Option<InstanceGroup> = None;
+        let close = |group: &mut Option<InstanceGroup>,
+                     draws: &mut Vec<GpuDraw>,
+                     arena: &mut UniformArena| {
+            if let Some(g) = group.take() {
+                g.place(arena, &mut draws[g.draw].dynamic_offsets);
+            }
+        };
         for item in items {
             let key = PipelineKey {
                 shader: item.shader,
@@ -737,23 +794,9 @@ impl App {
                 inherited: node.inherited_uniforms(),
                 inherited_from: node.inherited_from(),
             };
-            let packed = pack_draw(
-                shader.get_layout(),
-                &values,
-                arena,
-                &mut issues,
-                Some(sharing),
-            );
-            for issue in issues.drain(..) {
-                if gpu.reported_uniform_issues.insert((item.shader, issue)) {
-                    log::warn!(
-                        "Shader {}: {issue}",
-                        shader.get_name().unwrap_or_else(|| item.shader.to_string())
-                    );
-                }
-            }
-
-            draws.push(GpuDraw {
+            let layout = shader.get_layout();
+            let packed = pack_draw(layout, &values, arena, &mut issues, Some(sharing));
+            let draw = GpuDraw {
                 scene: scene_id,
                 pipeline_key: key,
                 clear_depth: false,
@@ -769,8 +812,58 @@ impl App {
                 first_index: item.first_index,
                 index_count: item.index_count,
                 vertex_offset: item.vertex_offset,
-            });
+                instance_count: 1,
+            };
+
+            // Instanced shaders: a node that differs from the last draw only in its instance
+            // data is drawn as another instance of it.
+            match (&layout.instances, layout.instance_offset_index()) {
+                (Some(block), Some(offset_index)) => {
+                    let last = group.as_ref().map(|g| &draws[g.draw]);
+                    if instancing && last.is_some_and(|d| d.takes_instance_of(&draw, offset_index))
+                    {
+                        draws[group.as_ref().unwrap().draw].instance_count += 1;
+                    } else {
+                        if instancing
+                            && last.is_some_and(|d| d.differs_only_in_uniforms(&draw))
+                            && gpu.reported_instance_splits.insert(item.shader)
+                        {
+                            log::info!(
+                                "Shader {}: nodes with the same mesh and material are drawn \
+                                 apart, because {} differs between them. Values in the instance \
+                                 struct don't stop drawing them together.",
+                                shader.get_name().unwrap_or_else(|| item.shader.to_string()),
+                                split_reason(layout, last.unwrap(), &draw, offset_index, node)
+                            );
+                        }
+                        close(&mut group, draws, arena);
+                        group = Some(InstanceGroup {
+                            draw: draws.len(),
+                            offset_index,
+                            range: block.range() as usize,
+                            bytes: Vec::new(),
+                        });
+                        draws.push(draw);
+                    }
+                    let bytes = &mut group.as_mut().unwrap().bytes;
+                    pack_instance(layout, &values, bytes, &mut issues);
+                }
+                _ => {
+                    close(&mut group, draws, arena);
+                    draws.push(draw);
+                }
+            }
+
+            for issue in issues.drain(..) {
+                if gpu.reported_uniform_issues.insert((item.shader, issue)) {
+                    log::warn!(
+                        "Shader {}: {issue}",
+                        shader.get_name().unwrap_or_else(|| item.shader.to_string())
+                    );
+                }
+            }
         }
+        close(&mut group, draws, arena);
         Ok(())
     }
 

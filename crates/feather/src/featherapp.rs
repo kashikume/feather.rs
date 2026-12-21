@@ -133,6 +133,14 @@ pub trait FeatherApp {
         None
     }
 
+    /// Whether nodes of an instanced shader (one with an instance block, see `InstanceBlock`)
+    /// that differ only in their instance values are drawn together, as instances of one draw
+    /// call. Read every frame. On by default; turning it off draws every node with a call of
+    /// its own, for checking that the picture doesn't change and comparing timings.
+    fn instancing(&self) -> bool {
+        true
+    }
+
     /// How the engine renders: multisampling and sample-rate shading. Read once, when the
     /// engine starts.
     fn render_settings(&self) -> RenderSettings {
@@ -277,9 +285,11 @@ impl FrameStats {
 /// What the engine draws of one scene in a frame, and the scene's resources (`FrameStats`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SceneStats {
-    /// Draw calls in the main pass: the nodes drawn, one draw per node (the C++ engine's
-    /// `nodesRendered`).
+    /// Nodes drawn in the main pass (the C++ engine's `nodesRendered`).
     pub draws: usize,
+    /// Draw calls issued for them: fewer than `draws` when nodes of an instanced shader are
+    /// drawn together.
+    pub draw_calls: usize,
     /// Nodes left out of the main pass because their mesh is outside the camera's view
     /// (frustum culling, see `bounds`).
     pub culled: usize,
@@ -297,12 +307,19 @@ pub struct SceneStats {
 }
 
 impl SceneStats {
+    /// Counts the main pass's nodes and draw calls in `draws`, the scene's.
+    pub(crate) fn count_draws(&mut self, draws: &[crate::commandbuffers::GpuDraw]) {
+        self.draws = draws.iter().map(|d| d.instance_count as usize).sum();
+        self.draw_calls = draws.len();
+    }
+
     /// `stats` added together.
     pub fn sum<'a>(stats: impl IntoIterator<Item = &'a SceneStats>) -> SceneStats {
         stats
             .into_iter()
             .fold(SceneStats::default(), |a, b| SceneStats {
                 draws: a.draws + b.draws,
+                draw_calls: a.draw_calls + b.draw_calls,
                 culled: a.culled + b.culled,
                 shadow_draws: a.shadow_draws + b.shadow_draws,
                 nodes: a.nodes + b.nodes,

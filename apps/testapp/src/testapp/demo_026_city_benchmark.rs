@@ -204,6 +204,9 @@ pub struct CityBenchmarkDemo {
     /// MSAA samples in use, and for the next start.
     msaa: u32,
     next_msaa: u32,
+    /// Whether the engine draws nodes of instanced shaders together (`FeatherApp::instancing`);
+    /// N switches it, for comparing the picture and the timings.
+    instancing: bool,
     /// The demo's clock: seconds of animation, advanced by the wall clock (at most `MAX_STEP`
     /// a frame) outside runs, by `bench::STEP` a frame during one.
     clock: f32,
@@ -278,6 +281,7 @@ impl CityBenchmarkDemo {
             settings,
             msaa: context.msaa,
             next_msaa: context.next_msaa,
+            instancing: true,
             clock: 0.0,
             last_time: None,
             run: start_run.then(|| Run::new(View::ALL.len())),
@@ -508,13 +512,14 @@ impl CityBenchmarkDemo {
                 self.nodes
             ),
             format!(
-                "{}, culling {}, extras {}, interiors {}, rooms {}, {}",
+                "{}, culling {}, extras {}, interiors {}, rooms {}, {}, instancing {}",
                 s.shadows.name(),
                 on_off(s.culling),
                 on_off(s.extras),
                 on_off(s.interiors),
                 on_off(s.rooms),
-                self.msaa_text()
+                self.msaa_text(),
+                on_off(self.instancing)
             ),
             format!(
                 "Loaded in {:.2} s: scene {:.2}, build {:.2}",
@@ -560,7 +565,7 @@ impl CityBenchmarkDemo {
             "WASD move  Q/E down/up  Shift fast  Drag: look  Wheel: fly  F back  Hold: menu"
                 .to_string()
         } else {
-            "L load  S shadows  C culling  X extras  I interiors  W rooms  M MSAA  B run  Hold: menu"
+            "L load  S shadows  C culling  X extras  I interiors  W rooms  M MSAA  N instancing  B run"
                 .to_string()
         });
         lines.truncate(overlay::LINES);
@@ -718,12 +723,17 @@ impl Demo for CityBenchmarkDemo {
         self.city.on_resized(width, height)
     }
 
+    fn instancing(&self) -> bool {
+        self.instancing
+    }
+
     fn on_frame_stats(&mut self, stats: &FrameStats) {
         if let Some(scene) = stats.scenes.first() {
             self.nodes = scene.nodes;
             if let Some((_, sample)) = &mut self.pending {
                 sample.collect = stats.collect_time;
                 sample.draws = scene.draws;
+                sample.draw_calls = scene.draw_calls;
                 sample.culled = scene.culled;
                 sample.shadow_draws = scene.shadow_draws;
                 sample.binds = stats.binds;
@@ -748,6 +758,10 @@ impl Demo for CityBenchmarkDemo {
             KeyCode::KeyW => self.change(|s| s.rooms = !s.rooms),
             KeyCode::KeyM => self.toggle_msaa(),
             KeyCode::KeyB => self.start_or_stop_run(),
+            KeyCode::KeyN => {
+                self.instancing = !self.instancing;
+                self.update_overlay();
+            }
             _ => {}
         }
         Ok(())

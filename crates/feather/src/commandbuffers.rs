@@ -7,6 +7,7 @@ use super::appdata::AppData;
 use super::featherapp::BindCounts;
 use super::pipeline::{DescriptorSets, PipelineKey, SamplerBindings};
 use super::scenetexture::{record_texture_pass, TexturePass};
+use super::shaderlayout::MAX_INSTANCES_PER_DRAW;
 use super::shadowpass::{record_shadow_pass, ShadowPass};
 
 //================================================
@@ -38,6 +39,52 @@ pub struct GpuDraw {
     pub first_index: u32,
     pub index_count: u32,
     pub vertex_offset: i32,
+    /// How many nodes the draw draws: more than 1 for an instanced shader's nodes drawn
+    /// together, each with its entry in the instance data.
+    pub instance_count: u32,
+}
+
+impl GpuDraw {
+    /// Whether `next` draws the same as this draw but for its instance data, so that it can
+    /// be drawn as another instance of it: the same scene, pipeline, textures, uniform blocks
+    /// (offsets, so the same bytes), push constants and mesh, and room for one more instance.
+    /// Only the instance data's offset may differ: it isn't placed yet.
+    pub fn takes_instance_of(&self, next: &GpuDraw, offset_index: usize) -> bool {
+        let other_offsets = |d: &GpuDraw| {
+            d.dynamic_offsets
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != offset_index)
+                .map(|(_, o)| *o)
+                .collect::<Vec<_>>()
+        };
+        self.instance_count < MAX_INSTANCES_PER_DRAW
+            && self.scene == next.scene
+            && self.pipeline_key == next.pipeline_key
+            && !next.clear_depth
+            && self.textures == next.textures
+            && self.vertex_buffer == next.vertex_buffer
+            && self.index_buffer == next.index_buffer
+            && self.first_index == next.first_index
+            && self.index_count == next.index_count
+            && self.vertex_offset == next.vertex_offset
+            && self.push_constants == next.push_constants
+            && other_offsets(self) == other_offsets(next)
+    }
+
+    /// Whether `next` would be another instance of this draw if not for its uniform blocks or
+    /// push constants: values outside the instance struct that differ between the nodes.
+    pub fn differs_only_in_uniforms(&self, next: &GpuDraw) -> bool {
+        self.instance_count < MAX_INSTANCES_PER_DRAW
+            && self.scene == next.scene
+            && self.pipeline_key == next.pipeline_key
+            && self.textures == next.textures
+            && self.vertex_buffer == next.vertex_buffer
+            && self.index_buffer == next.index_buffer
+            && self.first_index == next.first_index
+            && self.index_count == next.index_count
+            && self.vertex_offset == next.vertex_offset
+    }
 }
 
 /// Allocates one command buffer per framebuffer. They are recorded every frame by
@@ -229,11 +276,78 @@ pub unsafe fn record_draws(
         device.cmd_draw_indexed(
             command_buffer,
             draw.index_count,
-            1,
+            draw.instance_count,
             draw.first_index,
             draw.vertex_offset,
             0,
         );
     }
     binds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline::PipelineKey;
+
+    fn draw() -> GpuDraw {
+        GpuDraw {
+            scene: 1,
+            pipeline_key: PipelineKey {
+                shader: 2,
+                transparent: false,
+            },
+            clear_depth: false,
+            textures: SamplerBindings::default(),
+            pipeline: vk::Pipeline::null(),
+            pipeline_layout: vk::PipelineLayout::null(),
+            descriptor_sets: DescriptorSets::default(),
+            // Camera, the instances (not placed yet), Lighting.
+            dynamic_offsets: vec![0, 0, 256],
+            push_constants: Vec::new(),
+            push_constant_stages: vk::ShaderStageFlags::empty(),
+            vertex_buffer: vk::Buffer::null(),
+            index_buffer: vk::Buffer::null(),
+            first_index: 30,
+            index_count: 36,
+            vertex_offset: 0,
+            instance_count: 1,
+        }
+    }
+
+    #[test]
+    fn draws_differing_only_in_instance_data_are_drawn_together() {
+        let first = draw();
+        assert!(first.takes_instance_of(&draw(), 1));
+        // The instance offset doesn't matter.
+        let placed = GpuDraw {
+            dynamic_offsets: vec![0, 512, 256],
+            ..draw()
+        };
+        assert!(placed.takes_instance_of(&draw(), 1));
+        // Anything else does.
+        let others = [
+            GpuDraw { first_index: 66, ..draw() },
+            GpuDraw { index_count: 6, ..draw() },
+            GpuDraw { vertex_offset: 4, ..draw() },
+            GpuDraw { scene: 2, ..draw() },
+            GpuDraw { pipeline_key: PipelineKey { shader: 2, transparent: true }, ..draw() },
+            GpuDraw { clear_depth: true, ..draw() },
+            GpuDraw { push_constants: vec![1, 2, 3, 4], ..draw() },
+            GpuDraw { dynamic_offsets: vec![0, 0, 512], ..draw() },
+        ];
+        for other in &others {
+            assert!(!first.takes_instance_of(other, 1));
+        }
+        // Only uniform blocks or push constants differing: a split worth telling about.
+        assert!(first.differs_only_in_uniforms(&others[6]));
+        assert!(first.differs_only_in_uniforms(&others[7]));
+        assert!(!first.differs_only_in_uniforms(&others[0]));
+        // At most MAX_INSTANCES_PER_DRAW instances.
+        let full = GpuDraw {
+            instance_count: MAX_INSTANCES_PER_DRAW,
+            ..draw()
+        };
+        assert!(!full.takes_instance_of(&draw(), 1));
+    }
 }

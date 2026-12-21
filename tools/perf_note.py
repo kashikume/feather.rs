@@ -193,12 +193,16 @@ def main():
           "descriptor sets than the draw before (another material's textures), and mesh buffers (vertex and index).")
         w("")
         calls = all("set_calls" in v for r in reports.values() for v in r["views"])
-        w("| Level | Camera | city draws | pipelines | descriptor sets |" + (" set binds issued |" if calls else "")
-          + " mesh buffers |")
-        w("| --- | --- | --- | --- | --- |" + (" --- |" if calls else "") + " --- |")
+        draw_calls = all("draw_calls" in v for r in reports.values() for v in r["views"])
+        w("| Level | Camera | city draws |" + (" draw calls |" if draw_calls else "")
+          + " pipelines | descriptor sets |" + (" set binds issued |" if calls else "") + " mesh buffers |")
+        w("| --- | --- | --- |" + (" --- |" if draw_calls else "") + " --- | --- |" + (" --- |" if calls else "")
+          + " --- |")
         for level, r in reports.items():
             for v in r["views"]:
-                w(f"| {level.capitalize()} | {v['view']} | {v['draws']:,.0f} | {fmt(v['pipeline_binds'])} | "
+                w(f"| {level.capitalize()} | {v['view']} | {v['draws']:,.0f} |"
+                  + (f" {v['draw_calls']:,.0f} |" if draw_calls else "")
+                  + f" {fmt(v['pipeline_binds'])} | "
                   f"{v['set_binds']:,.0f} |" + (f" {v['set_calls']:,.0f} |" if calls else "")
                   + f" {v['buffer_binds']:,.0f} |")
         w("")

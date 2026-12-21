@@ -162,7 +162,8 @@ impl UniformArena {
 #[derive(Debug, Default, PartialEq)]
 pub struct PackedDraw {
     /// Offset in the arena of each uniform block and of the instance data, in (set, binding)
-    /// order: the order Vulkan expects dynamic offsets in.
+    /// order: the order Vulkan expects dynamic offsets in. The instance data's offset is 0
+    /// until it is placed (`InstanceGroup`).
     pub dynamic_offsets: Vec<u32>,
     /// Bytes of the push constant block (empty if the shader has none).
     pub push_constants: Vec<u8>,
@@ -233,9 +234,9 @@ impl Sharing<'_> {
 }
 
 /// Packs the uniforms of one draw: every uniform block goes into `arena`, push constants into
-/// the result, and for an instanced shader one instance (the instance block's struct, filled
-/// like a uniform block) into `arena`. Samplers are not handled here. With `sharing`, a block
-/// that holds the same
+/// the result. The instance data of an instanced shader is packed by `pack_instance`; its
+/// dynamic offset is left 0. Samplers are not handled here. With `sharing`, a block that holds
+/// the same
 /// bytes for every draw of its shader and material (see `Sharing`) is packed only the first
 /// time and its offset reused afterwards; its issues are found that first time.
 pub fn pack_draw(
@@ -267,16 +268,8 @@ pub fn pack_draw(
             s.blocks.offsets.insert(key, offset as u32);
         }
     }
-    if let (Some(instances), Some(index)) = (&layout.instances, layout.instance_offset_index()) {
-        let stride = instances.stride as usize;
-        let offset = arena.alloc_instances(stride, instances.range() as usize);
-        fill_members(
-            arena.bytes_mut(offset, stride),
-            &instances.members,
-            values,
-            issues,
-        );
-        packed.dynamic_offsets.insert(index, offset as u32);
+    if let Some(index) = layout.instance_offset_index() {
+        packed.dynamic_offsets.insert(index, 0);
     }
     if let Some(push) = &layout.push_constants {
         packed.push_constants = vec![0; push.size as usize];
@@ -284,6 +277,46 @@ pub fn pack_draw(
     }
     unused_uniforms(layout, values.node, issues);
     packed
+}
+
+/// Appends one instance of an instanced shader (the instance block's struct, filled like a
+/// uniform block) to `instances`. Does nothing for a shader without an instance block.
+pub fn pack_instance(
+    layout: &ShaderLayout,
+    values: &UniformValues,
+    instances: &mut Vec<u8>,
+    issues: &mut Vec<UniformIssue>,
+) {
+    let Some(block) = &layout.instances else {
+        return;
+    };
+    let start = instances.len();
+    instances.resize(start + block.stride as usize, 0);
+    fill_members(&mut instances[start..], &block.members, values, issues);
+}
+
+/// The instances of one instanced draw being gathered: consecutive draws that differ only in
+/// their instance data become one draw (`GpuDraw::instance_count`).
+pub struct InstanceGroup {
+    /// The draw's index in the frame's draws.
+    pub draw: usize,
+    /// Where its instance data's offset goes in its dynamic offsets.
+    pub offset_index: usize,
+    /// Bytes its instance descriptor covers.
+    pub range: usize,
+    /// The instances so far, one after the other.
+    pub bytes: Vec<u8>,
+}
+
+impl InstanceGroup {
+    /// Copies the instances into `arena` and returns the dynamic offsets with their offset.
+    pub fn place(&self, arena: &mut UniformArena, dynamic_offsets: &mut [u32]) {
+        let offset = arena.alloc_instances(self.bytes.len(), self.range);
+        arena
+            .bytes_mut(offset, self.bytes.len())
+            .copy_from_slice(&self.bytes);
+        dynamic_offsets[self.offset_index] = offset as u32;
+    }
 }
 
 /// The values the engine provides for a draw, under the names the shader gave them (see
@@ -508,24 +541,37 @@ mod tests {
         };
 
         let first = pack(&mut arena, &mut shared);
-        // Camera at 0, Lighting at 256, the instance at 512.
-        assert_eq!(first.dynamic_offsets, [0, 512, 256]);
-        let instance = &arena.bytes()[512..512 + 80];
-        assert_eq!(&instance[..64], mat_bytes(translation(1.0)));
-        let floats: Vec<f32> = instance[64..80]
-            .chunks(4)
-            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
-            .collect();
-        assert_eq!(floats, [1.0, 0.5, 0.25, 0.75]);
+        // Camera at 0, Lighting at 256; the instance's offset (binding 1) is placed later.
+        assert_eq!(first.dynamic_offsets, [0, 0, 256]);
+        // With the model in the instance data, the blocks are shared.
+        let second = pack(&mut arena, &mut shared);
+        assert_eq!(second.dynamic_offsets, first.dynamic_offsets);
+        assert_eq!(shared.len(), 2);
+
+        // Two instances, one after the other, placed as one group.
+        let mut group = InstanceGroup {
+            draw: 0,
+            offset_index: layout.instance_offset_index().unwrap(),
+            range: layout.instances.as_ref().unwrap().range() as usize,
+            bytes: Vec::new(),
+        };
+        pack_instance(&layout, &values, &mut group.bytes, &mut issues);
+        pack_instance(&layout, &values, &mut group.bytes, &mut issues);
+        assert_eq!(group.bytes.len(), 160);
+        let mut offsets = first.dynamic_offsets.clone();
+        group.place(&mut arena, &mut offsets);
+        assert_eq!(offsets, [0, 512, 256]);
+        for instance in arena.bytes()[512..512 + 160].chunks(80) {
+            assert_eq!(&instance[..64], mat_bytes(translation(1.0)));
+            let floats: Vec<f32> = instance[64..80]
+                .chunks(4)
+                .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+                .collect();
+            assert_eq!(floats, [1.0, 0.5, 0.25, 0.75]);
+        }
         // The buffer must hold the instance descriptor's whole range.
         assert_eq!(arena.required_size(), 512 + 80 * 1024);
         assert!(arena.bytes().len() < arena.required_size());
-
-        // With the model in the instance data, the blocks are shared; each draw has its own
-        // instance.
-        let second = pack(&mut arena, &mut shared);
-        assert_eq!(second.dynamic_offsets, [0, 768, 256]);
-        assert_eq!(shared.len(), 2);
         assert_eq!(issues, []);
     }
 
