@@ -658,6 +658,7 @@ mod tests {
 
     use super::super::demo_015_city::{CityAssetsDemo, CityOptions};
     use super::super::random::Random;
+    use feather::node::Node;
     use feather::uniform::UniformValue;
 
     /// The assets the app gets at runtime: `resources/` plus the shaders, atlases and meshes
@@ -1780,8 +1781,9 @@ mod tests {
         scene.build_missing_mesh_buffers().unwrap();
         scene.update_nodes();
         let items = scene.draw_items(None);
-        // The shelters' glass (the cars' is in `vehicle_glass`).
+        // The shelters' glass (the cars' is in `vehicle_glass`, the shops' in `shop_glass`).
         let car_glass = scene.find_material("vehicle_glass").unwrap();
+        let shop_glass = scene.find_material("shop_glass").unwrap();
         let glass = items
             .iter()
             .filter(|item| {
@@ -1789,16 +1791,20 @@ mod tests {
                 node.is_transparent()
                     && node.uniforms().get("transparency").is_some()
                     && node.get_material() != Some(car_glass)
+                    && node.get_material() != Some(shop_glass)
             })
             .count();
         assert_eq!(glass, 25 * 3);
         // The cars have interiors, people inside and glass.
         let (riders, _) = check_interiors(scene);
         assert!(riders >= 144, "{riders}");
+        // The buildings have rooms and shops.
+        assert!(check_rooms(scene) > 0);
         assert!(scene.get_shadow_light().is_some());
         let settings = demo.settings().unwrap();
         assert_eq!(settings["level"], "medium");
         assert_eq!(settings["interiors"], true);
+        assert_eq!(settings["rooms"], true);
         assert_eq!(settings["shadows"], "4096");
         assert_eq!(settings["start_run"], false);
 
@@ -1845,6 +1851,12 @@ mod tests {
         assert_eq!(demo.take_actions(), vec![DemoAction::Recreate]);
         assert_eq!(demo.settings().unwrap()["interiors"], false);
         demo.on_key_pressed(KeyCode::KeyI).unwrap();
+        demo.take_actions();
+        // So do the rooms.
+        demo.on_key_pressed(KeyCode::KeyW).unwrap();
+        assert_eq!(demo.take_actions(), vec![DemoAction::Recreate]);
+        assert_eq!(demo.settings().unwrap()["rooms"], false);
+        demo.on_key_pressed(KeyCode::KeyW).unwrap();
         demo.take_actions();
         // The level asks for the demo again.
         demo.on_key_pressed(KeyCode::KeyL).unwrap();
@@ -1977,6 +1989,7 @@ mod tests {
             people_per_block: 0,
             recreate_cars: false,
             interiors: false,
+            rooms: false,
         };
         let mut demo =
             CityAssetsDemo::with_options(&SourceAssets, Random::from_seed(1), options).unwrap();
@@ -2081,6 +2094,90 @@ mod tests {
             assert_eq!(parts.len(), 1 + people + with(glass).count());
         }
         (riders, configurations)
+    }
+
+    /// Checks a city with rooms: every tile's facades without panes, its windows drawn by the
+    /// window shader, its shops (with their transparent glass) and shopkeepers. Gives the
+    /// shopkeepers.
+    fn check_rooms(scene: &Scene) -> usize {
+        let styles = ["glass", "brick", "concrete", "stone"];
+        let named = |name: &str| -> Vec<&Node> {
+            scene
+                .nodes
+                .iter()
+                .filter(|node| node.get_name().as_deref() == Some(name))
+                .collect()
+        };
+        let tiles = named("Shops").len();
+        assert!(tiles > 0);
+        for style in styles {
+            let open = scene.find_mesh(&format!("{style}_facade_open_mesh")).unwrap();
+            let facades = named(&format!("{style}_facade"));
+            assert_eq!(facades.len(), tiles);
+            assert!(facades.iter().all(|node| node.get_mesh() == Some(open)));
+            let windows = named(&format!("{style} windows"));
+            let material = scene.find_material(&format!("{style}_windows")).unwrap();
+            assert_eq!(windows.len(), tiles);
+            assert!(windows
+                .iter()
+                .all(|node| node.get_material() == Some(material) && node.casts_shadow()));
+        }
+        let glass = named("Shop glass");
+        assert_eq!(glass.len(), tiles);
+        assert!(glass.iter().all(|node| node.is_transparent()));
+        let person = scene.find_material("person").unwrap();
+        named("Shops")
+            .iter()
+            .map(|shops| {
+                shops
+                    .get_children()
+                    .iter()
+                    .filter(|&&child| scene.get_node(child).unwrap().get_material() == Some(person))
+                    .count()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn buildings_with_rooms_have_windows_shops_and_shopkeepers() {
+        let options = CityOptions {
+            tiles: 2,
+            cars_per_tile_lane: 1.0,
+            people_per_block: 0,
+            rooms: true,
+            ..CityOptions::default()
+        };
+        let mut demo =
+            CityAssetsDemo::with_options(&SourceAssets, Random::from_seed(1), options).unwrap();
+        let shopkeepers = check_rooms(demo.scene());
+        assert_eq!(demo.shopkeepers_count(), shopkeepers);
+        // Every tile has the same shops: 10 to 30 a tile.
+        assert_eq!(shopkeepers % 4, 0);
+        assert!((10..=30).contains(&(shopkeepers / 4)), "{shopkeepers}");
+        // The rest of the city is placed the same with rooms or without.
+        let options = CityOptions { rooms: false, ..options };
+        let mut plain =
+            CityAssetsDemo::with_options(&SourceAssets, Random::from_seed(1), options).unwrap();
+        assert_eq!(plain.shopkeepers_count(), 0);
+        assert!(plain.scene().find_node("Shops").is_none());
+        let facade = plain.scene().find_mesh("glass_facade_mesh").unwrap();
+        let places = |demo: &mut CityAssetsDemo| -> Vec<[f32; 2]> {
+            let scene = demo.scene();
+            car_nodes(scene)
+                .iter()
+                .map(|&car| {
+                    let p = scene.get_node(car).unwrap().get_transform().w;
+                    [p.x, p.y]
+                })
+                .collect()
+        };
+        assert_eq!(places(&mut demo), places(&mut plain));
+        let scene = plain.scene();
+        assert!(scene
+            .nodes
+            .iter()
+            .filter(|node| node.get_name().as_deref() == Some("glass_facade"))
+            .all(|node| node.get_mesh() == Some(facade)));
     }
 
     #[test]

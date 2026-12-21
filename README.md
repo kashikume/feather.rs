@@ -142,7 +142,7 @@ doesn't take.
 | 23   | Drive-in    | A drive-in cinema at night: two of the city's cars parked before a big screen that shows demo 0's turning room, live: the room's scene is drawn into a scene texture every frame. The screen lights the lot and the cars with the movie's average colour (the texture's smallest mipmap); the camera sways behind the cars |
 | 24   | Drive-in (spider) | The drive-in again, showing demo 19's walking spider with its shadow (the movie has its own shadow pass) on a canvas screen hanging from a beam and waving in the wind like demo 3's plates; its folds turn brighter or darker towards the projector |
 | 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
-| 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards changing colour every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
+| 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards changing colour every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -169,6 +169,7 @@ run's progress or results. Keys, or a long press on a touch screen for a menu wi
 | `C` | Culling on or off |
 | `X` | The extras on or off |
 | `I` | The vehicles' interiors on (the default) or off |
+| `W` | The rooms behind the buildings' windows, and the shops, on (the default) or off |
 | `M` | MSAA 1 or 4, from the next start of the app (the engine reads it once) |
 | `B` | Start a run, or stop the one going on |
 
@@ -194,6 +195,21 @@ come from `tools/import_demo_015_city_vehicles.py` and `tools/vehicle_interiors.
 scene file from `tools/generate_demo_015_city_assets.py`; demo 15 keeps its own vehicles. With
 `I` off the cars are demo 15's, so a run compares with runs made before the interiors (reports
 say `interiors` and `riders`). Plan: [doc/todo/car-interiors-plan.md](doc/todo/car-interiors-plan.md).
+
+**The buildings' rooms.** With `W` on, every window (about 20,000 a tile) shows a room behind it:
+the panes are meshes of their own, drawn by `demo_026_city_window_shader.frag`, which goes on
+with the view ray into a virtual room behind the pane (as wide as the bay, as high as the floor,
+4 m deep) and samples the face it meets (back wall, side walls, floor, ceiling, and the furniture
+halfway in) from `rooms.png` (*interior mapping*): no geometry and no nodes, only more work per
+pixel of window. A hash of the window's place picks its room (office, living room, bedroom,
+kitchen, stairwell, empty; a shop on the ground floor), colours, whether it is lit and whether
+blinds are down; past 160 m the rooms fade to an average colour and aren't traced. A few
+ground-floor windows along the Street camera's routes (about 22 a tile) are real shops instead:
+a room with shelves, goods, a counter and lights behind transparent glass, with a shopkeeper.
+`tools/building_interiors.py` makes the textures, the shops and `city_shops.json`;
+`tools/generate_demo_015_city_assets.py` the facades without panes and the panes alone (demo
+15's facades stay as they were). With `W` off the buildings are demo 15's (reports say `rooms`
+and `shopkeepers`). Plan: [doc/todo/building-interiors-plan.md](doc/todo/building-interiors-plan.md).
 
 ### Android
 

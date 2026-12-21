@@ -242,6 +242,46 @@
     {
       "name": "hatchback_glass_rear_mesh",
       "file": "city_hatchback_glass_rear.fmesh"
+    },
+    {
+      "name": "brick_facade_open_mesh",
+      "file": "city_brick_facade_open.fmesh"
+    },
+    {
+      "name": "brick_windows_mesh",
+      "file": "city_brick_windows.fmesh"
+    },
+    {
+      "name": "stone_facade_open_mesh",
+      "file": "city_stone_facade_open.fmesh"
+    },
+    {
+      "name": "stone_windows_mesh",
+      "file": "city_stone_windows.fmesh"
+    },
+    {
+      "name": "concrete_facade_open_mesh",
+      "file": "city_concrete_facade_open.fmesh"
+    },
+    {
+      "name": "concrete_windows_mesh",
+      "file": "city_concrete_windows.fmesh"
+    },
+    {
+      "name": "glass_facade_open_mesh",
+      "file": "city_glass_facade_open.fmesh"
+    },
+    {
+      "name": "glass_windows_mesh",
+      "file": "city_glass_windows.fmesh"
+    },
+    {
+      "name": "shops_mesh",
+      "file": "city_shops.fmesh"
+    },
+    {
+      "name": "shop_glass_mesh",
+      "file": "city_shop_glass.fmesh"
     }
   ],
   "shaders": [
@@ -271,6 +311,32 @@
       "model_uniform": "model",
       "view_uniform": "view",
       "projection_uniform": "proj"
+    },
+    {
+      "name": "Window",
+      "vertex": "demo_015_city_shader.vert.spv",
+      "fragment": "demo_026_city_window_shader.frag.spv",
+      "model_uniform": "model",
+      "view_uniform": "view",
+      "projection_uniform": "proj",
+      "texture_samplers": [
+        {
+          "sampler": "frameMap",
+          "umin": "frameUmin",
+          "umax": "frameUmax",
+          "vmin": "frameVmin",
+          "vmax": "frameVmax"
+        },
+        {
+          "sampler": "roomsMap",
+          "umin": "roomsUmin",
+          "umax": "roomsUmax",
+          "vmin": "roomsVmin",
+          "vmax": "roomsVmax"
+        }
+      ],
+      "shadow_matrix_uniform": "lightViewProj",
+      "shadow_map_sampler": "shadowMap"
     }
   ],
   "materials": [
@@ -636,6 +702,256 @@
         },
         "reflectivity": {
           "float": 0.6
+        }
+      }
+    },
+    {
+      "name": "brick_windows",
+      "shader": "Window",
+      "textures": [
+        {
+          "atlas": "City",
+          "name": "brick_window"
+        },
+        {
+          "atlas": "City",
+          "name": "rooms"
+        }
+      ],
+      "uniforms": {
+        "windowU0": {
+          "float": 0.23
+        },
+        "windowU1": {
+          "float": 0.77
+        },
+        "windowV0": {
+          "float": 0.15
+        },
+        "windowV1": {
+          "float": 0.76
+        },
+        "officeShare": {
+          "float": 0.15
+        },
+        "reflectivity": {
+          "float": 0.3
+        },
+        "shininess": {
+          "float": 90.0
+        },
+        "specularStrength": {
+          "float": 0.9
+        },
+        "roomDepth": {
+          "float": 4.0
+        },
+        "roomsFar": {
+          "float": 160.0
+        },
+        "roomAverage": {
+          "vec3": [
+            0.5315,
+            0.5214,
+            0.4885
+          ]
+        }
+      }
+    },
+    {
+      "name": "stone_windows",
+      "shader": "Window",
+      "textures": [
+        {
+          "atlas": "City",
+          "name": "stone_window"
+        },
+        {
+          "atlas": "City",
+          "name": "rooms"
+        }
+      ],
+      "uniforms": {
+        "windowU0": {
+          "float": 0.3
+        },
+        "windowU1": {
+          "float": 0.7
+        },
+        "windowV0": {
+          "float": 0.1
+        },
+        "windowV1": {
+          "float": 0.82
+        },
+        "officeShare": {
+          "float": 0.25
+        },
+        "reflectivity": {
+          "float": 0.3
+        },
+        "shininess": {
+          "float": 90.0
+        },
+        "specularStrength": {
+          "float": 0.9
+        },
+        "roomDepth": {
+          "float": 4.0
+        },
+        "roomsFar": {
+          "float": 160.0
+        },
+        "roomAverage": {
+          "vec3": [
+            0.5315,
+            0.5214,
+            0.4885
+          ]
+        }
+      }
+    },
+    {
+      "name": "concrete_windows",
+      "shader": "Window",
+      "textures": [
+        {
+          "atlas": "City",
+          "name": "concrete_window"
+        },
+        {
+          "atlas": "City",
+          "name": "rooms"
+        }
+      ],
+      "uniforms": {
+        "windowU0": {
+          "float": 0.0
+        },
+        "windowU1": {
+          "float": 1.0
+        },
+        "windowV0": {
+          "float": 0.18
+        },
+        "windowV1": {
+          "float": 0.67
+        },
+        "officeShare": {
+          "float": 0.6
+        },
+        "reflectivity": {
+          "float": 0.35
+        },
+        "shininess": {
+          "float": 90.0
+        },
+        "specularStrength": {
+          "float": 0.9
+        },
+        "roomDepth": {
+          "float": 4.0
+        },
+        "roomsFar": {
+          "float": 160.0
+        },
+        "roomAverage": {
+          "vec3": [
+            0.5315,
+            0.5214,
+            0.4885
+          ]
+        }
+      }
+    },
+    {
+      "name": "glass_windows",
+      "shader": "Window",
+      "textures": [
+        {
+          "atlas": "City",
+          "name": "glass_window"
+        },
+        {
+          "atlas": "City",
+          "name": "rooms"
+        }
+      ],
+      "uniforms": {
+        "windowU0": {
+          "float": 0.025
+        },
+        "windowU1": {
+          "float": 0.975
+        },
+        "windowV0": {
+          "float": 0.025
+        },
+        "windowV1": {
+          "float": 0.81
+        },
+        "officeShare": {
+          "float": 0.85
+        },
+        "reflectivity": {
+          "float": 0.55
+        },
+        "shininess": {
+          "float": 90.0
+        },
+        "specularStrength": {
+          "float": 0.9
+        },
+        "roomDepth": {
+          "float": 4.0
+        },
+        "roomsFar": {
+          "float": 160.0
+        },
+        "roomAverage": {
+          "vec3": [
+            0.5315,
+            0.5214,
+            0.4885
+          ]
+        }
+      }
+    },
+    {
+      "name": "shop",
+      "shader": "Lit",
+      "texture": {
+        "atlas": "City",
+        "name": "shop"
+      },
+      "uniforms": {
+        "shininess": {
+          "float": 12.0
+        },
+        "specularStrength": {
+          "float": 0.1
+        },
+        "reflectivity": {
+          "float": 0.0
+        }
+      }
+    },
+    {
+      "name": "shop_glass",
+      "shader": "Lit",
+      "texture": {
+        "atlas": "City",
+        "name": "shop"
+      },
+      "uniforms": {
+        "shininess": {
+          "float": 90.0
+        },
+        "specularStrength": {
+          "float": 1.0
+        },
+        "reflectivity": {
+          "float": 0.5
         }
       }
     }

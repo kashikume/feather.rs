@@ -515,10 +515,36 @@ WINDOWS = {
 }
 
 
-def facade_wall(mesh, a, b, z0, z1, style):
+class Rooms:
+    """Demo 26's buildings (see `building_interiors.py`): the facades without their panes
+    (`open`), the panes alone (`windows`), per style; and the shops, in place of the panes
+    `shop` picks."""
+
+    def __init__(self, styles):
+        import building_interiors
+        self.open = {s: Mesh() for s in styles}
+        self.windows = {s: Mesh() for s in styles}
+        self.shops = building_interiors.ShopBuilder()
+        self.shop = None
+
+
+class Both:
+    """Quads into two meshes."""
+
+    def __init__(self, *meshes):
+        self.meshes = [m for m in meshes if m is not None]
+
+    def facing_quad(self, pts, uvs, outward):
+        for m in self.meshes:
+            m.facing_quad(pts, uvs, outward)
+
+
+def facade_wall(mesh, a, b, z0, z1, style, rooms: Rooms | None = None):
     """A wall from `a` to `b` (looking at it from outside, `a` on the left), `z0` to `z1` high:
     a bay and floor at a time, the wall around each window opening, and the window set back
-    into it: the pane (frame and glass from the texture) and the four reveals around it."""
+    into it: the pane (frame and glass from the texture) and the four reveals around it.
+    With `rooms`, also demo 26's meshes (the same, the panes apart)."""
+    walls = Both(mesh, rooms.open[style]) if rooms else mesh
     length = math.sqrt((b.x - a.x) ** 2 + (b.y - a.y) ** 2)
     bays = max(1, round(length / BAY))
     floors = max(1, round((z1 - z0) / FLOOR))
@@ -544,11 +570,12 @@ def facade_wall(mesh, a, b, z0, z1, style):
             def uv(u, h):
                 return (i + u, floors - j - h)
 
-            def rect(ua, ub, ha, hb, offset, facing):
+            def rect(ua, ub, ha, hb, offset, facing, into=None):
+                into = into or walls
                 if ub - ua < 1e-4 or hb - ha < 1e-4:
                     return
                 corners = [(ua, ha), (ub, ha), (ub, hb), (ua, hb)]
-                mesh.facing_quad([at(u, h, offset) for u, h in corners], [uv(u, h) for u, h in corners], facing)
+                into.facing_quad([at(u, h, offset) for u, h in corners], [uv(u, h) for u, h in corners], facing)
 
             # The wall around the opening.
             rect(0.0, 1.0, 0.0, h0, V(0, 0, 0), outward)
@@ -556,19 +583,26 @@ def facade_wall(mesh, a, b, z0, z1, style):
             rect(0.0, u0, h0, h1, V(0, 0, 0), outward)
             rect(u1, 1.0, h0, h1, V(0, 0, 0), outward)
             # The window, set back.
-            rect(u0, u1, h0, h1, back, outward)
+            rect(u0, u1, h0, h1, back, outward, mesh)
+            if rooms:
+                if rooms.shop and rooms.shop(origin + along * 0.5, outward, i, bays, j, z0):
+                    rooms.shops.add(origin, along, outward, FLOOR, [at(u, h, back) for u, h in [(u0, h0), (u1, h0), (u1, h1), (u0, h1)]])
+                else:
+                    # Texture coordinates kept inside the bay (concrete's window is as wide as
+                    # it), so the window shader finds the bay from them.
+                    rect(max(u0, 0.0005), min(u1, 0.9995), h0, h1, back, outward, rooms.windows[style])
             # The reveals: sill, head and jambs, facing into the opening.
             front = [at(u0, h0), at(u1, h0), at(u1, h1), at(u0, h1)]
             rear = [p + back for p in front]
             for k, facing in enumerate([up, side * -1, up * -1, side]):
                 q = [front[k], front[(k + 1) % 4], rear[(k + 1) % 4], rear[k]]
-                mesh.facing_quad(q, reveal_uv, facing)
+                walls.facing_quad(q, reveal_uv, facing)
 
 
-def building(mesh, mn, mx, style):
+def building(mesh, mn, mx, style, rooms=None):
     pts = [V(mn.x, mn.y, 0), V(mx.x, mn.y, 0), V(mx.x, mx.y, 0), V(mn.x, mx.y, 0)]
     for a, b in zip(pts, pts[1:] + pts[:1]):
-        facade_wall(mesh, a, b, mn.z, mx.z, style)
+        facade_wall(mesh, a, b, mn.z, mx.z, style, rooms)
 
 
 def block_centre(i):
@@ -622,7 +656,27 @@ def traffic_light(signals, metal, base, facing):
         signals.box(head, V(0.15, -0.14, z + 0.11), V(0.36, 0.14, z + 0.14), SIGNAL["HOUSING"])
 
 
-def make_city_meshes():
+# Demo 26's shops: on the ground floor, facing the streets the Street camera drives along (in
+# a tile's coordinates: 75 m from the middle with one tile, 25 m with more), not at a corner.
+SHOP_STREETS = (25.0, 75.0)
+SHOP_SHARE = 0.05
+
+
+def shop_picker():
+    random = Random(4321)
+
+    def shop(centre, outward, i, bays, j, z0):
+        if z0 > CURB + 0.01 or j != 0 or i == 0 or i == bays - 1:
+            return False
+        p = centre + outward * (SIDEWALK + ROAD_HALF)
+        line, along = (p.x, p.y) if abs(outward.x) > 0.5 else (p.y, p.x)
+        if min(abs(abs(line) - s) for s in SHOP_STREETS) > 0.5 or abs(along) > 75.0:
+            return False
+        return random.next() < SHOP_SHARE
+    return shop
+
+
+def make_city_meshes(rooms: Rooms | None = None):
     styles = ["glass", "brick", "concrete", "stone"]
     facades = {s: Mesh() for s in styles}
     roofs = Mesh(); roads = Mesh(); intersections = Mesh(); crosswalks = Mesh()
@@ -662,12 +716,12 @@ def make_city_meshes():
                         style = styles[int(random.next() * len(styles)) % len(styles)]
                         floors = max(3, round(3 + random.next() * (tallest - 3)))
                         mn, mx = V(x0, y0, CURB), V(x0 + w, y0 + d, CURB + floors * FLOOR)
-                        building(facades[style], mn, mx, style)
+                        building(facades[style], mn, mx, style, rooms)
                         roofs.top((mn.x, mn.y), (mx.x, mx.y), mx.z, 8)
                         if floors >= 8 and w >= 12 and d >= 12 and random.next() < 0.5:
                             more = round(2 + random.next() * 6)
                             tmn, tmx = V(mn.x + BAY, mn.y + BAY, mx.z), V(mx.x - BAY, mx.y - BAY, mx.z + more * FLOOR)
-                            building(facades[style], tmn, tmx, style)
+                            building(facades[style], tmn, tmx, style, rooms)
                             roofs.top((tmn.x, tmn.y), (tmx.x, tmx.y), tmx.z, 8)
                         y0 += d
                     x0 += w
@@ -795,11 +849,13 @@ def sky_dome():
     return m
 
 
-def make_scene_files(mesh_names):
+def make_scene_files(mesh_names, demo_026):
     stems = ["glass_facade", "brick_facade", "concrete_facade", "stone_facade", "roof", "road", "intersection", "crosswalk", "sidewalk", "concrete", "grass", "bark", "leaves", "metal", "signal", "vehicles", "person"]
-    # The atlas also holds demo 26's vehicle interiors (made by import_demo_015_city_vehicles.py).
+    # The atlas also holds demo 26's vehicle interiors (made by import_demo_015_city_vehicles.py),
+    # its window frames, rooms and shops.
+    demo_026_stems = ["vehicle_interior"] + [f"{style}_window" for style in WINDOWS] + ["rooms", "shop"]
     with open(ATLAS_DIR / "demo_015_city_atlas.atlist", "w", encoding="ascii", newline="\n") as f:
-        f.write("\n".join(f"images/city/{s}.png" for s in stems + ["vehicle_interior"]) + "\n")
+        f.write("\n".join(f"images/city/{s}.png" for s in stems + demo_026_stems) + "\n")
     mats = []
     for s in stems:
         if s == "glass_facade":
@@ -838,10 +894,10 @@ def make_scene_files(mesh_names):
         ]},
     }
     (RES_DIR / "demo_015_city_scene.json").write_text(json.dumps(scene, indent=2) + "\n", encoding="ascii")
-    make_benchmark_scene_file(scene)
+    make_benchmark_scene_file(scene, demo_026)
 
 
-def make_benchmark_scene_file(scene):
+def make_benchmark_scene_file(scene, demo_026):
     """Demo 26's scene: demo 15's, plus the vehicles with see-through windows and an interior
     (`import_demo_015_city_vehicles.py` writes them and `city_vehicles.json`), the seated
     people, and their materials: `vehicle_interior` (the seats tinted per car) and
@@ -856,13 +912,70 @@ def make_benchmark_scene_file(scene):
     scene["meshes"] += [{"name": name, "file": f"{mesh_file(name)}.fmesh"} for name in names]
     for name, texture, vals in [("vehicle_interior", "vehicle_interior", (20.0, 0.2, 0.0)), ("vehicle_glass", "vehicle_interior", (90.0, 1.0, 0.6))]:
         scene["materials"].append({"name": name, "shader": "Lit", "texture": {"atlas": "City", "name": texture}, "uniforms": {"shininess": {"float": vals[0]}, "specularStrength": {"float": vals[1]}, "reflectivity": {"float": vals[2]}}})
+    # The buildings' rooms (`building_interiors.py`): the facades without panes, the panes drawn
+    # by the window shader (frame and rooms textures; the style's window opening, how often its
+    # rooms are offices, its reflectivity), the shops and their glass.
+    scene["meshes"] += [{"name": name, "file": f"{mesh_file(name)}.fmesh"} for name in demo_026["meshes"]]
+    scene["shaders"].append({
+        "name": "Window", "vertex": "demo_015_city_shader.vert.spv", "fragment": "demo_026_city_window_shader.frag.spv",
+        "model_uniform": "model", "view_uniform": "view", "projection_uniform": "proj",
+        "texture_samplers": [
+            {"sampler": "frameMap", "umin": "frameUmin", "umax": "frameUmax", "vmin": "frameVmin", "vmax": "frameVmax"},
+            {"sampler": "roomsMap", "umin": "roomsUmin", "umax": "roomsUmax", "vmin": "roomsVmin", "vmax": "roomsVmax"},
+        ],
+        "shadow_matrix_uniform": "lightViewProj", "shadow_map_sampler": "shadowMap",
+    })
+    offices = {"glass": 0.85, "concrete": 0.6, "brick": 0.15, "stone": 0.25}
+    reflectivity = {"glass": 0.55, "concrete": 0.35, "brick": 0.3, "stone": 0.3}
+    for style, window in WINDOWS.items():
+        (u0, u1), (v0, v1) = window["u"], window["v"]
+        scene["materials"].append({
+            "name": f"{style}_windows", "shader": "Window",
+            "textures": [{"atlas": "City", "name": f"{style}_window"}, {"atlas": "City", "name": "rooms"}],
+            "uniforms": {
+                "windowU0": {"float": u0}, "windowU1": {"float": u1}, "windowV0": {"float": v0}, "windowV1": {"float": v1},
+                "officeShare": {"float": offices[style]}, "reflectivity": {"float": reflectivity[style]},
+                "shininess": {"float": 90.0}, "specularStrength": {"float": 0.9},
+                "roomDepth": {"float": 4.0}, "roomsFar": {"float": 160.0},
+                "roomAverage": {"vec3": [round(c, 4) for c in demo_026["room_average"]]},
+            },
+        })
+    for name, vals in [("shop", (12.0, 0.1, 0.0)), ("shop_glass", (90.0, 1.0, 0.5))]:
+        scene["materials"].append({"name": name, "shader": "Lit", "texture": {"atlas": "City", "name": "shop"}, "uniforms": {"shininess": {"float": vals[0]}, "specularStrength": {"float": vals[1]}, "reflectivity": {"float": vals[2]}}})
     (RES_DIR / "demo_026_city_benchmark_scene.json").write_text(json.dumps(scene, indent=2) + "\n", encoding="ascii")
+
+
+def make_rooms(rooms: Rooms) -> dict:
+    """Demo 26's buildings: writes the open facades, the windows, the shops and their files,
+    and the textures; gives what its scene file needs."""
+    import building_interiors as bi
+    for style, window in WINDOWS.items():
+        bi.make_window_texture(style, window, TEX_DIR / f"{style}_window.png")
+    averages = bi.make_rooms_texture(TEX_DIR / "rooms.png")
+    bi.make_shop_texture(TEX_DIR / "shop.png")
+    meshes = {}
+    for style in WINDOWS:
+        meshes[f"{style}_facade_open_mesh"] = rooms.open[style]
+        meshes[f"{style}_windows_mesh"] = rooms.windows[style]
+    meshes["shops_mesh"] = rooms.shops.rooms
+    meshes["shop_glass_mesh"] = rooms.shops.glass
+    for name, mesh in meshes.items():
+        mesh.write(RES_DIR / f"{mesh_file(name)}.obj")
+        print(f"{name:24s} vertices={len(mesh.verts):7d} triangles={len(mesh.faces):7d}")
+    bi.write_shops_file(RES_DIR / "city_shops.json", rooms.shops)
+    windows = sum(len(rooms.windows[s].faces) // 2 for s in WINDOWS)
+    print(f"windows per tile: {windows} ({', '.join(f'{s} {len(rooms.windows[s].faces) // 2}' for s in WINDOWS)}), shops: {len(rooms.shops.keepers)}")
+    average = [sum(a[k] for a in averages) / len(averages) for k in range(3)]
+    return {"meshes": list(meshes), "room_average": average}
 
 
 def main():
     RES_DIR.mkdir(parents=True, exist_ok=True)
     make_textures()
-    meshes = make_city_meshes()
+    rooms = Rooms(list(WINDOWS))
+    rooms.shop = shop_picker()
+    meshes = make_city_meshes(rooms)
+    demo_026 = make_rooms(rooms)
     meshes.update({
         "person_mesh": person_body(),
         "leg_mesh": leg_mesh(),
@@ -875,7 +988,7 @@ def main():
         print(f"{name:24s} vertices={len(mesh.verts):7d} triangles={len(mesh.faces):7d}")
     for name, mesh in meshes.items():
         mesh.write(RES_DIR / f"{mesh_file(name)}.obj")
-    make_scene_files(list(meshes.keys()) + [f"{name}_mesh" for name in VEHICLES])
+    make_scene_files(list(meshes.keys()) + [f"{name}_mesh" for name in VEHICLES], demo_026)
     total = 0
     for name, mesh in meshes.items():
         path = RES_DIR / f"{mesh_file(name)}.obj"

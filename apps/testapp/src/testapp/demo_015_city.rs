@@ -5,11 +5,12 @@
 //!
 //! `CityAssetsDemo::with_options` builds a bigger or busier city, for demo 26 (the city
 //! benchmark): the static city repeated in tiles, more cars and people, cars recreated as they
-//! come back, shadows and culling switched, and vehicles with see-through windows and an
-//! interior (`interiors`).
+//! come back, shadows and culling switched, vehicles with see-through windows and an
+//! interior (`interiors`), and rooms behind the buildings' windows (`rooms`).
 
 mod ground;
 mod interiors;
+mod rooms;
 mod traffic;
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -78,6 +79,9 @@ pub struct CityOptions {
     /// Vehicles with see-through windows, an interior, a driver and passengers (`interiors`),
     /// from demo 26's scene file instead of demo 15's.
     pub interiors: bool,
+    /// Rooms behind the buildings' windows (interior mapping) and a few real shops along the
+    /// Street camera's routes (`rooms`), from demo 26's scene file.
+    pub rooms: bool,
 }
 
 impl Default for CityOptions {
@@ -88,11 +92,13 @@ impl Default for CityOptions {
             people_per_block: 5,
             recreate_cars: false,
             interiors: false,
+            rooms: false,
         }
     }
 }
 
-/// The scene files: demo 15's, and demo 26's (demo 15's with the vehicles' interiors).
+/// The scene files: demo 15's, and demo 26's (demo 15's with the vehicles' interiors and the
+/// buildings' rooms).
 const SCENE_FILE: &str = "demo_015_city_scene.json";
 const INTERIORS_SCENE_FILE: &str = "demo_026_city_benchmark_scene.json";
 
@@ -208,6 +214,8 @@ pub struct CityAssetsDemo {
     /// The vehicles' interiors (`CityOptions::interiors`), and how many ride in each car.
     interiors: Option<interiors::CarInteriors>,
     car_riders: Vec<usize>,
+    /// The shopkeepers in the shops (`CityOptions::rooms`).
+    shopkeepers: usize,
     /// The cameras, in `View` order (named as the views in the scene file).
     cameras: [usize; View::ALL.len()],
     /// What the active camera shows.
@@ -299,16 +307,21 @@ impl CityAssetsDemo {
         options: CityOptions,
     ) -> Result<(Self, f32)> {
         let start = std::time::Instant::now();
-        let (scene, vehicles) = if options.interiors {
-            (
-                Scene::load(assets, INTERIORS_SCENE_FILE)?,
-                Some(interiors::load(assets)?),
-            )
+        let scene = if options.interiors || options.rooms {
+            Scene::load(assets, INTERIORS_SCENE_FILE)?
         } else {
-            (Scene::load(assets, SCENE_FILE)?, None)
+            Scene::load(assets, SCENE_FILE)?
+        };
+        let vehicles = match options.interiors {
+            true => Some(interiors::load(assets)?),
+            false => None,
+        };
+        let shops = match options.rooms {
+            true => Some(rooms::load(assets)?),
+            false => None,
         };
         let seconds = start.elapsed().as_secs_f32();
-        let mut demo = Self::build(scene, random, options, vehicles.as_ref())?;
+        let mut demo = Self::build(scene, random, options, vehicles.as_ref(), shops.as_ref())?;
         // New cars' paints (`CityOptions::recreate_cars`) from a generator of their own.
         demo.random = Random::from_seed((random.next() * u32::MAX as f32) as u32);
         Ok((demo, seconds))
@@ -320,6 +333,7 @@ impl CityAssetsDemo {
         random: &mut Random,
         options: CityOptions,
         vehicles: Option<&interiors::VehiclesData>,
+        shops: Option<&rooms::ShopsData>,
     ) -> Result<Self> {
         let tiles = options.tiles.max(1);
         let options = CityOptions { tiles, ..options };
@@ -400,14 +414,23 @@ impl CityAssetsDemo {
                 tile_nodes.push(node);
             }
         }
+        // The shopkeepers' shirts and heights from a generator of their own, so the rest of the
+        // city is placed the same with rooms or without.
+        let mut shop_random = Random::from_seed(77);
+        let mut shopkeepers = 0;
         for &tile in &tile_nodes {
             for (name, tint) in facade_tints {
                 let node = scene.create_node(Some(name.to_string()), tile)?;
-                scene.node_set_mesh(node, mesh(&scene, &format!("{name}_mesh"))?)?;
+                let facade = rooms::facade_mesh(name, shops.is_some());
+                scene.node_set_mesh(node, mesh(&scene, &facade)?)?;
                 scene.node_set_material(node, material(&scene, name)?)?;
                 let n = scene.get_node_mut(node).unwrap();
                 n.set_casts_shadow(true);
                 n.uniforms_mut().set("tint", tint);
+            }
+            if let Some(shops) = shops {
+                let styles: Vec<&str> = facade_tints.iter().map(|(name, _)| *name).collect();
+                shopkeepers += rooms::add_tile(&mut scene, tile, &styles, shops, &mut shop_random)?;
             }
             Self::add_static(&mut scene, tile, tiles == 1)?;
         }
@@ -463,6 +486,7 @@ impl CityAssetsDemo {
             car_kinds: Vec::new(),
             interiors,
             car_riders: Vec::new(),
+            shopkeepers,
             cameras,
             view: View::Street,
             chased: 0,
@@ -933,6 +957,11 @@ impl CityAssetsDemo {
     /// How many ride in the cars (drivers included); none without `CityOptions::interiors`.
     pub(super) fn riders_count(&self) -> usize {
         self.car_riders.iter().sum()
+    }
+
+    /// How many shopkeepers stand in the shops; none without `CityOptions::rooms`.
+    pub(super) fn shopkeepers_count(&self) -> usize {
+        self.shopkeepers
     }
 
     /// Draws shadows into a map of `size` texels square, or no shadows.

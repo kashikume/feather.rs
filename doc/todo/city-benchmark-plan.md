@@ -24,7 +24,8 @@ Steps 1–6 and 8 are done; see the README's *The city benchmark* for how to use
 
 Later (2026-12-21): the vehicles' interiors (`I`, on by default, see
 [car-interiors-plan.md](car-interiors-plan.md)). With them on, Medium is no longer demo 15's city
-and the numbers below aren't comparable; turn them off to compare.
+and the numbers below aren't comparable; turn them off to compare. Likewise the buildings' rooms (`W`, on
+by default, see [building-interiors-plan.md](building-interiors-plan.md)).
 
 What changed from the plan:
 
