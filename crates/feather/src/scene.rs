@@ -83,7 +83,9 @@ impl Culling {
 /// Puts draw items in the order to draw them:
 /// 1. opaque items, grouped by shader so the renderer switches pipelines as little as possible,
 ///    within a shader by material (descriptor sets) and within a material by mesh buffer
-///    (vertex and index buffers);
+///    (vertex and index buffers); for shaders `instanced` says draw nodes together, also by
+///    mesh, so nodes with the same mesh come one after the other (other shaders' nodes keep
+///    their order within a mesh buffer: visiting them in mesh order costs cache misses);
 /// 2. transparent items, from the farthest to the nearest, so each is blended over everything
 ///    behind it.
 ///
@@ -91,14 +93,23 @@ impl Culling {
 /// node's origin. Every item's key is computed once (one matrix product per transparent item,
 /// not per comparison); the sort is stable, so items with the same key (at the same place)
 /// keep their order.
-pub fn sort_for_rendering(items: &mut [DrawItem], view: &Mat4) {
+pub fn sort_for_rendering(
+    items: &mut [DrawItem],
+    view: &Mat4,
+    instanced: impl Fn(usize) -> bool,
+) {
     items.sort_by_cached_key(|item| {
         if item.transparent {
             // Distance in front of the camera (it looks down -Z in view space), farthest first.
             let depth = -(view * item.model.w).z;
             (1u8, !ordered_bits(depth) as usize, 0, 0, 0)
         } else {
-            (0u8, item.shader, item.material, item.mesh_buffer, item.first_index)
+            let mesh = if instanced(item.shader) {
+                item.first_index
+            } else {
+                0
+            };
+            (0u8, item.shader, item.material, item.mesh_buffer, mesh)
         }
     });
 }
@@ -2193,6 +2204,20 @@ mod tests {
     }
 
     #[test]
+    fn instanced_shaders_items_are_sorted_by_mesh() {
+        let view = <Mat4 as cgmath::SquareMatrix>::identity();
+        let at = |node, shader, first_index| DrawItem {
+            first_index,
+            ..item_at(node, shader, false, 0.0)
+        };
+        let mut items = vec![at(0, 1, 6), at(1, 1, 0), at(2, 1, 6), at(3, 2, 6), at(4, 2, 0)];
+        // Shader 1 is instanced: its nodes by mesh; shader 2's keep their order.
+        sort_for_rendering(&mut items, &view, |shader| shader == 1);
+        let nodes: Vec<usize> = items.iter().map(|i| i.node).collect();
+        assert_eq!(nodes, [1, 0, 2, 3, 4]);
+    }
+
+    #[test]
     fn opaque_items_come_first_grouped_by_shader() {
         let view = <Mat4 as cgmath::SquareMatrix>::identity();
         let mut items = vec![
@@ -2202,7 +2227,7 @@ mod tests {
             item_at(3, 2, false, 0.0),
             item_at(4, 0, false, 0.0),
         ];
-        sort_for_rendering(&mut items, &view);
+        sort_for_rendering(&mut items, &view, |_| false);
         let order: Vec<usize> = items.iter().map(|i| i.node).collect();
         // Shader 0, then 1, then 2 (in their original order), then the transparent item.
         assert_eq!(order, [4, 2, 0, 3, 1]);
@@ -2224,7 +2249,7 @@ mod tests {
             item(4, 1, 1),
             item(5, 2, 0),
         ];
-        sort_for_rendering(&mut items, &view);
+        sort_for_rendering(&mut items, &view, |_| false);
         let order: Vec<usize> = items.iter().map(|i| i.node).collect();
         assert_eq!(order, [3, 1, 4, 0, 5, 2]);
     }
@@ -2252,7 +2277,7 @@ mod tests {
             item_at(3, 0, true, 5.0),
             item_at(4, 3, true, -3.0), // behind the camera: nearest
         ];
-        sort_for_rendering(&mut items, &view);
+        sort_for_rendering(&mut items, &view, |_| false);
         let order: Vec<usize> = items.iter().map(|i| i.node).collect();
         assert_eq!(order, [2, 1, 3, 0, 4]);
     }

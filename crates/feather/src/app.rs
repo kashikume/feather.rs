@@ -682,7 +682,12 @@ impl App {
         // transparent ones, back to front.
         let mut items: Vec<_> = items.into_iter().filter(|item| item.in_view).collect();
         let started = Instant::now();
-        sort_for_rendering(&mut items, &view);
+        sort_for_rendering(&mut items, &view, |shader| {
+            instancing
+                && scene
+                    .get_shader(shader)
+                    .is_some_and(|s| s.get_layout().instances.is_some())
+        });
         timings.sort += started.elapsed().as_secs_f32();
 
         draws.reserve(items.len());
