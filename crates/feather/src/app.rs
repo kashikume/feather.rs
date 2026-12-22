@@ -175,6 +175,9 @@ pub struct App {
     device: Device,
     frame: usize,
     pub resized: bool,
+    /// The swapchain couldn't be replaced because the surface had no area: `render` draws
+    /// nothing until it can (`recreate_swapchain`).
+    swapchain_outdated: bool,
     start: Instant,
     /// The queue families the device was created with, for the surface it was created for.
     queue_families: QueueFamilyIndices,
@@ -292,6 +295,7 @@ impl App {
             device,
             frame: 0,
             resized: false,
+            swapchain_outdated: false,
             start: Instant::now(),
             queue_families,
             suspended: false,
@@ -345,6 +349,7 @@ impl App {
         self.create_swapchain_objects(window, true)?;
         self.suspended = false;
         self.resized = false;
+        self.swapchain_outdated = false;
         let size = window.inner_size();
         if size.width > 0 && size.height > 0 {
             if let Err(e) = self.data.app.on_resized(size.width, size.height) {
@@ -1168,6 +1173,12 @@ impl App {
 
     /// Renders a frame for our Vulkan app.
     pub unsafe fn render(&mut self, window: &Window) -> Result<()> {
+        if self.swapchain_outdated {
+            self.recreate_swapchain(window)?;
+            if self.swapchain_outdated {
+                return Ok(());
+            }
+        }
         let mut timings = FrameTimings {
             present: self.last_present,
             ..FrameTimings::default()
@@ -1286,8 +1297,22 @@ impl App {
         Ok(())
     }
 
-    /// Recreates the swapchain for our Vulkan app.
+    /// Recreates the swapchain for our Vulkan app. While the surface has no area, there can't be
+    /// one: the old one stays, unused (`swapchain_outdated`), and a later frame replaces it. (A
+    /// window being minimized: a frame may be drawn before winit's `Resized` stops the drawing.)
     unsafe fn recreate_swapchain(&mut self, window: &Window) -> Result<()> {
+        let extent = self
+            .instance
+            .get_physical_device_surface_capabilities_khr(
+                self.data.physical_device,
+                self.data.surface,
+            )?
+            .current_extent;
+        if extent.width == 0 || extent.height == 0 {
+            self.swapchain_outdated = true;
+            return Ok(());
+        }
+        self.swapchain_outdated = false;
         self.device.device_wait_idle()?;
         self.destroy_swapchain();
         self.create_swapchain_objects(window, false)
