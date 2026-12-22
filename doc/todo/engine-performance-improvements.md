@@ -162,9 +162,13 @@ The aim is a general engine that is easy to use, not a fast demo: changes that h
 application with no work on its side come first, and demo 26 is one measurement among others.
 All of these need nothing from applications.
 
-1. Item 1, the hierarchy traversal: done. Next, find what *sync* waits for (14 ms at Extreme on
-   Windows, 22 on the phone); most likely `device_wait_idle` when mesh buffers are removed,
-   item 1 of [text-performance-improvements.md](text-performance-improvements.md).
+1. Item 1, the hierarchy traversal: done. What *sync* waits for since then is
+   measured too: the GPU, when texts change (item 1 of
+   [text-performance-improvements.md](text-performance-improvements.md), with the numbers).
+   Removing that wait gives at most 8 % at Heavy and 1 % at Extreme, because **on Windows the GPU
+   now sets the frame rate** at Extreme from every camera but Crossroads. So first measure
+   the GPU's time per pass (the engine has no GPU timers): less CPU work, item 2 included, raises
+   the frame rate only where the CPU is the limit. The phone wasn't checked for this.
 2. Item 2, packing per node, starting with a split of *pack* so the next change is measured,
    not guessed. It is now the engine's largest part of the frame at Heavy and Extreme.
 3. Items 3 and 4, small and local, each measured before and after with the timing split.

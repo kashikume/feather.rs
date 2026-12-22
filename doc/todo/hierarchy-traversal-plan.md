@@ -225,5 +225,6 @@ Each step is its own commit, with tests:
   about 0.57 → 0.05 ms for 2,000 glyph nodes, `set_text` about 0.1 ms slower.
   [Galaxy S25](../perf/2026-12-22_1127_451d5e5.md), both builds in one session: *prepare* 81–89 % lower at every level
   (Extreme 59.3 → 6.3 ms); fps Extreme +31 %, Heavy +7 % (one run each), Light and Medium no
-  measurable gain. *Sync* grows there too. Left open: what *sync* waits for, and why `set_text`
-  is slower.
+  measurable gain. *Sync* grows there too. What *sync* waits for
+  was measured after (text-performance-improvements.md, item 1). Left open: why `set_text` is
+  slower.

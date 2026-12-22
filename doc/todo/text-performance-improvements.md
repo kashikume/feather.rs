@@ -20,6 +20,21 @@ existing waits.
 command buffer submitted before the frame's draws, with the staging buffers freed through the
 same deferred queue, so nothing waits.
 
+**Measured in demo 26** (2026-12-22, Windows, release, temporary timers): nearly all of *sync*
+(15 ms a frame at Extreme, 8 at Heavy) is this: about three quarters `device_wait_idle` when a
+changed text's old buffer is removed, a quarter the `queue_wait_idle` that ends every upload
+(`end_single_time_commands`). It comes from the benchmark's own panel, whose text changes in
+half the frames or more. With that text frozen (the most a fix could give there):
+
+| | fps | *sync*, ms | *wait*, ms |
+| --- | --- | --- | --- |
+| Heavy | 34.8 → 37.5 | 8.1 → 0.1 | 4.7 → 10.3 |
+| Extreme | 14.6 → 14.8 | 15.2 → 0.1 | 4.7 → 19.1 |
+
+So a fix helps where the CPU and the GPU are close (Heavy's Street, Crossroads and Chase: +10 to
+13 %), and any application whose texts change often; where the GPU sets the frame rate the same
+time is spent in *wait* instead.
+
 **Check**: a one-mesh text changing every frame should cost about what the text's layout costs
 (0.03 ms for 20 characters) instead of 3.9 ms of sync.
 
