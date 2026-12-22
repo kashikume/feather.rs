@@ -83,7 +83,10 @@ pub struct AppData {
     pub image_available_semaphores: Vec<vk::Semaphore>,
     pub render_finished_semaphores: Vec<vk::Semaphore>,
     pub in_flight_fences: Vec<vk::Fence>,
-    pub images_in_flight: Vec<vk::Fence>,
+    /// The number of the frame last drawn to each swapchain image: what belongs to the image
+    /// (command buffer, uniforms, queries) is in use until that frame is done
+    /// (`syncobjects::image_wait_slot`).
+    pub image_frames: Vec<Option<u64>>,
 }
 
 /// The GPU state of one rendered scene.

@@ -37,9 +37,6 @@ pub fn request_exit() {
     EXIT_REQUESTED.store(true, Ordering::SeqCst);
 }
 
-/// The maximum number of frames that can be processed concurrently.
-const MAX_FRAMES_IN_FLIGHT: usize = 2;
-
 /// Texture slots of a draw whose material is missing.
 const NO_TEXTURES: [Option<Texture>; MAX_MATERIAL_TEXTURES] = [None; MAX_MATERIAL_TEXTURES];
 
@@ -78,7 +75,7 @@ use super::shadowpass::{
 };
 use super::surface;
 use super::swapchain::Swapchain;
-use super::syncobjects::create_sync_objects;
+use super::syncobjects::{create_sync_objects, frame_slot, image_wait_slot};
 use super::texture::Texture;
 use super::touch::{MouseCall, TouchAsMouse};
 use super::uniformdata::{
@@ -196,7 +193,8 @@ pub struct App {
     instance: Instance,
     pub data: AppData,
     device: Device,
-    frame: usize,
+    /// The number of the frame being drawn, from 0.
+    frame: u64,
     pub resized: bool,
     /// The swapchain couldn't be replaced because the surface had no area: `render` draws
     /// nothing until it can (`recreate_swapchain`).
@@ -252,7 +250,7 @@ impl App {
             image_available_semaphores: Vec::new(),
             render_finished_semaphores: Vec::new(),
             in_flight_fences: Vec::new(),
-            images_in_flight: Vec::new(),
+            image_frames: Vec::new(),
         };
         let instance = create_instance(window, &entry, &mut data)?;
         data.surface = surface::create_surface(&instance, window)?;
@@ -1236,7 +1234,8 @@ impl App {
         self.sync_gpu_state()?;
         self.data.app.on_render()?;
         timings.sync = lap();
-        let in_flight_fence = self.data.in_flight_fences[self.frame];
+        let slot = frame_slot(self.frame);
+        let in_flight_fence = self.data.in_flight_fences[slot];
 
         self.device
             .wait_for_fences(&[in_flight_fence], true, u64::MAX)?;
@@ -1244,7 +1243,7 @@ impl App {
         let result = self.device.acquire_next_image_khr(
             self.data.swapchain.swapchain,
             u64::MAX,
-            self.data.image_available_semaphores[self.frame],
+            self.data.image_available_semaphores[slot],
             vk::Fence::null(),
         );
 
@@ -1254,13 +1253,12 @@ impl App {
             Err(e) => return Err(anyhow!(e)),
         };
 
-        let image_in_flight = self.data.images_in_flight[image_index];
-        if !image_in_flight.is_null() {
-            self.device
-                .wait_for_fences(&[image_in_flight], true, u64::MAX)?;
+        if let Some(slot) = image_wait_slot(self.data.image_frames[image_index], self.frame) {
+            let fence = self.data.in_flight_fences[slot];
+            self.device.wait_for_fences(&[fence], true, u64::MAX)?;
         }
 
-        self.data.images_in_flight[image_index] = in_flight_fence;
+        self.data.image_frames[image_index] = Some(self.frame);
         timings.wait = lap();
 
         // The last frame drawn to this image is done (its fence, above).
@@ -1297,10 +1295,10 @@ impl App {
         self.report_frame_stats(&stats);
         let present_started = Instant::now();
 
-        let wait_semaphores = &[self.data.image_available_semaphores[self.frame]];
+        let wait_semaphores = &[self.data.image_available_semaphores[slot]];
         let wait_stages = &[vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
         let command_buffers = &[self.data.command_buffers[image_index]];
-        let signal_semaphores = &[self.data.render_finished_semaphores[self.frame]];
+        let signal_semaphores = &[self.data.render_finished_semaphores[slot]];
         let submit_info = vk::SubmitInfo::builder()
             .wait_semaphores(wait_semaphores)
             .wait_dst_stage_mask(wait_stages)
@@ -1338,7 +1336,7 @@ impl App {
             return Err(anyhow!(e));
         }
 
-        self.frame = (self.frame + 1) % MAX_FRAMES_IN_FLIGHT;
+        self.frame += 1;
 
         Ok(())
     }
@@ -1397,10 +1395,8 @@ impl App {
         self.data
             .frame_uniforms
             .resize_with(self.data.swapchain.swapchain_images.len(), || None);
-        self.data.images_in_flight.resize(
-            self.data.swapchain.swapchain_images.len(),
-            vk::Fence::null(),
-        );
+        // The GPU was idle since the last swapchain.
+        self.data.image_frames = vec![None; self.data.swapchain.swapchain_images.len()];
         Ok(())
     }
 
