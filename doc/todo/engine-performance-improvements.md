@@ -167,7 +167,8 @@ All of these need nothing from applications.
    [text-performance-improvements.md](text-performance-improvements.md), with the numbers).
    Removing that wait gives at most 8 % at Heavy and 1 % at Extreme, because **on Windows the GPU
    now sets the frame rate** at Extreme from every camera but Crossroads. So first measure
-   the GPU's time per pass (the engine has no GPU timers): less CPU work, item 2 included, raises
+   the GPU's time per pass (the engine has no GPU timers; plan:
+   [gpu-timing-plan.md](gpu-timing-plan.md)): less CPU work, item 2 included, raises
    the frame rate only where the CPU is the limit. The phone wasn't checked for this.
 2. Item 2, packing per node, starting with a split of *pack* so the next change is measured,
    not guessed. It is now the engine's largest part of the frame at Heavy and Extreme.
