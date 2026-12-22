@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use anyhow::{anyhow, bail, Result};
@@ -7,7 +8,7 @@ use vulkanalia::loader::{LibloadingLoader, LIBRARY};
 use vulkanalia::prelude::v1_0::*;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Icon, Window, WindowAttributes, WindowId};
 
@@ -17,6 +18,8 @@ use vulkanalia::vk::KhrSwapchainExtension;
 
 /// Set by `request_exit`, checked by `App::run`'s loop.
 static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+/// Wakes `App::run`'s loop for `request_exit`: it sleeps while the window is minimized.
+static LOOP_PROXY: Mutex<Option<EventLoopProxy<()>>> = Mutex::new(None);
 
 /// A window icon (`WindowAttributes::with_window_icon`) from PNG data, e.g. built into the
 /// program with `include_bytes!`. Any PNG colour type and bit depth is accepted (see
@@ -35,6 +38,10 @@ pub fn window_icon_from_png(png: &[u8]) -> Result<Icon> {
 /// back handler; see the test app's `android.rs`).
 pub fn request_exit() {
     EXIT_REQUESTED.store(true, Ordering::SeqCst);
+    if let Some(proxy) = &*LOOP_PROXY.lock().unwrap() {
+        // Fails only when the loop has ended already.
+        let _ = proxy.send_event(());
+    }
 }
 
 /// Texture slots of a draw whose material is missing.
@@ -1563,6 +1570,9 @@ impl App {
     /// In debug builds, F9 suspends and resumes at once, to exercise on Windows what Android
     /// does when the app goes to the background and back.
     ///
+    /// While the window is minimized nothing is drawn or updated, and the loop sleeps until the
+    /// next event.
+    ///
     /// An error creating, resuming or drawing ends the loop and is returned. Errors from the
     /// app's input and resize handlers are logged.
     pub fn run(
@@ -1582,7 +1592,10 @@ impl App {
             wheel_zoom: WheelZoom::default(),
             error: None,
         };
-        event_loop.run_app(&mut runner)?;
+        *LOOP_PROXY.lock().unwrap() = Some(event_loop.create_proxy());
+        let result = event_loop.run_app(&mut runner);
+        *LOOP_PROXY.lock().unwrap() = None;
+        result?;
         match runner.error {
             Some(e) => Err(e),
             None => Ok(()),
@@ -1636,11 +1649,17 @@ impl ApplicationHandler for Runner {
         self.check(result, event_loop);
     }
 
-    // Request a redraw when all events were processed.
+    /// `request_exit` woke the loop. The exit has to be asked for here: asked for in
+    /// `about_to_wait`, winit on Windows would first wait for one more event, and while the
+    /// window is minimized none may come.
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, _: ()) {
+        self.exit_if_requested(event_loop);
+    }
+
+    // Request a redraw when all events were processed. Not while minimized: nothing would be
+    // drawn, and the loop would spin instead of waiting for the next event.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if EXIT_REQUESTED.swap(false, Ordering::SeqCst) {
-            log::info!("Exit requested.");
-            event_loop.exit();
+        if self.exit_if_requested(event_loop) {
             return;
         }
         // A wheel zoom ends once the wheel has been still for a while.
@@ -1648,7 +1667,7 @@ impl ApplicationHandler for Runner {
             let zoom = self.wheel_zoom.tick(Instant::now());
             send_zoom(engine.data.app.as_mut(), zoom);
         }
-        if let Some(window) = &self.window {
+        if let (Some(window), false) = (&self.window, self.minimized) {
             window.request_redraw();
         }
     }
@@ -1661,6 +1680,16 @@ impl ApplicationHandler for Runner {
 }
 
 impl Runner {
+    /// Ends the loop if `request_exit` was called; returns whether it was.
+    fn exit_if_requested(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        let requested = EXIT_REQUESTED.swap(false, Ordering::SeqCst);
+        if requested {
+            log::info!("Exit requested.");
+            event_loop.exit();
+        }
+        requested
+    }
+
     /// Ends the loop on the first error, keeping it for `App::run` to return.
     fn check(&mut self, result: Result<()>, event_loop: &ActiveEventLoop) {
         if let Err(e) = result {
@@ -1706,6 +1735,8 @@ impl Runner {
             WindowEvent::Resized(size) => {
                 if size.width == 0 || size.height == 0 {
                     self.minimized = true;
+                    // The loop sleeps now, so nothing would notice that the wheel is still.
+                    send_zoom(engine.data.app.as_mut(), self.wheel_zoom.end());
                 } else {
                     self.minimized = false;
                     engine.resized = true;

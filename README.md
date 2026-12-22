@@ -719,6 +719,9 @@ goes away when the app is in the background (`Suspended`) and comes back on `Res
 engine handles that, and the app keeps its scenes. In debug builds, F9 suspends and resumes at
 once, to try this on Windows.
 
+While the window is minimized (Windows) nothing is drawn and `on_update` isn't called: the loop
+sleeps until the next event, so the app uses no processor time.
+
 ### Drawing order and transparency
 
 A node marked transparent (`Node::set_transparent(true)`, or `"transparent": true` in a scene
