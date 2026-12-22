@@ -182,6 +182,11 @@ All of these need nothing from applications.
    - when a text changes, `device_wait_idle` in *sync* waited for the same frame: **done** (item 1
      of [text-performance-improvements.md](text-performance-improvements.md),
      [measured](../perf/2026-12-22_1531_5c76864.md)): Heavy +39 %, Extreme +36 % in demo 26 as it is.
+
+   Both together on the phone ([measured](../perf/2026-12-22_1644_5c76864.md)): about twice the
+   frames at Light, Medium (both now at the display's 60 fps) and Heavy (18 → 40 fps), Extreme
+   10.7 → 13.5. Found there: the display stays at 60 fps in a run though it can do 120, probably
+   because the engine doesn't ask for a rate; not checked.
 2. **Next**: item 2, packing per node, starting with a split of *pack* so the next change is measured,
    not guessed. It is now the engine's largest part of the frame at Heavy and Extreme.
 3. Items 3 and 4, small and local, each measured before and after with the timing split.

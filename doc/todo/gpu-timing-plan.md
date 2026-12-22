@@ -8,7 +8,9 @@ and any application may meet the same question: which pass is the time spent in?
 answer in `FrameStats`, for every application, with no work on its side.
 
 **Status**: all three steps are done on Windows (see *What step 1 found*, *What step 2 found* and
-*What step 3 found*), and so is the fix step 3 found. Left: the phone, for all of them.
+*What step 3 found*), and so is the fix step 3 found. On the phone the times are
+there and the fix works ([measured](../perf/2026-12-22_1644_5c76864.md)); where its GPU's time goes, part by part, isn't
+measured.
 
 ## What there is today
 
@@ -26,7 +28,7 @@ answer in `FrameStats`, for every application, with no work on its side.
 | | timestamps on the graphics queue | valid bits | period |
 | --- | --- | --- | --- |
 | Laptop (Adreno X1-85, native driver) | yes | 48 | 52.08 ns |
-| Galaxy S25 (Adreno 830) | not checked: no phone connected | | |
+| Galaxy S25 (Adreno 830) | yes (demo 26's reports have the times) | not read | not read |
 
 From `vulkaninfo`, 2026-12-22. A tick of 52 ns is far finer than needed. 48 bits wrap after about
 170 days, which the difference of two values has to survive.
