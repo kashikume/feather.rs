@@ -179,11 +179,28 @@ pub struct PackedDraw {
 /// that isn't found by its key is packed, then looked up by its bytes.
 #[derive(Debug, Default)]
 pub struct SharedBlocks {
-    offsets: FastMap<(usize, usize, usize, Option<usize>), u32>,
+    offsets: FastMap<BlockKey, u32>,
     /// By (shader, block index), then bytes.
     by_bytes: FastMap<(usize, usize), FastMap<Vec<u8>, u32>>,
     /// The bytes of the block being packed.
     scratch: Vec<u8>,
+    /// The blocks of the last draw packed.
+    last: LastBlocks,
+}
+
+/// What identifies a shared block: (shader, block index, material, the ancestor its inherited
+/// values come from, if it reads any).
+type BlockKey = (usize, usize, usize, Option<usize>);
+
+/// Where the last draw packed with `Sharing` found its uniform blocks, so that the next one can
+/// tell that its own are the same (`Sharing::repeats_last`).
+#[derive(Debug, Default)]
+struct LastBlocks {
+    shader: usize,
+    material: usize,
+    inherited_from: Option<usize>,
+    /// Each block's key and offset, if all of them are shared; else `None`.
+    blocks: Option<Vec<(BlockKey, u32)>>,
 }
 
 impl SharedBlocks {
@@ -225,7 +242,7 @@ pub struct Sharing<'a> {
 impl Sharing<'_> {
     /// The key under which a block with these members may be shared, or `None` if its bytes
     /// are this draw's own.
-    fn key(&self, block: usize, names: &NameSet) -> Option<(usize, usize, usize, Option<usize>)> {
+    fn key(&self, block: usize, names: &NameSet) -> Option<BlockKey> {
         let own = self.per_node.iter().any(|&n| names.contains(n))
             || self.own.iter().any(|u| names.contains(u.name));
         if own {
@@ -238,6 +255,40 @@ impl Sharing<'_> {
             self.material,
             inherits.then_some(self.inherited_from).flatten(),
         ))
+    }
+
+    /// Whether `pack_draw` would give this draw the uniform blocks (the offsets) it gave the last
+    /// one, and there is nothing else for it to pack: then the draw needs only its instance data.
+    /// `false` when that isn't known without packing. Most nodes of a scene follow one with the
+    /// same shader and material, and this is much cheaper than `pack_draw`.
+    pub fn repeats_last(&mut self, layout: &ShaderLayout) -> bool {
+        let last = &self.blocks.last;
+        let Some(blocks) = &last.blocks else {
+            return false;
+        };
+        if layout.push_constants.is_some()
+            || last.shader != self.shader
+            || last.material != self.material
+        {
+            return false;
+        }
+        // The same values are inherited, and no block reads a `per_node` one (the last draw's
+        // were shared): only the node's own values could make a difference.
+        if last.inherited_from == self.inherited_from {
+            return !self
+                .own
+                .iter()
+                .any(|u| layout.block_names.iter().any(|names| names.contains(u.name)));
+        }
+        for (index, (last_key, offset)) in blocks.iter().enumerate() {
+            let Some(key) = self.key(index, &layout.block_names[index]) else {
+                return false;
+            };
+            if key != *last_key && self.blocks.offsets.get(&key) != Some(offset) {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -256,11 +307,18 @@ pub fn pack_draw(
     mut sharing: Option<Sharing>,
 ) -> PackedDraw {
     let mut packed = PackedDraw::default();
+    // The storage of the last draw's blocks, for this one's.
+    let mut found = sharing
+        .as_mut()
+        .map(|s| s.blocks.last.blocks.take().unwrap_or_default())
+        .unwrap_or_default();
+    found.clear();
     for (index, block) in layout.uniform_blocks.iter().enumerate() {
         let shared_key = sharing.as_ref().and_then(|s| s.key(index, &layout.block_names[index]));
         if let (Some(key), Some(s)) = (shared_key, &sharing) {
             if let Some(&offset) = s.blocks.offsets.get(&key) {
                 packed.dynamic_offsets.push(offset);
+                found.push((key, offset));
                 continue;
             }
         }
@@ -296,7 +354,16 @@ pub fn pack_draw(
         packed.dynamic_offsets.push(offset as u32);
         if let (Some(key), Some(s)) = (shared_key, &mut sharing) {
             s.blocks.offsets.insert(key, offset as u32);
+            found.push((key, offset as u32));
         }
+    }
+    if let Some(s) = &mut sharing {
+        s.blocks.last = LastBlocks {
+            shader: s.shader,
+            material: s.material,
+            inherited_from: s.inherited_from,
+            blocks: (found.len() == layout.uniform_blocks.len()).then_some(found),
+        };
     }
     if let Some(index) = layout.instance_offset_index() {
         packed.dynamic_offsets.insert(index, 0);
@@ -385,6 +452,20 @@ pub fn engine_uniforms(
             .map(|(name, v)| (name, UniformValue::Float(v)))
         });
     matrices.chain(rects).collect()
+}
+
+/// Changes the model matrix in `engine`, the values `engine_uniforms` made for `names`: the only
+/// one that differs between nodes with the same shader and material.
+pub fn set_model(
+    engine: &mut [(UniformName, UniformValue)],
+    names: &ShaderUniformIds,
+    model: Mat4,
+) {
+    if let Some(name) = names.model {
+        // The first one (`engine_uniforms`).
+        debug_assert_eq!(engine[0].0, name);
+        engine[0].1 = UniformValue::Mat4(model);
+    }
 }
 
 /// What a sampler of a shader samples.
@@ -651,6 +732,107 @@ mod tests {
         // Other lighting: a block of its own.
         assert_eq!(pack(&mut arena, &mut shared, &other, 7), [0, 0, 512]);
         assert_eq!(pack(&mut arena, &mut shared, &lit, 8), [0, 0, 256]);
+    }
+
+    /// Whenever a draw is said to repeat the last one, packing it gives the same offsets, adds
+    /// nothing to the arena and has no issues of its own; and the usual cases are recognized.
+    #[test]
+    fn draws_repeating_the_last_one_have_its_blocks() {
+        use crate::shader::tests::{INSTANCED_FRAG, INSTANCED_VERT};
+        let layout = ShaderLayout::reflect(INSTANCED_VERT, INSTANCED_FRAG).unwrap();
+        let engine = named([
+            ("model", UniformValue::Mat4(translation(1.0))),
+            ("view", UniformValue::Mat4(translation(2.0))),
+            ("proj", UniformValue::Mat4(translation(3.0))),
+        ]);
+        let model = [UniformName::new("model")];
+        let list = |name: &str, x: f32| {
+            let mut uniforms = Uniforms::new();
+            uniforms.set(name, Vec4::new(x, 0.0, 0.0, 0.0));
+            uniforms
+        };
+        let none = Uniforms::new();
+        // `tint` is in no block; `sunDirection` is in Lighting.
+        let (lit, lit_other) = (list("sunDirection", 1.0), list("sunDirection", 2.0));
+        let tint = list("tint", 1.0);
+        // By ancestor: what is inherited from it.
+        let inherited = [&none, &lit, &lit, &lit_other, &tint, &tint];
+        let own = [&none, &tint, &lit, &lit_other];
+
+        let mut arena = UniformArena::new(256);
+        let mut shared = SharedBlocks::default();
+        let mut run = |material: usize, own: &Uniforms, ancestor: usize| {
+            let mut sharing = Sharing {
+                blocks: &mut shared,
+                shader: 3,
+                material,
+                per_node: &model,
+                own,
+                inherited: inherited[ancestor],
+                inherited_from: (ancestor > 0).then_some(ancestor),
+            };
+            let repeats = sharing.repeats_last(&layout);
+            let mut node = inherited[ancestor].clone();
+            own.iter().for_each(|u| {
+                node.set(u.name, u.value);
+            });
+            let values = UniformValues {
+                engine: &engine,
+                node: &node,
+            };
+            let before = arena.bytes().len();
+            let offsets =
+                pack_draw(&layout, &values, &mut arena, &mut Vec::new(), Some(sharing))
+                    .dynamic_offsets;
+            (repeats, offsets, arena.bytes().len() == before)
+        };
+
+        assert!(!run(1, &none, 1).0, "nothing packed yet");
+        assert!(run(1, &none, 1).0, "the same");
+        assert!(run(1, &tint, 1).0, "an own value outside the blocks");
+        assert!(!run(1, &lit, 1).0, "an own value in a block");
+        assert!(!run(1, &none, 1).0, "after a draw with blocks of its own");
+        assert!(!run(2, &none, 1).0, "another material");
+        run(1, &none, 2);
+        run(1, &none, 1);
+        assert!(run(1, &none, 2).0, "the same values from another ancestor, seen before");
+        run(1, &none, 4);
+        assert!(run(1, &none, 5).0, "ancestors with nothing for the blocks");
+
+        // Every order of materials, own values and ancestors that a simple generator finds.
+        let mut last = run(1, &none, 1).1;
+        let (mut seed, mut repeated) = (1u32, 0);
+        for _ in 0..5000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let pick = |shift: u32, n: usize| (seed >> shift) as usize % n;
+            let own = own[if pick(8, 4) == 0 { pick(12, 4) } else { 0 }];
+            let (repeats, offsets, nothing_added) = run(1 + pick(28, 8) / 7, own, pick(20, 6));
+            if repeats {
+                repeated += 1;
+                assert_eq!(offsets, last);
+                assert!(nothing_added);
+            }
+            last = offsets;
+        }
+        assert!(repeated > 500, "{repeated}");
+    }
+
+    #[test]
+    fn set_model_gives_what_engine_uniforms_would() {
+        let shader_names = |model: Option<&str>| {
+            ShaderUniformNames {
+                model: model.map(Into::into),
+                ..basic_names()
+            }
+            .ids()
+        };
+        let (a, b) = (translation(1.0), translation(2.0));
+        for names in [shader_names(Some("model")), shader_names(None)] {
+            let uniforms = |model| engine_uniforms(&names, model, a, a, a, &[None; MAX_MATERIAL_TEXTURES]);
+            let mut changed = uniforms(a);
+            set_model(&mut changed, &names, b);
+            assert_eq!(changed, uniforms(b));
+        }
     }
 
     #[test]

@@ -60,7 +60,8 @@ use super::meshuploads::MeshUploads;
 use super::object::Object;
 use super::physicaldevice::{pick_physical_device, DeviceFeatures};
 use super::node::Node;
-use super::shaderlayout::ShaderLayout;
+use super::shader::Shader;
+use super::shaderlayout::{ShaderLayout, MAX_INSTANCES_PER_DRAW};
 use super::pipelinecache::{create_pipeline_cache, save_pipeline_cache, CacheIdentity};
 use super::pipeline::{
     create_render_pass, DescriptorSets, PipelineKey, PipelineTarget, SamplerBindings, ShaderPipeline,
@@ -81,10 +82,11 @@ use super::syncobjects::{create_sync_objects, frame_slot, image_wait_slot};
 use super::texture::Texture;
 use super::touch::{MouseCall, TouchAsMouse};
 use super::uniformdata::{
-    engine_uniforms, pack_draw, pack_instance, sampler_sources, InstanceGroup, SamplerSource,
-    SharedBlocks, Sharing, UniformArena,
-    UniformValues,
+    engine_uniforms, pack_draw, pack_instance, sampler_sources, set_model, unused_uniforms,
+    InstanceGroup, SamplerSource, SharedBlocks, Sharing, UniformArena, UniformValues,
 };
+use super::uniform::UniformValue;
+use super::uniformname::UniformName;
 use super::zoom::{WheelZoom, Zoom};
 use cgmath::SquareMatrix;
 
@@ -105,6 +107,22 @@ struct FrameDraws {
 enum SceneSlot {
     Window(usize),
     Texture(usize),
+}
+
+/// What `App::collect_scene_draws` keeps from one item to the next: nodes are sorted, so most
+/// have the shader and the material, often also the mesh, of the one before.
+struct LastItem<'a> {
+    key: PipelineKey,
+    material: usize,
+    shader: &'a Shader,
+    pipeline: vk::Pipeline,
+    pipeline_layout: vk::PipelineLayout,
+    push_constant_stages: vk::ShaderStageFlags,
+    textures: SamplerBindings,
+    /// The engine's values; the model matrix is the last node's (`set_model`).
+    engine: Vec<(UniformName, UniformValue)>,
+    /// The mesh last drawn with them: mesh buffer, first index, index count, vertex offset.
+    mesh: Option<(usize, u32, u32, i32)>,
 }
 
 /// Makes the GPU timer for the swapchain's images (`AppData::gpu_timer`), if the graphics queue,
@@ -772,100 +790,110 @@ impl App {
                 g.place(arena, &mut draws[g.draw].dynamic_offsets);
             }
         };
+        // The last item's shader and material, and what they gave.
+        let mut last: Option<LastItem> = None;
         for item in items {
             let key = PipelineKey {
                 shader: item.shader,
                 transparent: item.transparent,
             };
-            if gpu.failed_pipelines.contains(&key) {
-                continue;
-            }
-            let shader = scene.get_shader(item.shader).unwrap();
-            if !gpu.shader_pipelines.contains_key(&key) {
-                let started = Instant::now();
-                match ShaderPipeline::create(&self.device, target, shader, key.transparent) {
-                    Ok(pipeline) => {
-                        log::debug!(
-                            "Pipeline created in {:.1} ms: shader {}{}",
-                            started.elapsed().as_secs_f32() * 1000.0,
-                            shader.get_name().unwrap_or_else(|| item.shader.to_string()),
-                            if key.transparent { " (transparent)" } else { "" }
-                        );
-                        gpu.shader_pipelines.insert(key, pipeline);
-                    }
-                    Err(e) => {
-                        log::error!(
-                            "Cannot draw with shader {}{}: {e:#}",
-                            shader.get_name().unwrap_or_else(|| item.shader.to_string()),
-                            if key.transparent {
-                                " (transparent)"
-                            } else {
-                                ""
-                            }
-                        );
-                        gpu.failed_pipelines.insert(key);
-                        continue;
+            issues.clear();
+            if !last.as_ref().is_some_and(|l| l.key == key && l.material == item.material) {
+                if gpu.failed_pipelines.contains(&key) {
+                    continue;
+                }
+                let shader = scene.get_shader(item.shader).unwrap();
+                if !gpu.shader_pipelines.contains_key(&key) {
+                    let started = Instant::now();
+                    match ShaderPipeline::create(&self.device, target, shader, key.transparent) {
+                        Ok(pipeline) => {
+                            log::debug!(
+                                "Pipeline created in {:.1} ms: shader {}{}",
+                                started.elapsed().as_secs_f32() * 1000.0,
+                                shader.get_name().unwrap_or_else(|| item.shader.to_string()),
+                                if key.transparent { " (transparent)" } else { "" }
+                            );
+                            gpu.shader_pipelines.insert(key, pipeline);
+                        }
+                        Err(e) => {
+                            log::error!(
+                                "Cannot draw with shader {}{}: {e:#}",
+                                shader.get_name().unwrap_or_else(|| item.shader.to_string()),
+                                if key.transparent { " (transparent)" } else { "" }
+                            );
+                            gpu.failed_pipelines.insert(key);
+                            continue;
+                        }
                     }
                 }
+                let pipeline = &gpu.shader_pipelines[&key];
+
+                // The material's textures: texture sampler i samples the atlas of slot i (or the
+                // fallback texture), and slot i's rectangle goes to that sampler's rectangle
+                // uniforms.
+                let slots = scene
+                    .get_material(item.material)
+                    .map_or(&NO_TEXTURES, |m| m.get_textures());
+                let sources = sampler_sources(
+                    shader.get_layout(),
+                    shader.get_uniform_ids(),
+                    slots,
+                    |a| scene.get_atlas(a).is_some(),
+                    &mut issues,
+                );
+                let textures = sources
+                    .iter()
+                    .map(|source| match source {
+                        SamplerSource::ShadowMap => (shadow_view, shadow_sampler),
+                        SamplerSource::Atlas(atlas) => (
+                            atlas
+                                .and_then(|a| {
+                                    gpu.gpu_atlases.get(&a).map(|image| image.view).or_else(|| {
+                                        drawn
+                                            .contains(&(scene_id, a))
+                                            .then(|| gpu.scene_textures.get(&a).map(|t| t.view))
+                                            .flatten()
+                                    })
+                                })
+                                .unwrap_or(fallback_view),
+                            data.texture_sampler,
+                        ),
+                    })
+                    .collect();
+                last = Some(LastItem {
+                    key,
+                    material: item.material,
+                    shader,
+                    pipeline: pipeline.pipeline,
+                    pipeline_layout: pipeline.layout,
+                    push_constant_stages: pipeline.push_constant_stages,
+                    textures,
+                    engine: engine_uniforms(
+                        shader.get_uniform_ids(),
+                        item.model,
+                        view,
+                        proj,
+                        shadow_matrix,
+                        slots,
+                    ),
+                    mesh: None,
+                });
             }
-            let pipeline = &gpu.shader_pipelines[&key];
-            let Some(buffer) = gpu.gpu_mesh_buffers.get(&item.mesh_buffer) else {
-                continue;
-            };
-            let (vertex_buffer, index_buffer) = (buffer.vertex_buffer, buffer.index_buffer);
+            let last = last.as_mut().unwrap();
+            let shader = last.shader;
+            let layout = shader.get_layout();
             let Some(node) = scene.get_node(item.node) else {
                 continue;
             };
 
-            // The material's textures: texture sampler i samples the atlas of slot i (or the
-            // fallback texture), and slot i's rectangle goes to that sampler's rectangle
-            // uniforms.
-            let slots = scene
-                .get_material(item.material)
-                .map_or(&NO_TEXTURES, |m| m.get_textures());
-            issues.clear();
-            let sources = sampler_sources(
-                shader.get_layout(),
-                shader.get_uniform_ids(),
-                slots,
-                |a| scene.get_atlas(a).is_some(),
-                &mut issues,
-            );
-            let textures = sources
-                .iter()
-                .map(|source| match source {
-                    SamplerSource::ShadowMap => (shadow_view, shadow_sampler),
-                    SamplerSource::Atlas(atlas) => (
-                        atlas
-                            .and_then(|a| {
-                                gpu.gpu_atlases.get(&a).map(|image| image.view).or_else(|| {
-                                    drawn
-                                        .contains(&(scene_id, a))
-                                        .then(|| gpu.scene_textures.get(&a).map(|t| t.view))
-                                        .flatten()
-                                })
-                            })
-                            .unwrap_or(fallback_view),
-                        data.texture_sampler,
-                    ),
-                })
-                .collect();
-
             // Uniforms: the node's dynamic uniforms, plus the matrices and the texture
             // rectangle the engine provides under the names the shader gave them.
-            let engine = engine_uniforms(
-                shader.get_uniform_ids(),
-                item.model,
-                view,
-                proj,
-                shadow_matrix,
-                slots,
-            );
+            set_model(&mut last.engine, shader.get_uniform_ids(), item.model);
             let values = UniformValues {
-                engine: &engine,
+                engine: &last.engine,
                 node: node.dynamic_uniforms(),
             };
-            let sharing = Sharing {
+            let mut sharing = Sharing {
                 blocks: &mut shared,
                 shader: item.shader,
                 material: item.material,
@@ -874,64 +902,93 @@ impl App {
                 inherited: node.inherited_uniforms(),
                 inherited_from: node.inherited_from(),
             };
-            let layout = shader.get_layout();
-            let packed = pack_draw(layout, &values, arena, &mut issues, Some(sharing));
-            let draw = GpuDraw {
-                scene: scene_id,
-                pipeline_key: key,
-                clear_depth: false,
-                textures,
-                pipeline: pipeline.pipeline,
-                pipeline_layout: pipeline.layout,
-                descriptor_sets: DescriptorSets::default(),
-                dynamic_offsets: packed.dynamic_offsets,
-                push_constants: packed.push_constants,
-                push_constant_stages: pipeline.push_constant_stages,
-                vertex_buffer,
-                index_buffer,
-                first_index: item.first_index,
-                index_count: item.index_count,
-                vertex_offset: item.vertex_offset,
-                instance_count: 1,
-            };
 
             // Instanced shaders: a node that differs from the last draw only in its instance
-            // data is drawn as another instance of it.
-            match (&layout.instances, layout.instance_offset_index()) {
-                (Some(block), Some(offset_index)) => {
-                    let last = group.as_ref().map(|g| &draws[g.draw]);
-                    if instancing && last.is_some_and(|d| d.takes_instance_of(&draw, offset_index))
-                    {
-                        draws[group.as_ref().unwrap().draw].instance_count += 1;
-                    } else {
+            // data is drawn as another instance of it. Usually that is known without making a
+            // draw for the node: the same mesh and the same uniform blocks.
+            let mesh = (
+                item.mesh_buffer,
+                item.first_index,
+                item.index_count,
+                item.vertex_offset,
+            );
+            let repeated = group.as_ref().map(|g| g.draw).filter(|&draw| {
+                instancing
+                    && last.mesh == Some(mesh)
+                    && draws[draw].instance_count < MAX_INSTANCES_PER_DRAW
+                    && sharing.repeats_last(layout)
+            });
+            if let Some(draw) = repeated {
+                draws[draw].instance_count += 1;
+                unused_uniforms(layout, values.node, &mut issues);
+            } else {
+                let Some(buffer) = gpu.gpu_mesh_buffers.get(&item.mesh_buffer) else {
+                    continue;
+                };
+                let packed = pack_draw(layout, &values, arena, &mut issues, Some(sharing));
+                let draw = GpuDraw {
+                    scene: scene_id,
+                    pipeline_key: key,
+                    clear_depth: false,
+                    textures: last.textures,
+                    pipeline: last.pipeline,
+                    pipeline_layout: last.pipeline_layout,
+                    descriptor_sets: DescriptorSets::default(),
+                    dynamic_offsets: packed.dynamic_offsets,
+                    push_constants: packed.push_constants,
+                    push_constant_stages: last.push_constant_stages,
+                    vertex_buffer: buffer.vertex_buffer,
+                    index_buffer: buffer.index_buffer,
+                    first_index: item.first_index,
+                    index_count: item.index_count,
+                    vertex_offset: item.vertex_offset,
+                    instance_count: 1,
+                };
+                match (&layout.instances, layout.instance_offset_index()) {
+                    (Some(block), Some(offset_index)) => {
+                        let previous = group.as_ref().map(|g| &draws[g.draw]);
                         if instancing
-                            && last.is_some_and(|d| d.differs_only_in_uniforms(&draw))
-                            && gpu.reported_instance_splits.insert(item.shader)
+                            && previous.is_some_and(|d| d.takes_instance_of(&draw, offset_index))
                         {
-                            log::info!(
-                                "Shader {}: nodes with the same mesh and material are drawn \
-                                 apart, because {} differs between them. Values in the instance \
-                                 struct don't stop drawing them together.",
-                                shader.get_name().unwrap_or_else(|| item.shader.to_string()),
-                                split_reason(layout, last.unwrap(), &draw, offset_index, node)
-                            );
+                            draws[group.as_ref().unwrap().draw].instance_count += 1;
+                        } else {
+                            if instancing
+                                && previous.is_some_and(|d| d.differs_only_in_uniforms(&draw))
+                                && gpu.reported_instance_splits.insert(item.shader)
+                            {
+                                log::info!(
+                                    "Shader {}: nodes with the same mesh and material are drawn \
+                                     apart, because {} differs between them. Values in the \
+                                     instance struct don't stop drawing them together.",
+                                    shader.get_name().unwrap_or_else(|| item.shader.to_string()),
+                                    split_reason(
+                                        layout,
+                                        previous.unwrap(),
+                                        &draw,
+                                        offset_index,
+                                        node
+                                    )
+                                );
+                            }
+                            close(&mut group, draws, arena);
+                            group = Some(InstanceGroup {
+                                draw: draws.len(),
+                                offset_index,
+                                range: block.range() as usize,
+                                bytes: Vec::new(),
+                            });
+                            draws.push(draw);
                         }
+                    }
+                    _ => {
                         close(&mut group, draws, arena);
-                        group = Some(InstanceGroup {
-                            draw: draws.len(),
-                            offset_index,
-                            range: block.range() as usize,
-                            bytes: Vec::new(),
-                        });
                         draws.push(draw);
                     }
-                    let bytes = &mut group.as_mut().unwrap().bytes;
-                    pack_instance(layout, &values, bytes, &mut issues);
                 }
-                _ => {
-                    close(&mut group, draws, arena);
-                    draws.push(draw);
-                }
+                last.mesh = Some(mesh);
+            }
+            if let Some(group) = &mut group {
+                pack_instance(layout, &values, &mut group.bytes, &mut issues);
             }
 
             for issue in issues.drain(..) {
