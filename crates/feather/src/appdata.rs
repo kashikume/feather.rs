@@ -7,8 +7,10 @@ use super::featherapp::FeatherApp;
 use super::gpuimage::GpuImage;
 use super::gpumeshbuffer::GpuMeshBuffer;
 use super::gputimer::GpuTimer;
+use super::meshuploads::MeshUploads;
 use super::physicaldevice::DeviceFeatures;
 use super::pipeline::{PipelineKey, ShaderPipeline};
+use super::retired::{Retired, RetiredQueue};
 use super::scenetexture::SceneTextureGpu;
 use super::shadowpass::{ShadowMap, ShadowRenderer};
 use super::swapchain::Swapchain;
@@ -74,6 +76,10 @@ pub struct AppData {
     // Buffers
     /// Uniform data of each swapchain image's frame; created and grown when needed.
     pub frame_uniforms: Vec<Option<FrameUniformBuffer>>,
+    /// Data of new mesh buffers, submitted at the end of `App::sync_gpu_state`.
+    pub mesh_uploads: MeshUploads,
+    /// Removed mesh buffers and finished uploads, until no frame uses them.
+    pub retired: RetiredQueue<Retired>,
     // Command Buffers
     pub command_buffers: Vec<vk::CommandBuffer>,
     /// Times the frames on the GPU, while there is a swapchain; `None` when the GPU has no

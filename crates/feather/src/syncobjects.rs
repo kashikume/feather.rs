@@ -10,6 +10,13 @@ pub fn frame_slot(frame: u64) -> usize {
     (frame % MAX_FRAMES_IN_FLIGHT as u64) as usize
 }
 
+/// The last frame known to be done once frame `frame` has waited for its slot's fence: the one
+/// that used the slot before it. Every earlier frame is done too, and so is everything submitted
+/// to the queue before them. `None` when there is none yet.
+pub fn last_done_frame(frame: u64) -> Option<u64> {
+    frame.checked_sub(MAX_FRAMES_IN_FLIGHT as u64)
+}
+
 /// The fence (by slot) that frame `frame` has to wait for before it uses what belongs to a
 /// swapchain image last drawn to by frame `last`, once it has waited for its own slot's fence.
 /// `None` when that frame is done: only the last `MAX_FRAMES_IN_FLIGHT - 1` frames may not be.
@@ -55,6 +62,17 @@ mod tests {
         assert_eq!(image_wait_slot(Some(6), 7), Some(frame_slot(6)));
         assert_eq!(image_wait_slot(Some(5), 7), None);
         assert_eq!(image_wait_slot(Some(4), 7), None);
+    }
+
+    #[test]
+    fn a_slots_fence_covers_the_frame_that_used_it_last() {
+        assert_eq!(last_done_frame(0), None);
+        assert_eq!(last_done_frame(1), None);
+        for frame in 2..20 {
+            let done = last_done_frame(frame).unwrap();
+            assert_eq!(frame_slot(done), frame_slot(frame));
+            assert!((done + 1..frame).all(|f| frame_slot(f) != frame_slot(frame)));
+        }
     }
 
     #[test]

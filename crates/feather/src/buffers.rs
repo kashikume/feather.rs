@@ -5,7 +5,7 @@ use anyhow::Result;
 use vulkanalia::prelude::v1_0::*;
 use vulkanalia::vk::PhysicalDevice;
 
-use super::other::{begin_single_time_commands, end_single_time_commands, get_memory_type_index};
+use super::other::get_memory_type_index;
 
 //================================================
 // Buffers
@@ -113,22 +113,4 @@ pub unsafe fn create_buffer(
     device.bind_buffer_memory(buffer, buffer_memory, 0)?;
 
     Ok((buffer, buffer_memory))
-}
-
-pub unsafe fn copy_buffer(
-    device: &Device,
-    command_pool: &vk::CommandPool,
-    graphics_queue: &vk::Queue,
-    source: vk::Buffer,
-    destination: vk::Buffer,
-    size: vk::DeviceSize,
-) -> Result<()> {
-    let command_buffer = begin_single_time_commands(device, command_pool)?;
-
-    let regions = vk::BufferCopy::builder().size(size);
-    device.cmd_copy_buffer(command_buffer, source, destination, &[regions]);
-
-    end_single_time_commands(device, command_pool, graphics_queue, command_buffer)?;
-
-    Ok(())
 }

@@ -56,6 +56,7 @@ use super::instance::create_instance;
 use super::logicaldevice::create_logical_device;
 use super::material::MAX_MATERIAL_TEXTURES;
 use super::math::Mat4;
+use super::meshuploads::MeshUploads;
 use super::object::Object;
 use super::physicaldevice::{pick_physical_device, DeviceFeatures};
 use super::node::Node;
@@ -65,6 +66,7 @@ use super::pipeline::{
     create_render_pass, DescriptorSets, PipelineKey, PipelineTarget, SamplerBindings, ShaderPipeline,
 };
 use super::queuefamilyindices::QueueFamilyIndices;
+use super::retired::{Retired, RetiredQueue};
 use super::scene::{
     repeated_draws, sort_for_rendering, Culling, Scene, INSTANCING_HINT_COUNT,
     INSTANCING_HINT_INTERVAL,
@@ -245,6 +247,8 @@ impl App {
             shadow_renderer: None,
             fallback_shadow_map: None,
             frame_uniforms: Vec::new(),
+            mesh_uploads: MeshUploads::default(),
+            retired: RetiredQueue::default(),
             command_buffers: Vec::new(),
             gpu_timer: None,
             image_available_semaphores: Vec::new(),
@@ -346,6 +350,7 @@ impl App {
         }
         log::info!("Suspended: releasing the surface and the swapchain.");
         self.device.device_wait_idle()?;
+        self.destroy_retired();
         // On Android the process may be killed from here on without `destroy`.
         save_pipeline_cache(&self.device, self.data.pipeline_cache, self.data.app.storage());
         self.destroy_swapchain();
@@ -1016,7 +1021,8 @@ impl App {
 
     /// Brings the GPU state in line with the rendered scenes: releases everything of scenes no
     /// longer rendered; uploads new mesh buffers and atlases of each rendered scene, and
-    /// releases removed ones.
+    /// releases removed ones. Mesh buffers come and go without waiting for the GPU, as they do
+    /// whenever a text changes.
     unsafe fn sync_gpu_state(&mut self) -> Result<()> {
         let slots = scene_slots(&*self.data.app);
         let rendered: Vec<u64> = slots
@@ -1027,7 +1033,26 @@ impl App {
         for slot in slots {
             self.sync_scene(slot)?;
         }
+        let upload = UploadContext {
+            instance: &self.instance,
+            device: &self.device,
+            physical_device: self.data.physical_device,
+            command_pool: self.data.command_pool,
+            queue: self.data.graphics_queue,
+        };
+        if let Some(uploads) = self.data.mesh_uploads.submit(&upload)? {
+            self.data
+                .retired
+                .retire(self.frame, Retired::Uploads(uploads));
+        }
         Ok(())
+    }
+
+    /// Destroys everything retired. The GPU must be idle.
+    unsafe fn destroy_retired(&mut self) {
+        for item in self.data.retired.take_all() {
+            item.destroy(&self.device, self.data.command_pool);
+        }
     }
 
     /// Uploads new mesh buffers and atlases of the scene in `slot` and releases removed ones;
@@ -1054,19 +1079,16 @@ impl App {
             .filter(|(&h, b)| scene.buffers.get(h).map(|b| b.get_id()) != Some(b.id))
             .map(|(&h, _)| h)
             .collect();
-        if !removed.is_empty() {
-            self.device.device_wait_idle()?;
-            for handle in removed {
-                gpu.gpu_mesh_buffers
-                    .remove(&handle)
-                    .unwrap()
-                    .destroy(&self.device);
-            }
+        for handle in removed {
+            // Frames in flight may use it.
+            let buffer = gpu.gpu_mesh_buffers.remove(&handle).unwrap();
+            data.retired.retire(self.frame, Retired::MeshBuffer(buffer));
         }
         for buffer in scene.buffers.iter() {
             let handle = buffer.get_handle();
             if !gpu.gpu_mesh_buffers.contains_key(&handle) {
-                let gpu_buffer = GpuMeshBuffer::upload(&upload, buffer, &scene.meshes)?;
+                let gpu_buffer =
+                    GpuMeshBuffer::upload(&upload, &mut data.mesh_uploads, buffer, &scene.meshes)?;
                 gpu.gpu_mesh_buffers.insert(handle, gpu_buffer);
             }
         }
@@ -1239,6 +1261,9 @@ impl App {
 
         self.device
             .wait_for_fences(&[in_flight_fence], true, u64::MAX)?;
+        while let Some(item) = self.data.retired.take_done(self.frame) {
+            item.destroy(&self.device, self.data.command_pool);
+        }
 
         let result = self.device.acquire_next_image_khr(
             self.data.swapchain.swapchain,
@@ -1405,6 +1430,7 @@ impl App {
     pub unsafe fn destroy(&mut self) {
         self.data.app.on_destroy();
         self.device.device_wait_idle().unwrap();
+        self.destroy_retired();
         save_pipeline_cache(&self.device, self.data.pipeline_cache, self.data.app.storage());
 
         if !self.suspended {

@@ -1,13 +1,12 @@
-use std::ptr::copy_nonoverlapping;
-
 use anyhow::{bail, Result};
 use vulkanalia::prelude::v1_0::*;
 
-use super::buffers::{copy_buffer, create_buffer};
+use super::buffers::create_buffer;
 use super::gpuimage::UploadContext;
 use super::math::{Vec2, Vec3};
 use super::mesh::Mesh;
 use super::meshbuffer::MeshBuffer;
+use super::meshuploads::MeshUploads;
 use super::objdb::ObjDB;
 use super::vertex::Vertex;
 
@@ -22,10 +21,12 @@ pub struct GpuMeshBuffer {
 }
 
 impl GpuMeshBuffer {
-    /// Uploads the vertices and indices of the meshes in `buffer`. Slots of removed meshes are
+    /// Buffers for the vertices and indices of the meshes in `buffer`, whose data is added to
+    /// `uploads`: it is there for draws submitted after `MeshUploads::submit`. Slots of removed meshes are
     /// filled with zeros, so the other meshes stay where `MeshBufferData` says they are.
     pub unsafe fn upload(
         ctx: &UploadContext,
+        uploads: &mut MeshUploads,
         buffer: &MeshBuffer,
         meshes: &ObjDB<Mesh>,
     ) -> Result<Self> {
@@ -53,9 +54,9 @@ impl GpuMeshBuffer {
         }
 
         let (vertex_buffer, vertex_memory) =
-            upload_slice(ctx, &vertices, vk::BufferUsageFlags::VERTEX_BUFFER)?;
+            upload_slice(ctx, uploads, &vertices, vk::BufferUsageFlags::VERTEX_BUFFER)?;
         let (index_buffer, index_memory) =
-            match upload_slice(ctx, &indices, vk::BufferUsageFlags::INDEX_BUFFER) {
+            match upload_slice(ctx, uploads, &indices, vk::BufferUsageFlags::INDEX_BUFFER) {
                 Ok(index) => index,
                 Err(e) => {
                     ctx.device.destroy_buffer(vertex_buffer, None);
@@ -80,53 +81,21 @@ impl GpuMeshBuffer {
     }
 }
 
-/// Copies `data` into a new device-local buffer through a staging buffer.
+/// A new device-local buffer that will hold `data` once `uploads` is submitted.
 unsafe fn upload_slice<T: Copy>(
     ctx: &UploadContext,
+    uploads: &mut MeshUploads,
     data: &[T],
     usage: vk::BufferUsageFlags,
 ) -> Result<(vk::Buffer, vk::DeviceMemory)> {
-    let device = ctx.device;
-    let size = std::mem::size_of_val(data) as u64;
-
-    let (staging_buffer, staging_memory) = create_buffer(
+    let (buffer, memory) = create_buffer(
         ctx.instance,
-        device,
+        ctx.device,
         &ctx.physical_device,
-        size,
-        vk::BufferUsageFlags::TRANSFER_SRC,
-        vk::MemoryPropertyFlags::HOST_COHERENT | vk::MemoryPropertyFlags::HOST_VISIBLE,
+        std::mem::size_of_val(data) as u64,
+        vk::BufferUsageFlags::TRANSFER_DST | usage,
+        vk::MemoryPropertyFlags::DEVICE_LOCAL,
     )?;
-
-    let result = (|| {
-        let memory = device.map_memory(staging_memory, 0, size, vk::MemoryMapFlags::empty())?;
-        copy_nonoverlapping(data.as_ptr(), memory.cast(), data.len());
-        device.unmap_memory(staging_memory);
-
-        let (buffer, memory) = create_buffer(
-            ctx.instance,
-            device,
-            &ctx.physical_device,
-            size,
-            vk::BufferUsageFlags::TRANSFER_DST | usage,
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
-        )?;
-        if let Err(e) = copy_buffer(
-            device,
-            &ctx.command_pool,
-            &ctx.queue,
-            staging_buffer,
-            buffer,
-            size,
-        ) {
-            device.destroy_buffer(buffer, None);
-            device.free_memory(memory, None);
-            return Err(e);
-        }
-        Ok((buffer, memory))
-    })();
-
-    device.destroy_buffer(staging_buffer, None);
-    device.free_memory(staging_memory, None);
-    result
+    uploads.add(data, buffer);
+    Ok((buffer, memory))
 }
