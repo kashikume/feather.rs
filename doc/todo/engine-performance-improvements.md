@@ -169,9 +169,16 @@ All of these need nothing from applications.
    now sets the frame rate** at Extreme from every camera but Crossroads. The engine has GPU
    times since then (`FrameStats::gpu`, [gpu-timing-plan.md](gpu-timing-plan.md)), and they show
    **that was wrong**: at Extreme the GPU works 34 ms of a 70 ms frame, the CPU 52 ms, and the
-   CPU's work after *wait* and the GPU's seem to take turns instead of overlapping. Find out why
-   first (step 3 of that plan): it may gain more than any item here, for every application. Less
-   CPU work, item 2 included, helps at Extreme too. The phone wasn't checked for this.
+   CPU's work after *wait* and the GPU's take turns instead of overlapping. The phone wasn't
+   checked for this.
+
+   **Next, the two waits that cause it**, for every application
+   ([measured](../perf/2026-12-22_1247_f184d1d.md)):
+   - each frame waits for the previous one through a reused fence (`images_in_flight`; a few
+     lines): about 30 % off the frame at Extreme's Above camera when no text changes;
+   - when a text changes, `device_wait_idle` in *sync* waits for the same frame (item 1 of
+     [text-performance-improvements.md](text-performance-improvements.md)). Each hides the other's
+     gain, so both are needed where texts change often, as in demo 26.
 2. Item 2, packing per node, starting with a split of *pack* so the next change is measured,
    not guessed. It is now the engine's largest part of the frame at Heavy and Extreme.
 3. Items 3 and 4, small and local, each measured before and after with the timing split.

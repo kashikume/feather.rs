@@ -7,8 +7,8 @@ Windows, which step 2 showed to be wrong
 and any application may meet the same question: which pass is the time spent in? The aim is an
 answer in `FrameStats`, for every application, with no work on its side.
 
-**Status**: steps 1 and 2 are done on Windows (see *What step 1 found* and *What step 2 found*);
-not run on the phone.
+**Status**: all three steps are done on Windows (see *What step 1 found*, *What step 2 found* and
+*What step 3 found*). Left: the phone, for all of them. The fix step 3 found isn't made yet.
 
 ## What there is today
 
@@ -166,6 +166,22 @@ turn (off, on, on, off; Extreme off, on).
   only moved the time from *sync* to *wait*. If the two overlapped, Extreme could come near its
   52 ms of CPU work. The cause isn't known (which wait it is: the frame's fence, the image, or
   the image's fence): step 3 starts there, as it would help every application.
+
+### What step 3 found
+
+All of it, with the numbers: [../perf/2026-12-22_1247_f184d1d.md](../perf/2026-12-22_1247_f184d1d.md).
+
+- **Each frame waits for the GPU to finish the one before**, because of a mistake: the fence kept
+  for a swapchain image (`images_in_flight`) has been reused by the previous frame by the time the
+  image comes round, with three images and two fences. Not waiting for it cut the frame by about
+  30 % at Extreme's Above camera when no text changes.
+- **The GPU's time has no single large part** there: shadows 8-9 ms of about 58, the other
+  features less or within the noise, and the window's size no difference.
+
+**The fix, proposed**: keep with each image the number of the frame last drawn to it, and wait only
+if that frame is still in flight. The rule as a function of its own, tested for 2 to 5 images;
+validation clean (what belongs to an image, its command buffer, uniforms and queries, must not be
+in use); demo 26 before and after, the builds in turn.
 
 ## How it is checked
 

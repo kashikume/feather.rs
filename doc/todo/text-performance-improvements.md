@@ -32,8 +32,10 @@ half the frames or more. With that text frozen (the most a fix could give there)
 | Extreme | 14.6 → 14.8 | 15.2 → 0.1 | 4.7 → 19.1 |
 
 So a fix helps where the CPU and the GPU are close (Heavy's Street, Crossroads and Chase: +10 to
-13 %), and any application whose texts change often; where the GPU sets the frame rate the same
-time is spent in *wait* instead.
+13 %), and any application whose texts change often. At Extreme the same time was spent in *wait*
+instead, not because of the GPU's speed but because of a second wait for the same frame, through a
+reused fence ([found later](../perf/2026-12-22_1247_f184d1d.md)). With both gone, the frame at the Above camera is
+about 30 % shorter.
 
 **Check**: a one-mesh text changing every frame should cost about what the text's layout costs
 (0.03 ms for 20 characters) instead of 3.9 ms of sync.
