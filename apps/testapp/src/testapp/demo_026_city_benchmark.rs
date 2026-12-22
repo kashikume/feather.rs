@@ -4,7 +4,8 @@
 //!
 //! Keys: `L` next load level, `S` next shadow setting, `C` culling, `X` extras, `I` the
 //! vehicles' interiors, `W` the rooms behind the buildings' windows, `M` MSAA (from the next
-//! start), `B` start or stop a run. On a touch screen a long press opens a menu with the same;
+//! start), `B` start or stop a run. During a run only `B` works: a setting changed then would
+//! spoil the run or, creating the demo again, drop it. On a touch screen a long press opens a menu with the same;
 //! a tap switches cameras, as in demo 15.
 //!
 //! A fifth camera, `Free`, after `Above` (or `F`, and `F` again back), is flown by the user
@@ -614,6 +615,16 @@ fn on_off(on: bool) -> &'static str {
     }
 }
 
+impl Drop for CityBenchmarkDemo {
+    /// Says so when a run ends with the demo (another demo shown, a setting changed in the menu,
+    /// the app closed): it leaves no report.
+    fn drop(&mut self) {
+        if self.run.is_some() {
+            log::warn!("Benchmark run dropped before its end: no report");
+        }
+    }
+}
+
 impl Demo for CityBenchmarkDemo {
     fn scene(&mut self) -> &mut Scene {
         self.city.scene()
@@ -750,6 +761,10 @@ impl Demo for CityBenchmarkDemo {
             if free.key(key, true) {
                 return Ok(());
             }
+        }
+        // The window takes the focus when it opens, so a run can get keys meant for another.
+        if self.run.is_some() && key != KeyCode::KeyB {
+            return Ok(());
         }
         match key {
             KeyCode::KeyF => self.toggle_free()?,

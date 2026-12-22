@@ -159,7 +159,8 @@ turn (off, on, on, off; Extreme off, on).
   starts, and `W`, `I`, `X` or `L` typed then changes a setting, which creates the demo again and
   drops the run without a word. `W` posted to the window gives the same log and no report. Which key
   it was in those runs isn't recorded. This first run's log is lost, so for it the same is only likely.
-  Not fixed yet: a run should ignore the keys that change settings, and say so when it is dropped.
+  **Fixed**: during a run the demo ignores every key but `B`, and a run that ends with the demo
+  (another demo, a setting changed in the menu) is logged as dropped.
 - **The GPU isn't the limit at Extreme**: 34 ms of a 70 ms frame, next to 52 ms of CPU work.
 - **The GPU and half of the CPU's work take turns.** Where the CPU waits, the frame is as long as
   the GPU's time plus the CPU's work after *wait* (draw items to present), to about 1-4 ms:

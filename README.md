@@ -183,7 +183,7 @@ run's progress or results. Keys, or a long press on a touch screen for a menu wi
 | `I` | The vehicles' interiors on (the default) or off |
 | `W` | The rooms behind the buildings' windows, and the shops, on (the default) or off |
 | `M` | MSAA 1 or 4, from the next start of the app (the engine reads it once) |
-| `B` | Start a run, or stop the one going on |
+| `B` | Start a run, or stop the one going on (the other keys here do nothing during a run) |
 | `F` | The free camera, or back to the camera before it |
 
 A tap or click switches cameras, as in demo 15 (not during a run), with a fifth one after

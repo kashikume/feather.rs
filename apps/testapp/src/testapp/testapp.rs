@@ -2203,6 +2203,36 @@ mod tests {
     }
 
     #[test]
+    fn a_benchmark_run_ignores_the_keys_of_the_settings() {
+        let mut demo = city_benchmark(serde_json::json!({ "level": "light", "start_run": true }));
+        demo.update(0.0).unwrap();
+        let before = demo.settings();
+        let keys = [
+            KeyCode::KeyL,
+            KeyCode::KeyS,
+            KeyCode::KeyC,
+            KeyCode::KeyX,
+            KeyCode::KeyI,
+            KeyCode::KeyW,
+            KeyCode::KeyM,
+            KeyCode::KeyN,
+            KeyCode::KeyF,
+        ];
+        for key in keys {
+            demo.on_key_pressed(key).unwrap();
+            demo.on_key_released(key).unwrap();
+            assert!(demo.take_actions().is_empty(), "{key:?}");
+            assert_eq!(demo.settings(), before, "{key:?}");
+        }
+        // `B` stops the run; then they work again.
+        demo.on_key_pressed(KeyCode::KeyB).unwrap();
+        assert!(demo.take_actions().is_empty());
+        demo.on_key_pressed(KeyCode::KeyW).unwrap();
+        assert_eq!(demo.take_actions(), vec![DemoAction::Recreate]);
+        assert_ne!(demo.settings(), before);
+    }
+
+    #[test]
     fn a_benchmark_run_writes_a_report() {
         let storage = MemoryStorageProvider::default();
         let mut state = TestAppState {
