@@ -2,13 +2,16 @@
 
     python tools/perf_note.py --commit <commit> --reports <file.json>... [--baseline <note.md>]
                               [--title <what changed>]
+                              [--before-commit <commit> --before-reports <file.json>...]
 
 The reports are the runs' `bench/<unix time>_<level>.json` (one per load level). The note goes
 to `doc/perf/<date>_<hhmm>_<short commit>.md` (the time it is written, so that several a day
 sort by time), the reports, unchanged, to the folder of the same name (`windows/`). It gives
 the commit, the toolchain, this computer's hardware (read with PowerShell), the settings the
 reports say, the results by level and by camera, and with `--baseline` (an earlier note) how
-each level's frame rate changed against it. See doc/perf/ and the README's *The city
+each level's frame rate changed against it. With `--before-commit` and `--before-reports`
+(instead of `--baseline`) the comparison is with an earlier build measured in the same session,
+whose reports are kept too (`windows-before/`). See doc/perf/ and the README's *The city
 benchmark*.
 """
 
@@ -80,7 +83,13 @@ def main():
     parser.add_argument("--reports", required=True, nargs="+", type=Path)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--title", default="")
+    parser.add_argument("--before-commit")
+    parser.add_argument("--before-reports", nargs="+", type=Path)
     args = parser.parse_args()
+    if bool(args.before_commit) != bool(args.before_reports):
+        parser.error("--before-commit and --before-reports go together")
+    if args.before_commit and args.baseline:
+        parser.error("give --baseline or --before-commit, not both")
 
     full = run("git", "rev-parse", args.commit)
     short = full[:7]
@@ -90,12 +99,18 @@ def main():
     name = f"{now:%Y-%m-%d_%H%M}_{short}"
     reports = load(args.reports)
     first = next(iter(reports.values()))
-    base = baseline_reports(args.baseline) if args.baseline else {}
+    base = baseline_reports(args.baseline) if args.baseline else load(args.before_reports or [])
 
     folder = PERF / name / "windows"
     folder.mkdir(parents=True, exist_ok=True)
     for report in reports.values():
         shutil.copy2(report["_path"], folder / report["_path"].name)
+
+    if args.before_reports:
+        before = PERF / name / "windows-before"
+        before.mkdir(parents=True, exist_ok=True)
+        for report in base.values():
+            shutil.copy2(report["_path"], before / report["_path"].name)
 
     rustc = run("rustc", "--version")
     out = []
@@ -123,6 +138,9 @@ def main():
       "every run draws the same 2,400 measured frames.")
     if args.baseline:
         w(f"- **Compared with**: [{args.baseline.stem}]({args.baseline.name}) (the same computer and settings).")
+    if args.before_commit:
+        w(f"- **Compared with**: `{run('git', 'rev-parse', '--short=7', args.before_commit)}`, built and run in the "
+          f"same session, the two builds in turn at each level (reports: [windows-before/]({name}/windows-before)).")
     w("")
     w("| | |")
     w("| --- | --- |")

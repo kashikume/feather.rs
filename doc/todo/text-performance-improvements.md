@@ -25,6 +25,11 @@ same deferred queue, so nothing waits.
 
 ## 2. Update only the nodes that changed in `update_nodes`
 
+**Done for uniforms** ([hierarchy-traversal-plan.md](hierarchy-traversal-plan.md)): nodes and
+materials have change numbers that `update_nodes` compares. 2,000 glyph nodes: about 0.57 →
+0.05 ms. Transforms are still computed for every node (0.5 ms for 90,000). What follows
+describes the engine before it.
+
 **Problem**: `Scene::update_nodes` recomputes the uniforms and global transform of every node
 every frame: 8.3 ms for 2,043 nodes, even when nothing changed.
 

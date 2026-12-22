@@ -36,6 +36,8 @@ the engine's split (`FrameTimings`), ms per frame, after instancing
 | Windows | 30.5 | 19.5 | 10.5 | 7.9 | 1.2 | 0.4 | 72.7 |
 | Galaxy S25 | 55.1 | 45.1 | 18.9 | 11.6 | 3.1 | 0.9 | 142.5 |
 
+These are from before item 1 below, which cuts *prepare* and *draw items*.
+
 Recording is no longer a cost (one call per group of nodes, about 40 shadow calls). What is left
 is CPU work per node: *prepare* (animations, node transforms, inherited uniforms), *pack* (each
 drawn node's uniform blocks and instance values) and walking the nodes for draw items.
@@ -43,6 +45,12 @@ drawn node's uniform blocks and instance values) and walking the nodes for draw 
 ## CPU per frame
 
 ### 1. Cheaper hierarchy traversal
+
+**Done, but for measuring on Android** ([plan and status](hierarchy-traversal-plan.md),
+[Windows note](../perf/2026-12-22_0942_8104855.md)): children in a list, a root list kept by the
+scene, uniforms recomputed only where they can have changed. At Extreme on Windows, both builds
+in the same session: *prepare* 35.5 → 4.0 ms, *draw items* 9.6 → 3.6 ms, 11.4 → 14.6 fps. What
+follows describes the engine before it.
 
 **Problem**:
 
@@ -153,10 +161,9 @@ The aim is a general engine that is easy to use, not a fast demo: changes that h
 application with no work on its side come first, and demo 26 is one measurement among others.
 All of these need nothing from applications.
 
-1. Item 1, the hierarchy traversal: *prepare* is now the largest part of the frame, and every
-   scene with many nodes walks its hierarchy twice a frame.
+1. Item 1, the hierarchy traversal: done, to be measured on Android.
 2. Item 2, packing per node, starting with a split of *pack* so the next change is measured,
-   not guessed. With item 1 it is most of what is left at Heavy and Extreme.
+   not guessed. It is now the engine's largest part of the frame at Heavy and Extreme.
 3. Items 3 and 4, small and local, each measured before and after with the timing split.
 4. Item 5 once the interleaving is counted: it matters only for scenes with much transparency.
 5. Item 6 is larger and needs its own design; it is about loading, not frames.
