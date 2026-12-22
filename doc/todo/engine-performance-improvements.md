@@ -87,12 +87,25 @@ finding each member's value by name among the engine's values and the node's uni
 (`uniformdata.rs`). Most nodes' values don't change from frame to frame; only their model
 matrix does, when they move.
 
-**Proposal**, to choose by measuring each part first (a split of *pack* like `FrameTimings`):
+**Measured** ([the split](../perf/2026-12-22_1656_5c76864.md)): 93 % of the drawn nodes have the same shader, material and
+mesh as the node before, yet each finds its block offsets, engine values and samplers again and makes
+a whole draw that is thrown away. These four parts are about 73 % of *pack* on both devices; filling
+the instances is 6-8 %.
 
-- Resolve once per (shader, the node's list of uniform names) where each block member and
-  instance member takes its value from, instead of searching by name per member and draw.
-- Keep a node's packed instance bytes and block offsets between frames while its uniforms and
-  inherited values don't change, and rewrite only the model matrix.
+**Proposal**: keep the last node's result while the next one has the same shader, transparency,
+material and mesh.
+
+- With the same material, reuse the pipeline, the samplers and the engine's values but the model
+  matrix, whatever the mesh.
+- With the same mesh too, and an instanced shader, add the node's instance to the last draw without
+  making a draw, when its blocks are the same: the node's own uniforms set no member of a block,
+  and it inherits from the same ancestor, or none of the blocks read inherited values. Otherwise
+  look up only the blocks that can differ.
+- Nothing is kept between frames, so there is nothing to invalidate. The test: the same draws,
+  offsets and bytes as packing every node on its own.
+
+Not first any more: resolving in advance where each member's value comes from (at most 10-11 % of
+*pack*), and keeping packed bytes between frames (needs change tracking).
 
 **Check**: *pack* in demo 26 at every level, on Windows and the phone; same picture.
 
@@ -187,8 +200,8 @@ All of these need nothing from applications.
    frames at Light, Medium (both now at the display's 60 fps) and Heavy (18 → 40 fps), Extreme
    10.7 → 13.5. Found there: the display stays at 60 fps in a run though it can do 120, probably
    because the engine doesn't ask for a rate; not checked.
-2. **Next**: item 2, packing per node, starting with a split of *pack* so the next change is measured,
-   not guessed. It is now the engine's largest part of the frame at Heavy and Extreme.
+2. **Next**: item 2, packing per node. *Pack* is split ([measured](../perf/2026-12-22_1656_5c76864.md)); reusing the last
+   node's result comes first. It is now the engine's largest part of the frame at Heavy and Extreme.
 3. Items 3 and 4, small and local, each measured before and after with the timing split.
 4. Item 5 once the interleaving is counted: it matters only for scenes with much transparency.
 5. Item 6 is larger and needs its own design; it is about loading, not frames.
