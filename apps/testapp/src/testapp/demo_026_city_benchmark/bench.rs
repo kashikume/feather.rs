@@ -1,7 +1,7 @@
 //! The benchmark run: its script (a warm-up, then each camera in turn), the frames measured
 //! and the statistics of the report.
 
-use feather::featherapp::{BindCounts, FrameTimings};
+use feather::featherapp::{BindCounts, FrameTimings, GpuTimings};
 use serde::Serialize;
 
 /// The demo's clock advances this much per frame during a run, whatever the wall clock does,
@@ -33,6 +33,8 @@ pub struct Sample {
     pub binds: BindCounts,
     /// Where the frame's CPU time went (`FrameStats::timings`).
     pub timings: FrameTimings,
+    /// Where the GPU's time went (`FrameStats::gpu`), in a frame a few before this one.
+    pub gpu: Option<GpuTimings>,
 }
 
 /// A run in progress: frames counted on the demo's clock, samples per camera.
@@ -183,6 +185,41 @@ pub struct ViewResult {
     pub buffer_binds: f32,
     /// The frame's CPU time split (`FrameTimings`), means per frame in milliseconds.
     pub cpu_ms: CpuTimes,
+    /// The GPU's time split (`GpuTimings`), means in milliseconds over the frames that have it;
+    /// none when no frame does (a GPU without timestamps).
+    pub gpu_ms: Option<GpuTimes>,
+}
+
+/// `GpuTimings` in milliseconds, for the report. `total` is what the GPU took; a part isn't
+/// always what its pass costs (see `GpuTimings`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct GpuTimes {
+    pub total: f32,
+    pub shadows: f32,
+    pub textures: f32,
+    pub main: f32,
+}
+
+impl GpuTimes {
+    /// The mean of the GPU times `samples` have, in milliseconds.
+    pub fn of(samples: &[Sample]) -> Option<Self> {
+        let mut sum = GpuTimings::default();
+        let mut frames = 0;
+        for gpu in samples.iter().filter_map(|s| s.gpu) {
+            sum += gpu;
+            frames += 1;
+        }
+        if frames == 0 {
+            return None;
+        }
+        let t = sum.scaled(1000.0 / frames as f32);
+        Some(Self {
+            total: t.total(),
+            shadows: t.shadows,
+            textures: t.textures,
+            main: t.main,
+        })
+    }
 }
 
 /// `FrameTimings` in milliseconds, for the report.
@@ -249,6 +286,7 @@ impl ViewResult {
             set_calls: mean(&|s| s.binds.descriptor_set_calls as f32),
             buffer_binds: mean(&|s| s.binds.vertex_buffers as f32),
             cpu_ms: CpuTimes::of(samples),
+            gpu_ms: GpuTimes::of(samples),
         }
     }
 
@@ -389,6 +427,7 @@ mod tests {
                 pack: 0.001,
                 ..FrameTimings::default()
             },
+            gpu: None,
         };
         let samples: Vec<Sample> = (0..9)
             .map(|_| sample(0.010, 100))
@@ -413,12 +452,44 @@ mod tests {
         assert!((result.cpu_ms.wait - 4.0).abs() < 1e-4);
         assert!((result.cpu_ms.pack - 1.0).abs() < 1e-4);
         assert_eq!(result.cpu_ms.sort, 0.0);
+        assert_eq!(result.gpu_ms, None);
         // No frames: zeros, not NaN.
         let empty = ViewResult::of("Above", &[]);
         assert_eq!(
             (empty.fps, empty.frame_ms.mean, empty.draws),
             (0.0, 0.0, 0.0)
         );
+    }
+
+    #[test]
+    fn gpu_times_are_means_over_the_frames_that_have_them() {
+        let sample = |gpu| Sample {
+            gpu,
+            ..Sample::default()
+        };
+        let gpu = |shadows, main| {
+            Some(GpuTimings {
+                shadows,
+                textures: 0.0,
+                main,
+            })
+        };
+        let samples = [
+            sample(None),
+            sample(gpu(0.001, 0.004)),
+            sample(gpu(0.003, 0.006)),
+        ];
+        let times = GpuTimes::of(&samples).unwrap();
+        assert!((times.shadows - 2.0).abs() < 1e-4);
+        assert!((times.main - 5.0).abs() < 1e-4);
+        assert!((times.total - 7.0).abs() < 1e-4);
+        assert_eq!(GpuTimes::of(&[]), None);
+        // In the report: numbers, or null without them.
+        let json = |samples: &[Sample]| {
+            serde_json::to_value(ViewResult::of("Street", samples)).unwrap()["gpu_ms"].clone()
+        };
+        assert!(json(&samples)["total"].is_number());
+        assert!(json(&samples[..1]).is_null());
     }
 
     #[test]

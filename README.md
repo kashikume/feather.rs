@@ -200,7 +200,8 @@ whatever the wall clock does (so every run draws the same frames): 2 s of warm-u
 each camera. For each camera it measures the frame time (mean, p50, p95, p99, worst), the frame
 rate, the engine's collect time, the demo's own update time, the draws, culled nodes and
 shadow draws, what the command buffers bound, and the split of the frame's CPU time
-(`cpu_ms`, the engine's `FrameTimings`). The results are shown, logged, and written with the settings, the platform and
+(`cpu_ms`, the engine's `FrameTimings`) and of the GPU's (`gpu_ms`, `GpuTimings`; none without
+timestamps). The results are shown, logged, and written with the settings, the platform and
 the load times to the app's storage as `bench/<unix time>_<level>.json`
 (`%LOCALAPPDATA%\FeatherTestApp\bench\` on Windows; on Android see
 [doc/android.md](doc/android.md#storage)). Measure release builds (`cargo run --release -- 26`). Measurements, with the commit and the hardware they were made on, are kept in

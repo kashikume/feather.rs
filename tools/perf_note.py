@@ -188,6 +188,38 @@ def main():
             w(f"| {level.capitalize()} | " + " | ".join(fmt(c[p], 2) for p in parts)
               + f" | {fmt(sum(c[p] for p in parts), 2)} | {fmt(r['total']['frame_ms']['mean'], 2)} |")
         w("")
+    # Reports from demo 26 after the GPU timing plan (FrameStats::gpu) have it, where the GPU can.
+    if all(r["total"].get("gpu_ms") for r in reports.values()):
+        gpu_parts = ["total", "shadows", "textures", "main"]
+        compared = [level for level in reports if level in base and base[level]["total"].get("gpu_ms")]
+        w("### The GPU's time")
+        w("")
+        w("`GpuTimings`, ms per frame, means. *total* is what the GPU took; the parts split it by when each "
+          "was finished, which isn't always what each costs (a GPU may work on the main pass during the "
+          "shadow passes). *cpu work*: the CPU's split above without *sync*, *wait* and *present*, where "
+          "it may wait for the GPU or the display.")
+        w("")
+        head = ("| Level | Camera | " + " | ".join(gpu_parts) + " |"
+                + (" total before |" if compared else "") + " cpu work | frame |")
+        w(head)
+        w("|" + " --- |" * (head.count("|") - 1))
+        waits = ("sync", "wait", "present")
+        for level, r in reports.items():
+            rows = [("*all*", r["total"], base[level]["total"] if level in compared else None)]
+            rows += [(v["view"], v, base[level]["views"][k] if level in compared else None)
+                     for k, v in enumerate(r["views"])]
+            for name_, v, b in rows:
+                g = v.get("gpu_ms")
+                if not g:
+                    continue
+                before = ""
+                if compared:
+                    b_gpu = b.get("gpu_ms") if b else None
+                    before = f" {fmt(b_gpu['total'], 2)} |" if b_gpu else " |"
+                work = sum(ms for part, ms in v["cpu_ms"].items() if part not in waits)
+                w(f"| {level.capitalize()} | {name_} | " + " | ".join(fmt(g[p], 2) for p in gpu_parts)
+                  + f" |{before} {fmt(work, 2)} | {fmt(v['frame_ms']['mean'], 2)} |")
+        w("")
     w("### Per camera")
     w("")
     w("Draws, culled nodes and shadow draws are means per frame; times in ms." + (" *fps before*: the baseline's." if base else ""))

@@ -740,6 +740,7 @@ impl Demo for CityBenchmarkDemo {
                 sample.nodes_updated = scene.nodes_updated;
                 sample.binds = stats.binds;
                 sample.timings = stats.timings;
+                sample.gpu = stats.gpu;
             }
         }
     }

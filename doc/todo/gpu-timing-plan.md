@@ -1,12 +1,14 @@
 # GPU time per pass: plan
 
 The engine says where a frame's time goes on the CPU (`FrameStats::timings`) but nothing about the
-GPU. Since the hierarchy traversal the GPU sets the frame rate at demo 26's Extreme on Windows
+GPU. After the hierarchy traversal the GPU seemed to set the frame rate at demo 26's Extreme on
+Windows, which step 2 showed to be wrong
 (see *Suggested order* in [engine-performance-improvements.md](engine-performance-improvements.md)),
 and any application may meet the same question: which pass is the time spent in? The aim is an
 answer in `FrameStats`, for every application, with no work on its side.
 
-**Status**: step 1 is done on Windows (see *What step 1 found*); not run on the phone.
+**Status**: steps 1 and 2 are done on Windows (see *What step 1 found* and *What step 2 found*);
+not run on the phone.
 
 ## What there is today
 
@@ -128,6 +130,43 @@ Windows (Adreno X1-85), demo 26, release; temporary code, removed.
 - **Minimizing the window ended the program**, before this step too: a frame drawn before winit
   said so made a swapchain of 0x0. Fixed on its own.
 
+### What step 2 found
+
+Windows, demo 26, release, whole runs; the same code with the timer and with it turned off, in
+turn (off, on, on, off; Extreme off, on).
+
+- **No cost that can be measured**, so the timer is always on (open question 1):
+
+  | fps | off | on |
+  | --- | --- | --- |
+  | Light | 105.0, 94.4 | 100.5, 100.3 |
+  | Medium | 101.8, 95.6 | 101.5 |
+  | Heavy | 36.0, 35.1 | 36.1, 34.5 |
+  | Extreme | 14.2 | 14.2 |
+
+  Two runs of one build differ by up to 11 %, so a cost of a few percent at Light or Medium
+  wouldn't show.
+- **One run didn't finish**: the first Medium run with the timer hadn't written its report after
+  300 s and was stopped. Its log was lost, so the reason isn't known; a minimized window or a
+  key that stops the run would look the same. 20 starts and 9 whole Medium runs after it, all
+  with the timer, went through with no error. If it happens again, keep the log.
+- **The GPU isn't the limit at Extreme**: 34 ms of a 70 ms frame, next to 52 ms of CPU work.
+- **The GPU and half of the CPU's work take turns.** Where the CPU waits, the frame is as long as
+  the GPU's time plus the CPU's work after *wait* (draw items to present), to about 1-4 ms:
+
+  | ms | GPU | CPU after *wait* | together | frame |
+  | --- | --- | --- | --- | --- |
+  | Extreme, all | 33.9 | 33.0 | 67.0 | 70.3 |
+  | Extreme, Above | 58.8 | 75.9 | 134.6 | 137.9 |
+  | Heavy, all | 15.4 | 11.1 | 26.4 | 27.7 |
+  | Light, Above | 9.1 | 4.0 | 13.1 | 13.9 |
+
+  So the CPU seems to start collecting a frame's draws only when the GPU has finished the frame
+  before, though two frames may be in flight. That would also explain why freezing the texts
+  only moved the time from *sync* to *wait*. If the two overlapped, Extreme could come near its
+  52 ms of CPU work. The cause isn't known (which wait it is: the frame's fence, the image, or
+  the image's fence): step 3 starts there, as it would help every application.
+
 ## How it is checked
 
 - **Unit tests**: ticks to seconds, the wrap at the valid bits, a device without timestamps,
@@ -150,8 +189,9 @@ Each step is its own commit, with tests:
 1. **Timestamps and `FrameStats::gpu`** (parts A, B and the struct), the HUD's line and the
    `debug` line. The checks above on Windows; support looked up on the phone.
 2. **Reports**: `gpu_ms` in demo 26's, a table in `perf_note.py`; the cost measured.
-3. **Find where the GPU's time goes** in demo 26 at Heavy and Extreme, on both devices: each of
-   shadows, MSAA, extras, interiors, rooms and the window's size changed alone. A note in
+3. **Find what makes the GPU and the CPU take turns** (*What step 2 found*): *wait* split into its
+   three waits, and how many images the swapchain has. Then **where the GPU's time goes** in
+   demo 26 at Heavy and Extreme, on both devices: each of shadows, MSAA, extras, interiors, rooms and the window's size changed alone. A note in
    `doc/perf/`, and the order of the next improvements decided from it.
 
 ## Open questions (my proposed answer in bold)
