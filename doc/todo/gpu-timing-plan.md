@@ -152,9 +152,14 @@ turn (off, on, on, off; Extreme off, on).
   300 s and was stopped. Its log was lost, so the reason isn't known; a minimized window or a
   key that stops the run would look the same. 20 starts and 9 whole Medium runs after it, all
   with the timer, went through with no error. If it happens again, keep the log.
-  **It happened again** on 2026-12-22 ([note](../perf/2026-12-22_1800_6601a6e.md)): commit `5c76864`,
-  Extreme, no frame-size change and no error in the log, stopped about half a minute in. The cause
-  is still not known; a process dump of the next one would show what it waits for.
+  **Explained since, for two later runs** (2026-12-22, one in the
+  [note](../perf/2026-12-22_1800_6601a6e.md), one of 26 runs with a watchdog in the engine): the
+  program didn't hang. Their logs show the demo created a second time, without a run, and the
+  watchdog saw frames going on for the whole 200 s. The demo's window takes the focus when it
+  starts, and `W`, `I`, `X` or `L` typed then changes a setting, which creates the demo again and
+  drops the run without a word. `W` posted to the window gives the same log and no report. Which key
+  it was in those runs isn't recorded. This first run's log is lost, so for it the same is only likely.
+  Not fixed yet: a run should ignore the keys that change settings, and say so when it is dropped.
 - **The GPU isn't the limit at Extreme**: 34 ms of a 70 ms frame, next to 52 ms of CPU work.
 - **The GPU and half of the CPU's work take turns.** Where the CPU waits, the frame is as long as
   the GPU's time plus the CPU's work after *wait* (draw items to present), to about 1-4 ms:
