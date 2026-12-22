@@ -8,6 +8,13 @@ Ordered by expected gain for the cost of the change.
 
 ## 1. Release removed GPU mesh buffers without waiting for the device
 
+**Done** ([measured](../perf/2026-12-22_1531_5c76864.md)): demo 26 at Heavy 42 → 59 fps, at Extreme
+15.1 → 20.5, *sync* at most 0.2 ms; the same as with its text frozen. Removed buffers wait in a queue
+(`retired.rs`) until no frame uses them; the data of all of a frame's new mesh buffers goes in one
+submission (`meshuploads.rs`) that nothing waits for. The *Check* below (one text, the 2026-11-10
+setup) wasn't run. Atlases still wait, when added and when removed. What follows describes the
+engine before it.
+
 **Problem**: removing a mesh buffer makes `sync_gpu_state` call `device_wait_idle`, 3–4 ms in
 every frame where a text changes, whatever its size.
 

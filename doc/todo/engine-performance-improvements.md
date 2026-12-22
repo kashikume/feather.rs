@@ -140,15 +140,17 @@ front of glass.
 
 **Problem**: every `create_buffer` is its own `vkAllocateMemory` (`buffers.rs:111`), and every
 copy waits for the whole queue (`queue_wait_idle` in `end_single_time_commands`, `other.rs:93`).
-A mesh buffer takes four allocations and two waits; a texture waits for its copy and again for
+A mesh buffer takes two allocations and, since
+[2026-12-22](../perf/2026-12-22_1531_5c76864.md), no wait: a frame's new ones share one staging buffer and
+one submission. A texture waits for its copy and again for
 its mipmaps. Devices limit the number of allocations (4,096 on many), and each one is slow.
 `get_memory_type_index` also queries the memory properties at every call.
 
 **Proposal**:
 
 - A simple sub-allocator: large blocks per memory type, buffers placed inside them.
-- One staging buffer and one submission for a mesh buffer's vertices and indices, and for a
-  texture's copy and mipmaps; wait on a fence instead of the queue.
+- One submission for a texture's copy and mipmaps, not waited for, as mesh buffers have now
+  (`meshuploads.rs`, `retired.rs`).
 - Query the memory properties once, at device creation.
 
 Together with item 1 of [text-performance-improvements.md](text-performance-improvements.md)
@@ -177,10 +179,10 @@ All of these need nothing from applications.
    - each frame waited for the previous one through a reused fence: **done**
      ([measured](../perf/2026-12-22_1313_48072d3.md)), Heavy +57 % and Extreme +41 % when no text
      changes, Heavy +24 % in demo 26 as it is;
-   - when a text changes, `device_wait_idle` in *sync* waits for the same frame: **next** (item 1
-     of [text-performance-improvements.md](text-performance-improvements.md)). At Heavy demo 26 has
-     42.5 fps with its changing text and 57.4 without.
-2. Item 2, packing per node, starting with a split of *pack* so the next change is measured,
+   - when a text changes, `device_wait_idle` in *sync* waited for the same frame: **done** (item 1
+     of [text-performance-improvements.md](text-performance-improvements.md),
+     [measured](../perf/2026-12-22_1531_5c76864.md)): Heavy +39 %, Extreme +36 % in demo 26 as it is.
+2. **Next**: item 2, packing per node, starting with a split of *pack* so the next change is measured,
    not guessed. It is now the engine's largest part of the frame at Heavy and Extreme.
 3. Items 3 and 4, small and local, each measured before and after with the timing split.
 4. Item 5 once the interleaving is counted: it matters only for scenes with much transparency.

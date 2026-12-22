@@ -14,6 +14,7 @@ done about the findings.
 - **Changing one-mesh text makes the CPU wait for the GPU**, 3–4 ms per frame with any change,
   regardless of how much text changes: removing a mesh buffer waits for the device to go idle
   and uploading a new one waits for the copy.
+  **No longer** since 2026-12-22: nothing waits, see [the measurement](perf/2026-12-22_1531_5c76864.md).
 - **Updating glyph nodes is slower than rebuilding meshes** (1.8 ms vs 1.0 ms for 2,000 glyphs):
   setting uniforms by name costs more than generating the vertices.
 
@@ -98,6 +99,8 @@ With 2,043 nodes the frame is CPU-bound: the time spent waiting for the GPU drop
 Driver overhead is not the main cost: recording and submitting are 1.3 ms of the 15 ms.
 
 ### One mesh: waiting for the GPU when text changes
+
+Fixed on 2026-12-22 ([measured](perf/2026-12-22_1531_5c76864.md)); this is how it was.
 
 Every frame in which a text changes, sync costs 3–4 ms, as much for one 20-character text as for
 40 lines:
