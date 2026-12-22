@@ -79,6 +79,10 @@ a frame; the walk is 5.8 ms, transforms 0.5 ms. The plan also covers item 2 of
 
 ### 2. Packing per node
 
+**Done, its first part** ([measured](../perf/2026-12-22_1800_6601a6e.md)): the last node's result is reused, *pack* halved
+(Extreme 26.7 → 13.6 ms), Heavy 53.9 → 62.6 fps and Extreme 18.8 → 24.9 on Windows; the phone isn't
+measured. Before going on, *pack* has to be split again. What follows describes the engine before it.
+
 **Problem**: *pack* is 19.5 ms at Extreme on Windows and 45 ms on the phone, about 1 µs per
 drawn node. For every node, every frame, `pack_draw` looks up each uniform block's shared key
 (a hash lookup per block), and for an instanced shader fills the blocks that miss it into a
@@ -201,7 +205,7 @@ All of these need nothing from applications.
    10.7 → 13.5. Found there: the display stays at 60 fps in a run though it can do 120, probably
    because the engine doesn't ask for a rate; not checked.
 2. **Next**: item 2, packing per node. *Pack* is split ([measured](../perf/2026-12-22_1656_5c76864.md)); reusing the last
-   node's result comes first. It is now the engine's largest part of the frame at Heavy and Extreme.
+   node's result is **done** ([measured](../perf/2026-12-22_1800_6601a6e.md)): *pack* halved, Heavy +16 %, Extreme +32 %.
 3. Items 3 and 4, small and local, each measured before and after with the timing split.
 4. Item 5 once the interleaving is counted: it matters only for scenes with much transparency.
 5. Item 6 is larger and needs its own design; it is about loading, not frames.

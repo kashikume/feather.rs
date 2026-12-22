@@ -152,6 +152,9 @@ turn (off, on, on, off; Extreme off, on).
   300 s and was stopped. Its log was lost, so the reason isn't known; a minimized window or a
   key that stops the run would look the same. 20 starts and 9 whole Medium runs after it, all
   with the timer, went through with no error. If it happens again, keep the log.
+  **It happened again** on 2026-12-22 ([note](../perf/2026-12-22_1800_6601a6e.md)): commit `5c76864`,
+  Extreme, no frame-size change and no error in the log, stopped about half a minute in. The cause
+  is still not known; a process dump of the next one would show what it waits for.
 - **The GPU isn't the limit at Extreme**: 34 ms of a 70 ms frame, next to 52 ms of CPU work.
 - **The GPU and half of the CPU's work take turns.** Where the CPU waits, the frame is as long as
   the GPU's time plus the CPU's work after *wait* (draw items to present), to about 1-4 ms:
