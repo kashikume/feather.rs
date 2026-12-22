@@ -216,10 +216,14 @@ Each step is its own commit, with tests:
 
   *Draw items*, *pack* and *update* are unchanged (within the runs' noise). Same picture in the
   debug build (demos 0 and 26), validation clean.
-- **Step 3, Windows done; Android left** (no phone connected).
-  [Note](../perf/2026-12-22_0942_8104855.md), every level, against the engine from before the
+- **Step 3 done; the plan is complete.**
+  [Windows](../perf/2026-12-22_0942_8104855.md), every level, against the engine from before the
   plan built and run in the same session: *prepare* at Extreme 35.5 → 4.0 ms, *draw items* 9.6 →
   3.6 ms; fps Light +1 %, Medium +1 %, Heavy +16 %, Extreme +29 %. The computer was slower than
   when steps 1 and 2 were measured, so the numbers there and here don't compare. Part of the
   saved time is now spent waiting in *sync* and *wait*. `uniform_benchmark`: `update_nodes`
   about 0.57 → 0.05 ms for 2,000 glyph nodes, `set_text` about 0.1 ms slower.
+  [Galaxy S25](../perf/2026-12-22_1127_451d5e5.md), both builds in one session: *prepare* 81–89 % lower at every level
+  (Extreme 59.3 → 6.3 ms); fps Extreme +31 %, Heavy +7 % (one run each), Light and Medium no
+  measurable gain. *Sync* grows there too. Left open: what *sync* waits for, and why `set_text`
+  is slower.

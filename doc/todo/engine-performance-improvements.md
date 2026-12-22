@@ -46,11 +46,12 @@ drawn node's uniform blocks and instance values) and walking the nodes for draw 
 
 ### 1. Cheaper hierarchy traversal
 
-**Done, but for measuring on Android** ([plan and status](hierarchy-traversal-plan.md),
-[Windows note](../perf/2026-12-22_0942_8104855.md)): children in a list, a root list kept by the
+**Done** ([plan and status](hierarchy-traversal-plan.md), notes:
+[Windows](../perf/2026-12-22_0942_8104855.md), [Android](../perf/2026-12-22_1127_451d5e5.md)): children in a list, a root list kept by the
 scene, uniforms recomputed only where they can have changed. At Extreme on Windows, both builds
-in the same session: *prepare* 35.5 → 4.0 ms, *draw items* 9.6 → 3.6 ms, 11.4 → 14.6 fps. What
-follows describes the engine before it.
+in the same session: *prepare* 35.5 → 4.0 ms, *draw items* 9.6 → 3.6 ms, 11.4 → 14.6 fps; on the Galaxy S25
+59.3 → 6.3 ms, 13.5 → 6.7 ms, 6.4 → 8.4 fps, with no measurable gain at Light and Medium. Part
+of the saved time is now spent in *sync*. What follows describes the engine before it.
 
 **Problem**:
 
@@ -161,7 +162,9 @@ The aim is a general engine that is easy to use, not a fast demo: changes that h
 application with no work on its side come first, and demo 26 is one measurement among others.
 All of these need nothing from applications.
 
-1. Item 1, the hierarchy traversal: done, to be measured on Android.
+1. Item 1, the hierarchy traversal: done. Next, find what *sync* waits for (14 ms at Extreme on
+   Windows, 22 on the phone); most likely `device_wait_idle` when mesh buffers are removed,
+   item 1 of [text-performance-improvements.md](text-performance-improvements.md).
 2. Item 2, packing per node, starting with a split of *pack* so the next change is measured,
    not guessed. It is now the engine's largest part of the frame at Heavy and Extreme.
 3. Items 3 and 4, small and local, each measured before and after with the timing split.
