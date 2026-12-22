@@ -8,7 +8,7 @@ and any application may meet the same question: which pass is the time spent in?
 answer in `FrameStats`, for every application, with no work on its side.
 
 **Status**: all three steps are done on Windows (see *What step 1 found*, *What step 2 found* and
-*What step 3 found*). Left: the phone, for all of them. The fix step 3 found isn't made yet.
+*What step 3 found*), and so is the fix step 3 found. Left: the phone, for all of them.
 
 ## What there is today
 
@@ -178,10 +178,13 @@ All of it, with the numbers: [../perf/2026-12-22_1247_f184d1d.md](../perf/2026-1
 - **The GPU's time has no single large part** there: shadows 8-9 ms of about 58, the other
   features less or within the noise, and the window's size no difference.
 
-**The fix, proposed**: keep with each image the number of the frame last drawn to it, and wait only
+**The fix**, done ([../perf/2026-12-22_1313_48072d3.md](../perf/2026-12-22_1313_48072d3.md): Heavy +57 %, Extreme
++41 % when no text changes; Heavy +24 % in demo 26 as it is): keep with each image the number of the frame last drawn to it, and wait only
 if that frame is still in flight. The rule as a function of its own, tested for 2 to 5 images;
 validation clean (what belongs to an image, its command buffer, uniforms and queries, must not be
-in use); demo 26 before and after, the builds in turn.
+in use); demo 26 before and after, the builds in turn. Synchronization validation also found that
+the main pass has to wait for the previous frame's writes to the shared colour and depth images,
+which the old wait had hidden.
 
 ## How it is checked
 
