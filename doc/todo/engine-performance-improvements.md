@@ -166,10 +166,11 @@ All of these need nothing from applications.
    measured too: the GPU, when texts change (item 1 of
    [text-performance-improvements.md](text-performance-improvements.md), with the numbers).
    Removing that wait gives at most 8 % at Heavy and 1 % at Extreme, because **on Windows the GPU
-   now sets the frame rate** at Extreme from every camera but Crossroads. So first measure
-   the GPU's time per pass (the engine has no GPU timers; plan:
-   [gpu-timing-plan.md](gpu-timing-plan.md)): less CPU work, item 2 included, raises
-   the frame rate only where the CPU is the limit. The phone wasn't checked for this.
+   now sets the frame rate** at Extreme from every camera but Crossroads. The engine has GPU
+   times since then (`FrameStats::gpu`, [gpu-timing-plan.md](gpu-timing-plan.md)), and the first
+   ones put this in doubt: about 31 ms of GPU work in a 52 ms frame at Extreme, next to about
+   35 ms of CPU work. Steps 2 and 3 of that plan settle it: less CPU work, item 2 included,
+   raises the frame rate only where the CPU is the limit. The phone wasn't checked for this.
 2. Item 2, packing per node, starting with a split of *pack* so the next change is measured,
    not guessed. It is now the engine's largest part of the frame at Heavy and Extreme.
 3. Items 3 and 4, small and local, each measured before and after with the timing split.

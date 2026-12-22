@@ -2759,6 +2759,35 @@ mod tests {
     }
 
     #[test]
+    fn hud_shows_gpu_times_only_when_there_are_some() {
+        use feather::featherapp::GpuTimings;
+
+        let mut hud = TestHud::new(&SourceAssets).unwrap();
+        hud.set_window_size(1024, 768);
+        let stats = |gpu| FrameStats {
+            gpu,
+            ..FrameStats::default()
+        };
+        let gpu = GpuTimings {
+            shadows: 0.001,
+            textures: 0.0,
+            main: 0.004,
+        };
+        hud.update(0.0).unwrap();
+        // A frame without them doesn't count in the mean.
+        hud.set_frame_stats(&stats(None), 0);
+        hud.set_frame_stats(&stats(Some(gpu)), 0);
+        hud.update(0.6).unwrap();
+        assert_eq!(
+            hud.get_scene_lines(),
+            [("GPU ms: 5.0", "shadows 1.0  textures 0.0  main 4.0")]
+        );
+        hud.set_frame_stats(&stats(None), 0);
+        hud.update(1.2).unwrap();
+        assert!(hud.get_scene_lines().is_empty());
+    }
+
+    #[test]
     fn hud_shows_the_frame_stats() {
         let mut hud = TestHud::new(&SourceAssets).unwrap();
         hud.set_window_size(1024, 768);

@@ -166,8 +166,56 @@ pub struct FrameStats {
     pub collect_time: f32,
     /// Where the frame's time went on the CPU.
     pub timings: FrameTimings,
+    /// Where an earlier frame's time went on the GPU (usually one of the last three: reading
+    /// the times never waits for the GPU). `None` for the first frames, after the window's
+    /// size changes, and when the GPU has no timestamps.
+    pub gpu: Option<GpuTimings>,
     /// What the frame's main and texture passes bound (shadow passes apart).
     pub binds: BindCounts,
+}
+
+/// Where a frame's time went on the GPU (`FrameStats::gpu`), in seconds, in the order the GPU
+/// does it. Uploading meshes and images isn't in them.
+///
+/// `total` is what the frame took. The parts split it by when each was finished, which isn't
+/// always what each costs: a GPU may start on a pass while it still draws the one before (tile
+/// based ones process the main pass's vertices during the shadow passes), and that work isn't
+/// in the later part. To learn what something costs, turn it off and compare the totals.
+///
+/// The GPU's clock changes with its load and temperature, and the times with it, even twofold:
+/// compare times taken one after the other, under the same load.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GpuTimings {
+    /// The shadow passes of every scene.
+    pub shadows: f32,
+    /// The texture scenes (`FeatherApp::get_texture_scene`), with their mipmaps.
+    pub textures: f32,
+    /// The main pass: every scene of the window, with the multisampling resolve.
+    pub main: f32,
+}
+
+impl std::ops::AddAssign for GpuTimings {
+    fn add_assign(&mut self, other: Self) {
+        self.shadows += other.shadows;
+        self.textures += other.textures;
+        self.main += other.main;
+    }
+}
+
+impl GpuTimings {
+    /// Every part multiplied by `factor` (e.g. `1 / frames` to average a sum).
+    pub fn scaled(&self, factor: f32) -> Self {
+        Self {
+            shadows: self.shadows * factor,
+            textures: self.textures * factor,
+            main: self.main * factor,
+        }
+    }
+
+    /// All the parts added together.
+    pub fn total(&self) -> f32 {
+        self.shadows + self.textures + self.main
+    }
 }
 
 /// Where a frame's time went on the CPU (`FrameStats::timings`), in seconds, in the order the

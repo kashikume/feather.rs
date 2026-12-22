@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Result};
 
 use feather::assetsprovider::AssetsProvider;
-use feather::featherapp::{FrameStats, FrameTimings, SceneStats};
+use feather::featherapp::{FrameStats, FrameTimings, GpuTimings, SceneStats};
 use feather::math::Vec4;
 use feather::scene::Scene;
 use feather::text::{create_text_material, TextBuilder, TextMethod};
@@ -77,6 +77,9 @@ pub struct TestHud {
     collect_time: f32,
     /// The frames' CPU time split, summed like `collect_time`.
     timings: FrameTimings,
+    /// The GPU times summed since the last time shown, and how many frames had them.
+    gpu: GpuTimings,
+    gpu_frames: u32,
     stats_frames: u32,
 }
 
@@ -180,6 +183,8 @@ impl TestHud {
             demo_scenes: 0,
             collect_time: 0.0,
             timings: FrameTimings::default(),
+            gpu: GpuTimings::default(),
+            gpu_frames: 0,
             stats_frames: 0,
         })
     }
@@ -218,13 +223,18 @@ impl TestHud {
     /// time averaged over the frames since the last time, then two lines per scene: the
     /// texture scenes' ("Texture 0", ...), the demo's ("Scene 0", ...) and the last
     /// `hud_scenes`, the HUD's own, drawn after them ("HUD"). When the engine measured them,
-    /// two more lines give the frame's CPU time split (`FrameTimings`), averaged too.
+    /// two more lines give the frame's CPU time split (`FrameTimings`), averaged too, and two
+    /// the GPU's (`GpuTimings`).
     pub fn set_frame_stats(&mut self, stats: &FrameStats, hud_scenes: usize) {
         self.stats.clone_from(&stats.scenes);
         self.texture_stats.clone_from(&stats.texture_scenes);
         self.demo_scenes = stats.scenes.len().saturating_sub(hud_scenes);
         self.collect_time += stats.collect_time;
         self.timings += stats.timings;
+        if let Some(gpu) = stats.gpu {
+            self.gpu += gpu;
+            self.gpu_frames += 1;
+        }
         self.stats_frames += 1;
     }
 
@@ -304,9 +314,14 @@ impl TestHud {
                     if self.timings.total() > 0.0 {
                         lines.push(timing_lines(&self.timings, self.stats_frames));
                     }
+                    if self.gpu_frames > 0 {
+                        lines.push(gpu_lines(&self.gpu, self.gpu_frames));
+                    }
                     self.panel_mut().set_scene_lines(lines);
                     self.collect_time = 0.0;
                     self.timings = FrameTimings::default();
+                    self.gpu = GpuTimings::default();
+                    self.gpu_frames = 0;
                     self.stats_frames = 0;
                 }
                 self.panel_mut().fps.set_text(shown);
@@ -495,9 +510,43 @@ fn timing_lines(sum: &FrameTimings, frames: u32) -> (String, String) {
     )
 }
 
+/// The two HUD lines of the GPU time split, `sum` over `frames` frames, in ms per frame.
+fn gpu_lines(sum: &GpuTimings, frames: u32) -> (String, String) {
+    let mean = sum.scaled(1000.0 / frames.max(1) as f32);
+    (
+        format!("GPU ms: {:.1}", mean.total()),
+        format!(
+            "shadows {:.1}  textures {:.1}  main {:.1}",
+            mean.shadows, mean.textures, mean.main
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_lines_show_milliseconds_per_frame() {
+        // Two frames' sums.
+        let mut sum = GpuTimings {
+            shadows: 0.002,
+            textures: 0.0,
+            main: 0.010,
+        };
+        sum += GpuTimings {
+            shadows: 0.001,
+            textures: 0.001,
+            main: 0.020,
+        };
+        assert_eq!(
+            gpu_lines(&sum, 2),
+            (
+                "GPU ms: 17.0".to_string(),
+                "shadows 1.5  textures 0.5  main 15.0".to_string()
+            )
+        );
+    }
 
     #[test]
     fn timing_lines_show_milliseconds_per_frame() {

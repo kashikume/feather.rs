@@ -6,6 +6,7 @@ use super::buffers::FrameUniformBuffer;
 use super::featherapp::FeatherApp;
 use super::gpuimage::GpuImage;
 use super::gpumeshbuffer::GpuMeshBuffer;
+use super::gputimer::GpuTimer;
 use super::physicaldevice::DeviceFeatures;
 use super::pipeline::{PipelineKey, ShaderPipeline};
 use super::scenetexture::SceneTextureGpu;
@@ -75,6 +76,9 @@ pub struct AppData {
     pub frame_uniforms: Vec<Option<FrameUniformBuffer>>,
     // Command Buffers
     pub command_buffers: Vec<vk::CommandBuffer>,
+    /// Times the frames on the GPU, while there is a swapchain; `None` when the GPU has no
+    /// timestamps.
+    pub gpu_timer: Option<GpuTimer>,
     // Sync Objects
     pub image_available_semaphores: Vec<vk::Semaphore>,
     pub render_finished_semaphores: Vec<vk::Semaphore>,

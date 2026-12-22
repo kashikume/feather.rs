@@ -116,8 +116,10 @@ left corner shows the demo's number and name, the frame rate, and what the engin
 draws, i.e. nodes drawn, nodes culled as out of view and shadow draws, and the scene's nodes,
 meshes, mesh buffers and atlases; then where the frame's CPU time goes, in ms: the app's update,
 preparing the scenes, syncing the GPU state, waiting for the GPU or the display, walking the nodes,
-sorting, packing uniforms, uploading them, recording and presenting; from
-`FeatherApp::on_frame_stats`, `FrameStats::timings`). All are the app's own HUD
+sorting, packing uniforms, uploading them, recording and presenting; and where an earlier frame's
+GPU time went: the shadow passes, the texture scenes and the main pass, when the GPU has
+timestamps; from `FeatherApp::on_frame_stats`, `FrameStats::timings` and `FrameStats::gpu`). All
+are the app's own HUD
 (`apps/testapp/src/testapp/testapp_hud.rs`), made with [`feather-ui`](#ui) and drawn after the
 demo's scenes, so it shows in full screen too. It takes the mouse first; demos get what it
 doesn't take. **H** hides it (and shows it again), e.g. for screenshots; while hidden, the mouse

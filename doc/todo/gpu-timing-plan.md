@@ -6,6 +6,8 @@ GPU. Since the hierarchy traversal the GPU sets the frame rate at demo 26's Extr
 and any application may meet the same question: which pass is the time spent in? The aim is an
 answer in `FrameStats`, for every application, with no work on its side.
 
+**Status**: step 1 is done on Windows (see *What step 1 found*); not run on the phone.
+
 ## What there is today
 
 - **One command buffer a frame** (`record_command_buffer`), one per swapchain image, submitted
@@ -46,7 +48,7 @@ passes, one after the main pass. A part's time is the difference of its two bord
 
 - **Why borders and one stage**: a timestamp at `BOTTOM_OF_PIPE` is written once everything before
   it has finished, in submission order. So the first one also waits for the previous frame, the
-  parts don't overlap, and they add up to the total. A start at `TOP_OF_PIPE` would count the
+  parts add up to the total (but see *What step 1 found*: they aren't what each pass costs). A start at `TOP_OF_PIPE` would count the
   previous frame's work into this one.
 - **Not inside a pass**: these GPUs draw in tiles, so a pass's draws aren't finished one after the
   other, and a timestamp between two scenes of the main pass would mean nothing. What the main
@@ -97,6 +99,34 @@ pub struct GpuTimings {
 - **The driver** may reorder or merge work around tile rendering. The check below decides whether
   the numbers can be trusted.
 - **Uploads** aren't in any part.
+
+### What step 1 found
+
+Windows (Adreno X1-85), demo 26, release; temporary code, removed.
+
+- **The total can be trusted.** With the GPU left idle before each frame, the time from the submit
+  to its fence was 0.3-0.5 ms longer than the timestamps' total, at 4 ms as at 49 ms.
+- **The parts aren't what each pass costs.** Extreme, the GPU idle before each frame, ms:
+
+  | | shadows | the same shadow pass again | main | total |
+  | --- | --- | --- | --- | --- |
+  | as it is | 8.3 | | 10.7 | 19.0 |
+  | shadow pass recorded twice | 8.3 | 7.5 | 3.6 | 19.5 |
+
+  A second shadow pass costs almost nothing in total: *main* gets shorter by as much. With
+  shadows off, *main* gets longer and the total hardly changes (Light: 4.0 and 3.6-3.9). The
+  likely reason: the GPU processes the main pass's vertices while it draws the shadow passes, and
+  *main* is only what is left after them. MSAA off took about 3 ms of *main*, and a smaller window
+  nothing that could be seen, which fits a main pass limited by its vertices. So step 3 has to
+  compare totals with things turned off, not read the parts.
+- **The clock matters more than expected**: the same view took 19 ms in one session and 42 ms in
+  another a few minutes earlier. Only runs in turn can be compared.
+- **Main doesn't include waiting for the display** at Light: 2.0 ms of a 9 ms frame.
+- **Is the GPU the limit at Extreme?** Not by itself: about 31 ms of a 52 ms frame, next to about
+  35 ms of CPU work (*wait* and the waiting in *sync* left out). These are the once-a-second
+  `debug` lines, single frames; step 2's means are needed to say more.
+- **Minimizing the window ended the program**, before this step too: a frame drawn before winit
+  said so made a swapchain of 0x0. Fixed on its own.
 
 ## How it is checked
 

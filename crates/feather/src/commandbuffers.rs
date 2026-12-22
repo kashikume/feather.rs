@@ -128,13 +128,23 @@ pub unsafe fn record_command_buffer(
 
     device.begin_command_buffer(command_buffer, &info)?;
 
+    let timer = data.gpu_timer.as_ref();
+    if let Some(timer) = timer {
+        timer.begin(device, command_buffer, image_index);
+    }
     if let Some(renderer) = &data.shadow_renderer {
         for pass in shadow_passes {
             record_shadow_pass(device, command_buffer, renderer, pass);
         }
     }
+    if let Some(timer) = timer {
+        timer.after_shadows(device, command_buffer, image_index);
+    }
     for pass in texture_passes {
         binds += record_texture_pass(device, command_buffer, pass, draws);
+    }
+    if let Some(timer) = timer {
+        timer.after_textures(device, command_buffer, image_index);
     }
 
     let render_area = vk::Rect2D::builder()
@@ -166,6 +176,9 @@ pub unsafe fn record_command_buffer(
     binds += record_draws(device, command_buffer, &draws[window_draws], *render_area);
 
     device.cmd_end_render_pass(command_buffer);
+    if let Some(timer) = timer {
+        timer.after_main(device, command_buffer, image_index);
+    }
     device.end_command_buffer(command_buffer)?;
 
     Ok(binds)

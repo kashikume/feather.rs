@@ -54,6 +54,7 @@ use super::featherapp::{FeatherApp, FrameStats, FrameTimings, SceneStats, PIXELS
 use super::framebuffers::create_framebuffers;
 use super::gpuimage::{create_texture_sampler, GpuImage, UploadContext};
 use super::gpumeshbuffer::GpuMeshBuffer;
+use super::gputimer::GpuTimer;
 use super::instance::create_instance;
 use super::logicaldevice::create_logical_device;
 use super::material::MAX_MATERIAL_TEXTURES;
@@ -105,6 +106,28 @@ struct FrameDraws {
 enum SceneSlot {
     Window(usize),
     Texture(usize),
+}
+
+/// Makes the GPU timer for the swapchain's images (`AppData::gpu_timer`), if the graphics queue,
+/// of family `graphics`, has timestamps.
+unsafe fn create_gpu_timer(
+    instance: &Instance,
+    device: &Device,
+    data: &mut AppData,
+    graphics: u32,
+) -> Result<()> {
+    let family = instance.get_physical_device_queue_family_properties(data.physical_device)
+        [graphics as usize];
+    let limits = instance
+        .get_physical_device_properties(data.physical_device)
+        .limits;
+    data.gpu_timer = GpuTimer::create(
+        device,
+        data.swapchain.swapchain_images.len(),
+        family.timestamp_valid_bits,
+        limits.timestamp_period,
+    )?;
+    Ok(())
 }
 
 /// The scene in `slot`.
@@ -225,6 +248,7 @@ impl App {
             fallback_shadow_map: None,
             frame_uniforms: Vec::new(),
             command_buffers: Vec::new(),
+            gpu_timer: None,
             image_available_semaphores: Vec::new(),
             render_finished_semaphores: Vec::new(),
             in_flight_fences: Vec::new(),
@@ -285,6 +309,10 @@ impl App {
         )?);
         data.app.on_create()?;
         create_command_buffers(&device, &mut data)?;
+        create_gpu_timer(&instance, &device, &mut data, queue_families.graphics)?;
+        if data.gpu_timer.is_none() {
+            log::info!("The GPU has no timestamps: no GPU times in the frame stats.");
+        }
         data.frame_uniforms
             .resize_with(data.swapchain.swapchain_images.len(), || None);
         create_sync_objects(&device, &mut data)?;
@@ -422,6 +450,15 @@ impl App {
                 ms(t.record),
                 ms(t.present)
             );
+            if let Some(gpu) = &stats.gpu {
+                log::debug!(
+                    "  GPU: {:.2} ms; shadows {:.2}, textures {:.2}, main {:.2} ms",
+                    ms(gpu.total()),
+                    ms(gpu.shadows),
+                    ms(gpu.textures),
+                    ms(gpu.main)
+                );
+            }
             for (index, s) in stats.scenes.iter().enumerate() {
                 log::debug!(
                     "  Scene {index}: {} draws, {} culled, {} shadow draws; {} nodes, {} meshes, \
@@ -1226,8 +1263,14 @@ impl App {
         self.data.images_in_flight[image_index] = in_flight_fence;
         timings.wait = lap();
 
+        // The last frame drawn to this image is done (its fence, above).
+        let gpu = match &self.data.gpu_timer {
+            Some(timer) => timer.read(&self.device, image_index)?,
+            None => None,
+        };
         let mut stats = FrameStats {
             timings,
+            gpu,
             ..FrameStats::default()
         };
         let mut frame = self.collect_draws(&mut stats)?;
@@ -1268,6 +1311,9 @@ impl App {
 
         self.device
             .queue_submit(self.data.graphics_queue, &[submit_info], in_flight_fence)?;
+        if let Some(timer) = &mut self.data.gpu_timer {
+            timer.submitted(image_index);
+        }
 
         let swapchains = &[self.data.swapchain.swapchain];
         let image_indices = &[image_index as u32];
@@ -1342,6 +1388,12 @@ impl App {
         create_depth_objects(&self.instance, &self.device, &mut self.data)?;
         create_framebuffers(&self.device, &mut self.data)?;
         create_command_buffers(&self.device, &mut self.data)?;
+        create_gpu_timer(
+            &self.instance,
+            &self.device,
+            &mut self.data,
+            self.queue_families.graphics,
+        )?;
         self.data
             .frame_uniforms
             .resize_with(self.data.swapchain.swapchain_images.len(), || None);
@@ -1395,6 +1447,9 @@ impl App {
     unsafe fn destroy_swapchain(&mut self) {
         self.device.free_command_buffers(self.data.command_pool, &self.data.command_buffers);
         self.data.command_buffers.clear();
+        if let Some(timer) = self.data.gpu_timer.take() {
+            timer.destroy(&self.device);
+        }
         self.data.frame_uniforms.drain(..).flatten().for_each(|b| b.destroy(&self.device));
         self.device.destroy_image_view(self.data.depth_image_view, None);
         self.device.free_memory(self.data.depth_image_memory, None);
