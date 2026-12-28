@@ -90,6 +90,7 @@ The viking room used by the test app ([`apps/testapp/resources/demo_000_viking_r
 | `cameras`   | array of cameras  | no       | What the scene can be seen through, see [Cameras](#cameras) |
 | `active_camera` | string        | no       | Name of the camera the scene is drawn through (default: the first) |
 | `root`      | node              | **yes**  | The root of the node tree                  |
+| `mirrors`   | array of mirrors  | no       | Nodes showing the scene's reflection, see [Mirrors](#mirrors) |
 
 The lists are loaded in this order:
 1. atlases;
@@ -97,7 +98,8 @@ The lists are loaded in this order:
 3. shaders;
 4. materials;
 5. cameras;
-6. nodes.
+6. nodes;
+7. mirrors.
 
 So an object can only refer to objects of a kind loaded before it. Within a list, the order of
 items doesn't matter.
@@ -156,8 +158,10 @@ cinema screen showing a live scene.
 | `msaa`   | boolean | no       | Draw with the device's multisampling, resolved into the texture (default `true`) |
 
 It holds sRGB colours (no `color_space`) and has no `metadata`: the whole texture is used. Its
-mipmaps are made again every frame. Until a scene is drawn into it, it samples as the fallback
-texture.
+mipmaps are made again every frame. Texture coordinates outside 0–1 give the edge's colour (other
+atlases repeat). Until a scene is drawn into it, it samples as the fallback texture.
+
+A scene texture can also hold a mirror's reflection of its own scene, see [Mirrors](#mirrors).
 
 ### Textures
 
@@ -629,6 +633,26 @@ Defaults: `eye` `[0, 0, 0]`, `target` `[0, 0, -1]` and `up` `[0, 1, 0]`, so it s
 plane with Y up; `near` `-1000` and `far` `1000`, so objects between z = -1000 and z = 1000 are
 visible, the nearer ones (greater z) over the farther ones. With `"origin": "top_left"` and
 `"height": 768`, the screen spans x `0..width` and y `-768..0`.
+
+## Mirrors
+
+A mirror joins a node, its glass, with a [scene texture](#scene-textures). While the glass is in
+view, the engine draws the scene into the texture as the glass reflects it (see the README's
+[Mirrors](../README.md#mirrors)); nothing is needed from the application.
+
+```json
+"mirrors": [{ "node": "Glass", "atlas": "Reflection" }]
+```
+
+| Field   | Type   | Required | Description                                                    |
+| ------- | ------ | -------- | -------------------------------------------------------------- |
+| `node`  | string | yes      | Name of the glass's node; no other node may have it            |
+| `atlas` | string | yes      | Name of a scene texture; each mirror needs its own             |
+
+The node's mesh must be a flat rectangle in its own XY plane facing +Z, like a
+[`plane`](#planes), and its transform must not shear it. Its material shows the texture, with a
+shader that samples it at `(1 - u, v)`. Demo 28 of the test app
+([`demo_028_mirror_scene.json`](../apps/testapp/resources/demo_028_mirror_scene.json)) has one.
 
 ## Not in the format yet
 

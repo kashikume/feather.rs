@@ -13,6 +13,7 @@ use crate::{
     bounds::Frustum,
     camera::Camera,
     material::{Material, MAX_MATERIAL_TEXTURES},
+    mirror::Mirror,
     object::Object,
     shader::{Shader, ShaderUniformNames},
     shadow::ShadowLight,
@@ -189,6 +190,7 @@ pub struct Scene {
     pub cameras: ObjDB<Camera>,
     active_camera: Option<usize>,
     shadow_light: Option<ShadowLight>,
+    mirrors: ObjDB<Mirror>,
     needs_create_mesh_buffer: bool,
     /// Animations changing the scene; see `add_animation`.
     animations: Animator<Scene>,
@@ -211,6 +213,7 @@ impl Scene {
             cameras: ObjDB::new(),
             active_camera: None,
             shadow_light: None,
+            mirrors: ObjDB::new(),
             needs_create_mesh_buffer: false,
             animations: Animator::new(),
         }
@@ -274,7 +277,8 @@ impl Scene {
 
     /// Removes a node and all its descendants from the scene. Their meshes and materials stay.
     /// Fails if the node does not exist.
-    /// Animations targeting any of the removed nodes (`Animation::get_target`) are cancelled.
+    /// Animations targeting any of the removed nodes (`Animation::get_target`) are cancelled, and
+    /// mirrors with a removed node as their glass are removed.
     pub fn remove_node(&mut self, node_handle: usize) -> Result<()> {
         self.disconnect_node(node_handle)?;
         self.roots.retain(|&r| r != node_handle);
@@ -288,6 +292,15 @@ impl Scene {
             removed.insert(handle);
         }
         self.animations.cancel_targeting(&removed);
+        let mirrors: Vec<usize> = self
+            .mirrors
+            .iter()
+            .filter(|m| removed.contains(&m.get_node()))
+            .map(|m| m.get_handle())
+            .collect();
+        for mirror in mirrors {
+            self.mirrors.remove(mirror);
+        }
         Ok(())
     }
 
@@ -774,6 +787,45 @@ impl Scene {
 
     pub fn active_camera_mut(&mut self) -> Option<&mut Camera> {
         self.cameras.get_mut(self.active_camera?)
+    }
+
+    // --- mirrors ---
+
+    /// Adds a mirror and returns its handle: while its glass is in the camera's view, the engine
+    /// draws the scene as the glass reflects it into the mirror's scene texture, every frame,
+    /// before the scene itself. See `mirror`. Only mirrors of the window's scenes are drawn, not
+    /// of texture scenes.
+    ///
+    /// Fails if the node or the atlas doesn't exist, if the atlas isn't a scene texture, or if
+    /// another mirror has it.
+    pub fn add_mirror(&mut self, mirror: Mirror) -> Result<usize> {
+        let (node, atlas) = (mirror.get_node(), mirror.get_atlas());
+        if self.nodes.get(node).is_none() {
+            anyhow::bail!("Node {node} not found");
+        }
+        let Some(texture) = self.atlases.get(atlas) else {
+            anyhow::bail!("Atlas {atlas} not found");
+        };
+        if texture.get_scene_texture().is_none() {
+            anyhow::bail!("Atlas {atlas} isn't a scene texture");
+        }
+        if self.mirrors.iter().any(|m| m.get_atlas() == atlas) {
+            anyhow::bail!("Atlas {atlas} is another mirror's");
+        }
+        Ok(self.mirrors.add(mirror))
+    }
+
+    /// Removes a mirror; its glass and its scene texture stay. Invalid handles are ignored.
+    pub fn remove_mirror(&mut self, handle: usize) {
+        self.mirrors.remove(handle);
+    }
+
+    pub fn get_mirror(&self, handle: usize) -> Option<&Mirror> {
+        self.mirrors.get(handle)
+    }
+
+    pub fn mirrors(&self) -> impl Iterator<Item = &Mirror> {
+        self.mirrors.iter()
     }
 
     pub fn create_mesh_buffer(&mut self) -> usize {

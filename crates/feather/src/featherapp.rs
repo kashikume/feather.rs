@@ -159,7 +159,8 @@ pub struct FrameStats {
     /// The stats of every scene, by index (`FeatherApp::get_scene_to_render`). A scene without
     /// a camera isn't drawn: it has no draws, but its resources are counted.
     pub scenes: Vec<SceneStats>,
-    /// The stats of every texture scene, by index (`FeatherApp::get_texture_scene`).
+    /// The stats of every texture scene, by index (`FeatherApp::get_texture_scene`), then of
+    /// every mirror drawn (`Scene::add_mirror`; those out of view aren't).
     pub texture_scenes: Vec<SceneStats>,
     /// How long the engine took to collect the draws of every scene and pack their uniforms, in
     /// seconds (`timings`: `draw_items` + `sort` + `pack`).
@@ -188,7 +189,7 @@ pub struct FrameStats {
 pub struct GpuTimings {
     /// The shadow passes of every scene.
     pub shadows: f32,
-    /// The texture scenes (`FeatherApp::get_texture_scene`), with their mipmaps.
+    /// The texture scenes (`FeatherApp::get_texture_scene`) and mirrors, with their mipmaps.
     pub textures: f32,
     /// The main pass: every scene of the window, with the multisampling resolve.
     pub main: f32,

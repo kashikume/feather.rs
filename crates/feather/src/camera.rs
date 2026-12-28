@@ -89,7 +89,7 @@ impl Object for Camera {
 
 /// Vulkan's clip space has Y down and depth 0..1; cgmath's has Y up and depth -1..1.
 #[rustfmt::skip]
-const VULKAN_CORRECTION: Mat4 = Mat4::new(
+pub(crate) const VULKAN_CORRECTION: Mat4 = Mat4::new(
     1.0,  0.0, 0.0, 0.0,
     0.0, -1.0, 0.0, 0.0,
     0.0,  0.0, 0.5, 0.0,

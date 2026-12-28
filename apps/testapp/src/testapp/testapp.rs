@@ -39,6 +39,7 @@ use super::demo_024_drive_in_spider::DriveInSpiderDemo;
 use super::demo_025_zoom::ZoomDemo;
 use super::demo_026_city_benchmark::CityBenchmarkDemo;
 use super::demo_027_instancing::InstancingDemo;
+use super::demo_028_mirror::MirrorDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -292,6 +293,10 @@ pub const DEMOS: &[DemoInfo] = &[
     DemoInfo {
         name: "Instancing",
         create: |cx| Ok(Box::new(InstancingDemo::new(cx.assets)?)),
+    },
+    DemoInfo {
+        name: "Mirror",
+        create: |cx| Ok(Box::new(MirrorDemo::new(cx.assets)?)),
     },
 ];
 
@@ -934,6 +939,46 @@ mod tests {
         demo.update(3.0).unwrap();
         assert_ne!(room(&mut demo), room1, "the room doesn't turn");
         assert_ne!(eye(&mut demo), eye1, "the camera doesn't sway");
+    }
+
+    #[test]
+    fn mirror_demo_reflects_the_scene_while_the_glass_is_seen() {
+        let mut demo = demo(28);
+        // Only the window's scene: the engine draws the mirror.
+        assert_eq!((demo.scene_count(), demo.texture_scene_count()), (1, 0));
+        let scene = demo.scene();
+        let mirror = scene.mirrors().next().unwrap().clone();
+        assert_eq!(scene.mirrors().count(), 1);
+        assert_eq!(Some(mirror.get_node()), scene.find_node("Glass"));
+        assert_eq!(Some(mirror.get_atlas()), scene.find_atlas("Reflection"));
+        let glass = scene.get_node(mirror.get_node()).unwrap();
+        let material = scene.get_material(glass.get_material().unwrap()).unwrap();
+        assert_eq!(
+            material.get_texture().unwrap().get_atlas(),
+            mirror.get_atlas()
+        );
+
+        // The glass is as big as its shader is told, and the texture has its proportions.
+        let atlas = scene.get_atlas(mirror.get_atlas()).unwrap();
+        let half = scene
+            .get_mesh(glass.get_mesh().unwrap())
+            .unwrap()
+            .get_bounds()
+            .unwrap()
+            .half_extents();
+        assert_eq!((half.x * 2.0, half.y * 2.0), (2.4, 2.0));
+        let aspect = atlas.get_width() as f32 / atlas.get_height() as f32;
+        assert!((aspect - half.x / half.y).abs() < 1e-3);
+
+        // Seen from the front, and for a moment on each side of the round not.
+        let mut seen = 0;
+        for second in 0..40 {
+            demo.update(second as f32).unwrap();
+            let scene = demo.scene();
+            scene.update_nodes();
+            seen += scene.mirror_view(&mirror).unwrap().is_some() as i32;
+        }
+        assert!((30..40).contains(&seen), "seen {seen} seconds of 40");
     }
 
     #[test]

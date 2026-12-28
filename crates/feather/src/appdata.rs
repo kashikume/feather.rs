@@ -66,6 +66,10 @@ pub struct AppData {
     // Textures
     /// Sampler used for every texture.
     pub texture_sampler: vk::Sampler,
+    /// The sampler of scene textures: like `texture_sampler`, but clamping.
+    pub scene_texture_sampler: vk::Sampler,
+    /// 1x1 dark grey: what a mirror shows where its reflection isn't drawn (in other mirrors).
+    pub blank_mirror: Option<GpuImage>,
     /// 1x1 magenta image bound to samplers without a valid texture.
     pub fallback_texture: Option<GpuImage>,
     /// The shadow pass's render pass, pipeline and sampler.
@@ -98,8 +102,9 @@ pub struct AppData {
 /// The GPU state of one rendered scene.
 #[derive(Default)]
 pub struct SceneGpuState {
-    /// Pipelines of the scene's shaders, by shader handle and transparency. Created when first
-    /// needed; destroyed with the swapchain.
+    /// Pipelines of the scene's shaders, by shader handle, transparency and kind of target (a
+    /// scene may be drawn into the window and into textures in one frame). Created when first
+    /// needed; destroyed when the window's format changes.
     pub shader_pipelines: HashMap<PipelineKey, ShaderPipeline>,
     /// Pipelines that could not be created; their nodes are not drawn.
     pub failed_pipelines: HashSet<PipelineKey>,
@@ -126,23 +131,20 @@ pub struct SceneGpuState {
     /// The scene's scene textures (`Atlas::scene_texture`), by atlas handle, while it is one
     /// of the window's scenes.
     pub scene_textures: HashMap<usize, SceneTextureGpu>,
-    /// What the pipelines were built for (render pass and samples; not the size, which is
-    /// dynamic state): the window, or a scene texture for a texture scene. They are rebuilt
-    /// when it changes.
-    pub pipeline_target: Option<(vk::RenderPass, vk::SampleCountFlags)>,
     /// Whether a problem with this texture scene's target was logged (once until it is fixed).
     pub warned_texture_target: bool,
+    /// Mirrors (by handle) whose problem was logged (once until it is fixed).
+    pub warned_mirrors: HashSet<usize>,
 }
 
 impl SceneGpuState {
-    /// Destroys the pipelines (they depend on the swapchain); they are recreated when needed.
+    /// Destroys the pipelines (they depend on the window's format); they are recreated when needed.
     /// The GPU must not be using them.
     pub unsafe fn destroy_pipelines(&mut self, device: &Device) {
         self.shader_pipelines
             .drain()
             .for_each(|(_, p)| p.destroy(device));
         self.failed_pipelines.clear();
-        self.pipeline_target = None;
     }
 
     /// Destroys everything. The GPU must not be using any of it.

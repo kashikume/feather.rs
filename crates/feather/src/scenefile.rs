@@ -7,11 +7,13 @@
 //! ```json
 //! {
 //!   "atlases":  [{ "name": "Room", "bitmap": "viking_room.png" },
+//!                { "name": "Reflection", "scene_texture": { "width": 768, "height": 1024 } },
 //!                { "name": "Icons", "bitmap": "icons.png", "metadata": "icons.atlas" },
 //!                { "name": "Bumps", "bitmap": "bumps.png", "color_space": "linear" }],
 //!   "meshes":   [{ "name": "Room", "file": "viking_room.fmesh" },
 //!                { "name": "Box", "cuboid": { "x": [-1, 1], "y": [-1, 1], "z": [0, 2] } },
 //!                { "name": "Flag", "plane": { "x": [0, 2], "y": [-1, 0], "segments": [8, 4] } },
+//!                { "name": "Pane", "plane": { "x": [0, 1.5], "y": [0, 2] } },
 //!                { "name": "Ball", "sphere": { "radius": 1, "segments": 64, "rings": 32 } }],
 //!   "shaders":  [{ "name": "Basic",
 //!                  "vertex": "demo_000_viking_room_shader.vert.spv",
@@ -26,6 +28,7 @@
 //!                  "shadow_map_sampler": "shadowMap" }],
 //!   "materials": [{ "name": "Room", "shader": "Basic",
 //!                   "textures": [{ "atlas": "Room" }, { "atlas": "Bumps" }] },
+//!                 { "name": "Mirror", "shader": "Glass", "texture": { "atlas": "Reflection" } },
 //!                 { "name": "Star", "shader": "Basic",
 //!                   "texture": { "atlas": "Icons", "name": "star" } }],
 //!   "shadow_light": { "direction": [1, 0.5, -2], "center": [0, 0, 0], "radius": 6 },
@@ -39,8 +42,9 @@
 //!       "name": "Room", "mesh": "Room", "material": "Room",
 //!       "transform": { "translation": [0, 0, 0], "rotation": [0, 0, 90], "scale": 1.0 },
 //!       "uniforms": { "tint": { "vec4": [1, 0.5, 0.5, 1] } }
-//!     }]
-//!   }
+//!     }, { "name": "Glass", "mesh": "Pane", "material": "Mirror" }]
+//!   },
+//!   "mirrors": [{ "node": "Glass", "atlas": "Reflection" }]
 //! }
 //! ```
 //!
@@ -83,6 +87,8 @@
 //!   Both take optional `eye`, `target`, `up`, `near` and `far`, with the defaults of
 //!   `Camera::perspective` and `Camera::orthographic`. Cameras are added in order, so the
 //!   first one is the active camera unless `active_camera` names another.
+//! - A mirror (`Mirror`) joins its glass, the `node` (which needs a name of its own in the
+//!   file), with the `atlas` its reflection is drawn into, a `scene_texture`.
 //! - Unknown fields are errors, so typos don't go unnoticed.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -101,6 +107,8 @@ use super::meshbuilderfmeshfile::MeshBuilderFmeshFile;
 use super::meshbuilderobjfile::MeshBuilderObjFile;
 use super::meshbuilderplane::MeshBuilderPlane;
 use super::meshbuildersphere::{self, MeshBuilderSphere};
+use super::mirror::Mirror;
+use super::object::Object;
 use super::scene::Scene;
 use super::shader::{ShaderUniformNames, TextureRectNames, TextureSamplerNames};
 use super::shadow::ShadowLight;
@@ -124,6 +132,18 @@ struct SceneFile {
     /// Name of the camera the scene is drawn through; the first camera by default.
     active_camera: Option<String>,
     root: NodeEntry,
+    #[serde(default)]
+    mirrors: Vec<MirrorEntry>,
+}
+
+/// A mirror (`Mirror`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MirrorEntry {
+    /// Name of the glass's node; exactly one node may have it.
+    node: String,
+    /// Name of the scene texture the reflection is drawn into.
+    atlas: String,
 }
 
 /// A camera (`Camera`): `perspective` or `orthographic`, plus the settings both have.
@@ -566,12 +586,28 @@ impl Scene {
 
         let root = scene.create_root_node(file.root.name.clone());
         setup_node(&mut scene, root, &file.root, &names)?;
+
+        for (index, entry) in file.mirrors.iter().enumerate() {
+            (|| {
+                let named = |n: &&super::node::Node| n.get_name().as_ref() == Some(&entry.node);
+                match scene.nodes.iter().filter(named).count() {
+                    0 => bail!("unknown node `{}`", entry.node),
+                    1 => {}
+                    count => bail!("{count} nodes are named `{}`", entry.node),
+                }
+                let node = scene.find_node(&entry.node).unwrap();
+                let atlas = *atlases
+                    .get(entry.atlas.as_str())
+                    .ok_or_else(|| anyhow!("unknown atlas `{}`", entry.atlas))?;
+                scene.add_mirror(Mirror::new(node, atlas))
+            })()
+            .with_context(|| format!("mirror {index}"))?;
+        }
         Ok(scene)
     }
 
     /// Handle of the first node named `name`.
     pub fn find_node(&self, name: &str) -> Option<usize> {
-        use super::object::Object;
         self.nodes.get_by_name(name).map(|n| n.get_handle())
     }
 }
@@ -1190,6 +1226,61 @@ mod tests {
             ),
         ] {
             let error = load_error(json);
+            assert!(
+                error.contains(expected),
+                "expected `{expected}` in: {error}"
+            );
+        }
+    }
+
+    /// A scene with a plane, a scene texture and the `mirrors` given.
+    fn mirror_scene(mirrors: &str) -> String {
+        format!(
+            r#"{{
+                "atlases": [{{ "name": "Reflection", "scene_texture": {{ "width": 6, "height": 8 }} }},
+                            {{ "name": "Color", "bitmap": "atlas.png" }}],
+                "meshes": [{{ "name": "Pane", "plane": {{}} }}],
+                "root": {{ "children": [{{ "name": "Glass", "mesh": "Pane" }},
+                                       {{ "name": "Twin" }}, {{ "name": "Twin" }}] }},
+                "mirrors": [{mirrors}]
+            }}"#
+        )
+    }
+
+    #[test]
+    fn loads_mirrors() {
+        let json = mirror_scene(r#"{ "node": "Glass", "atlas": "Reflection" }"#);
+        let scene = Scene::from_json(&assets(), &json).unwrap();
+        let mirrors: Vec<_> = scene.mirrors().collect();
+        assert_eq!(mirrors.len(), 1);
+        assert_eq!(Some(mirrors[0].get_node()), scene.find_node("Glass"));
+        assert_eq!(Some(mirrors[0].get_atlas()), scene.find_atlas("Reflection"));
+    }
+
+    #[test]
+    fn mirror_errors_name_the_problem() {
+        let good = r#"{ "node": "Glass", "atlas": "Reflection" }"#;
+        for (mirrors, expected) in [
+            (
+                r#"{ "node": "Glas", "atlas": "Reflection" }"#,
+                "mirror 0: unknown node `Glas`",
+            ),
+            (
+                r#"{ "node": "Twin", "atlas": "Reflection" }"#,
+                "2 nodes are named `Twin`",
+            ),
+            (
+                r#"{ "node": "Glass", "atlas": "Mirror" }"#,
+                "unknown atlas `Mirror`",
+            ),
+            (
+                r#"{ "node": "Glass", "atlas": "Color" }"#,
+                "isn't a scene texture",
+            ),
+            (r#"{ "node": "Glass" }"#, "missing field `atlas`"),
+            (&format!("{good}, {good}"), "mirror 1: Atlas"),
+        ] {
+            let error = load_error(&mirror_scene(mirrors));
             assert!(
                 error.contains(expected),
                 "expected `{expected}` in: {error}"

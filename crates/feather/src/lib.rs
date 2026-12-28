@@ -37,6 +37,7 @@ pub mod meshbuilderobjfile;
 pub mod meshbuilderplane;
 pub mod meshbuildersphere;
 pub mod meshuploads;
+pub mod mirror;
 pub mod node;
 pub mod objdb;
 pub mod object;

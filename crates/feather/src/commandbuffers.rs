@@ -301,7 +301,7 @@ pub unsafe fn record_draws(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::PipelineKey;
+    use crate::pipeline::{PipelineKey, TargetKind};
 
     fn draw() -> GpuDraw {
         GpuDraw {
@@ -309,6 +309,7 @@ mod tests {
             pipeline_key: PipelineKey {
                 shader: 2,
                 transparent: false,
+                target: TargetKind::Window,
             },
             clear_depth: false,
             textures: SamplerBindings::default(),
@@ -344,7 +345,10 @@ mod tests {
             GpuDraw { index_count: 6, ..draw() },
             GpuDraw { vertex_offset: 4, ..draw() },
             GpuDraw { scene: 2, ..draw() },
-            GpuDraw { pipeline_key: PipelineKey { shader: 2, transparent: true }, ..draw() },
+            GpuDraw {
+                pipeline_key: PipelineKey { transparent: true, ..draw().pipeline_key },
+                ..draw()
+            },
             GpuDraw { clear_depth: true, ..draw() },
             GpuDraw { push_constants: vec![1, 2, 3, 4], ..draw() },
             GpuDraw { dynamic_offsets: vec![0, 0, 512], ..draw() },

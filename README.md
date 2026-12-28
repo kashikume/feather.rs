@@ -38,6 +38,8 @@ What works today:
   overlay over a 3D scene)
 - Scenes drawn into textures every frame (scene textures, with multisampling and mipmaps),
   shown by another scene like any texture (e.g. a screen showing a live scene)
+- Mirrors: a flat, rectangular glass shows the scene it stands in, live, drawn once more only
+  while the glass is seen (`Scene::add_mirror`, or `mirrors` in a scene file)
 - Atlases uploaded with mipmaps; each texture of a material passes its UV rectangle to the
   shader (four `float` uniforms named for its sampler)
 - Atlases built from `.atlist` image lists by the atlas creator during the build, and font
@@ -155,6 +157,7 @@ goes to the demo alone.
 | 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
 | 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards showing screenshots of other demos, changing picture every few seconds and brightness every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back, people standing in twos and threes talking and waiting in the shelters, walkers stopping now and then at the shop windows), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, a free camera the user flies (`F`), and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
 | 27   | Instancing  | 64 × 64 cubes, each its own node with its own colour, rising and falling in a ripple, drawn in one call (up to 1,024 a call): the shortest example of an instanced shader (the model matrix and the colour in an instance block). `N` or a click turns instancing off and on; the picture stays the same, the HUD shows the draw calls. See [Instancing](#instancing) |
+| 28   | Mirror      | Demo 18's person walking, with shadows, in front of a mirror: the glass shows the room from wherever the camera is, with a sign on the wall behind the camera reading backwards in it. The camera sways round the mirror and looks past its edge once on each side, where nothing is drawn into its texture (the HUD's `Texture 0` line goes). See [Mirrors](#mirrors) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -569,6 +572,7 @@ crates/
     camera.rs        cameras: perspective or orthographic
     shadow.rs, shadowpass.rs
                      shadow lights, and the shadow pass drawing casters into shadow maps
+    mirror.rs        mirrors: how a glass reflects the scene
     scenetexture.rs  scene textures on the GPU: drawing texture scenes into them, and mipmaps
     instance.rs, physicaldevice.rs, logicaldevice.rs, swapchain.rs, pipeline.rs, ...
                      Vulkan object wrappers
@@ -868,6 +872,45 @@ The target must be one of the window's scenes; a texture scene's own scene textu
 In the test app, a demo lists its texture scenes with `Demo::texture_scene_count` and
 `texture_scene_at`. Demo 23 (the drive-in) shows demo 0's room on a cinema screen; demo 24
 shows demo 19's spider, with its shadow, on a waving canvas.
+
+Scene textures clamp: coordinates outside 0..1 give the edge's colour, where atlases repeat.
+
+### Mirrors
+
+A mirror joins a node, its glass, with a scene texture of the same scene:
+
+```json
+"atlases": [{ "name": "Reflection", "scene_texture": { "width": 1200, "height": 1000 } }],
+"meshes": [{ "name": "Pane", "plane": { "x": [-1.2, 1.2], "y": [0, 2] } }],
+...
+"mirrors": [{ "node": "Glass", "atlas": "Reflection" }]
+```
+
+or in code `scene.add_mirror(Mirror::new(glass_node, reflection_atlas))`. The app does nothing
+more: every frame the glass is in the camera's view, seen from its front, the engine draws the
+scene once more into the texture, as the glass reflects it. The glass's material is an ordinary
+one with the texture; its shader reads it with left and right swapped:
+
+```glsl
+outColor = texture(reflection, vec2(1.0 - fragTexCoord.x, fragTexCoord.y));
+```
+
+- The glass is a flat rectangle facing +Z in its own space, as the `plane` mesh is. Its node can
+  move, turn and be scaled, but not sheared.
+- The scene is drawn from the eye's reflection behind the glass, looking out through it, so the
+  texture covers exactly the glass, things behind the mirror are left out, and the scene's shaders
+  need nothing special (the view matrix's inverse has the reflected eye, for highlights).
+- Give the texture the glass's proportions, and about as many pixels as the glass gets on the
+  screen from close by.
+- It costs another drawing of what the glass shows, and walking the scene's nodes once more; the
+  shadow map is shared. A mirror out of view costs neither. `FrameStats::texture_scenes` has the
+  stats of each mirror drawn, after the texture scenes'.
+- Scene textures that texture scenes are drawn into show in mirrors; other mirrors are dark grey
+  in them.
+- Only mirrors of the window's scenes are drawn, and only for a perspective camera. A mirror that
+  can't be drawn is logged once and stays dark grey.
+
+Demo 28 of the test app shows one.
 
 ### Bones and animation
 

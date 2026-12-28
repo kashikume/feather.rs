@@ -307,19 +307,21 @@ unsafe fn generate_mipmaps(
     Ok(())
 }
 
-/// The sampler used for every texture: linear filtering with mipmaps, anisotropic filtering,
-/// repeating texture coordinates. Anisotropic filtering (up to 16x) only when the device has it
+/// A sampler for textures: linear filtering with mipmaps, anisotropic filtering, and
+/// `address_mode` for texture coordinates outside 0..1 (atlases repeat; scene textures clamp, so
+/// that their edges don't mix in the opposite ones). Anisotropic filtering (up to 16x) only when the device has it
 /// (`features`).
 pub unsafe fn create_texture_sampler(
     device: &Device,
     features: &DeviceFeatures,
+    address_mode: vk::SamplerAddressMode,
 ) -> Result<vk::Sampler> {
     let info = vk::SamplerCreateInfo::builder()
         .mag_filter(vk::Filter::LINEAR)
         .min_filter(vk::Filter::LINEAR)
-        .address_mode_u(vk::SamplerAddressMode::REPEAT)
-        .address_mode_v(vk::SamplerAddressMode::REPEAT)
-        .address_mode_w(vk::SamplerAddressMode::REPEAT)
+        .address_mode_u(address_mode)
+        .address_mode_v(address_mode)
+        .address_mode_w(address_mode)
         .anisotropy_enable(features.sampler_anisotropy)
         .max_anisotropy(features.max_sampler_anisotropy.min(16.0))
         .border_color(vk::BorderColor::INT_OPAQUE_BLACK)

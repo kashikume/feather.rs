@@ -64,6 +64,7 @@ use super::logicaldevice::create_logical_device;
 use super::material::MAX_MATERIAL_TEXTURES;
 use super::math::Mat4;
 use super::meshuploads::MeshUploads;
+use super::mirror::MirrorView;
 use super::object::Object;
 use super::physicaldevice::{pick_physical_device, DeviceFeatures};
 use super::node::Node;
@@ -72,6 +73,7 @@ use super::shaderlayout::{ShaderLayout, MAX_INSTANCES_PER_DRAW};
 use super::pipelinecache::{create_pipeline_cache, save_pipeline_cache, CacheIdentity};
 use super::pipeline::{
     create_render_pass, DescriptorSets, PipelineKey, PipelineTarget, SamplerBindings, ShaderPipeline,
+    TargetKind,
 };
 use super::queuefamilyindices::QueueFamilyIndices;
 use super::retired::{Retired, RetiredQueue};
@@ -107,6 +109,15 @@ struct FrameDraws {
     window_draws: std::ops::Range<usize>,
     /// The uniforms of every draw.
     arena: UniformArena,
+}
+
+/// One mirror's pass in a frame: the window scene `scene` (by index), drawn into the scene
+/// texture `atlas` as the node `glass` reflects it.
+struct MirrorPass {
+    scene: usize,
+    atlas: usize,
+    glass: usize,
+    view: MirrorView,
 }
 
 /// A scene the app gives the engine: one of the window's scenes or a texture scene, by index.
@@ -268,6 +279,8 @@ impl App {
             depth_image_view: vk::ImageView::default(),
             scenes: HashMap::new(),
             texture_sampler: vk::Sampler::default(),
+            scene_texture_sampler: vk::Sampler::default(),
+            blank_mirror: None,
             fallback_texture: None,
             shadow_renderer: None,
             fallback_shadow_map: None,
@@ -306,7 +319,13 @@ impl App {
         create_color_objects(&instance, &device, &mut data)?;
         create_depth_objects(&instance, &device, &mut data)?;
         create_framebuffers(&device, &mut data)?;
-        data.texture_sampler = create_texture_sampler(&device, &data.features)?;
+        data.texture_sampler =
+            create_texture_sampler(&device, &data.features, vk::SamplerAddressMode::REPEAT)?;
+        data.scene_texture_sampler = create_texture_sampler(
+            &device,
+            &data.features,
+            vk::SamplerAddressMode::CLAMP_TO_EDGE,
+        )?;
         let upload = UploadContext {
             instance: &instance,
             device: &device,
@@ -319,6 +338,13 @@ impl App {
             1,
             1,
             &[255, 0, 255, 255],
+            ColorSpace::Srgb,
+        )?);
+        data.blank_mirror = Some(GpuImage::upload_rgba(
+            &upload,
+            1,
+            1,
+            &[56, 58, 60, 255],
             ColorSpace::Srgb,
         )?);
         data.fallback_shadow_map = Some(GpuImage::upload_rgba(
@@ -504,7 +530,7 @@ impl App {
     }
 
     /// Collects the draw calls of every texture scene, each into its scene texture, then of
-    /// every scene of the window, scene after scene, each in drawing order
+    /// every mirror in view, each into its own (`mirror_passes`), then of every scene of the window, scene after scene, each in drawing order
     /// (`sort_for_rendering`: opaque by shader, then transparent back to front) and seen
     /// through its active camera, and packs their uniforms into the returned arena; and the
     /// shadow passes of the scenes with a shadow light. Scenes without a camera are skipped. The
@@ -574,18 +600,12 @@ impl App {
             }
             gpu.warned_texture_target = false;
             let (mut pass, samples) = pass.unwrap();
-            let target = PipelineTarget {
-                render_pass: pass.render_pass,
-                msaa_samples: samples,
-                sample_shading: self.data.features.sample_rate_shading
-                    && samples != vk::SampleCountFlags::_1,
-                extent: pass.extent,
-                cache: self.data.pipeline_cache,
-            };
+            let target = self.texture_target(&pass, samples);
             let first_draw = frame.draws.len();
             self.collect_scene_draws(
                 SceneSlot::Texture(index),
                 &target,
+                None,
                 &HashSet::new(),
                 &mut frame,
                 &mut scene_stats,
@@ -597,9 +617,37 @@ impl App {
             stats.texture_scenes.push(scene_stats);
         }
 
+        // The mirrors of the window's scenes: they show the texture scenes' textures, but not
+        // each other.
+        let mut reflected = Vec::new();
+        for mirror in self.mirror_passes(&drawn) {
+            let scene_id = window_scenes[mirror.scene];
+            let texture = &self.data.scenes[&scene_id].scene_textures[&mirror.atlas];
+            let mut pass = texture.pass(0..0);
+            let target = self.texture_target(&pass, texture.samples);
+            let mut mirror_stats = SceneStats::default();
+            let first_draw = frame.draws.len();
+            self.collect_scene_draws(
+                SceneSlot::Window(mirror.scene),
+                &target,
+                Some(&mirror),
+                &drawn,
+                &mut frame,
+                &mut mirror_stats,
+                &mut stats.timings,
+            )?;
+            mirror_stats.count_draws(&frame.draws[first_draw..]);
+            pass.draws = first_draw..frame.draws.len();
+            frame.texture_passes.push(pass);
+            stats.texture_scenes.push(mirror_stats);
+            reflected.push((scene_id, mirror.atlas));
+        }
+        drawn.extend(reflected);
+
         // The window's scenes.
         let window_start = frame.draws.len();
         let window_target = PipelineTarget {
+            kind: TargetKind::Window,
             render_pass: self.data.render_pass,
             msaa_samples: self.data.msaa_samples,
             sample_shading: self.data.features.sample_rate_shading,
@@ -612,6 +660,7 @@ impl App {
             self.collect_scene_draws(
                 SceneSlot::Window(index),
                 &window_target,
+                None,
                 &drawn,
                 &mut frame,
                 &mut scene_stats,
@@ -629,15 +678,78 @@ impl App {
         Ok(frame)
     }
 
+    /// What pipelines drawing `pass`, into a scene texture with `samples`, render into.
+    fn texture_target(&self, pass: &TexturePass, samples: vk::SampleCountFlags) -> PipelineTarget {
+        PipelineTarget {
+            kind: TargetKind::SceneTexture(samples),
+            render_pass: pass.render_pass,
+            msaa_samples: samples,
+            sample_shading: self.data.features.sample_rate_shading
+                && samples != vk::SampleCountFlags::_1,
+            extent: pass.extent,
+            cache: self.data.pipeline_cache,
+        }
+    }
+
+    /// The mirrors to draw this frame: those of the window's scenes whose front is in view
+    /// (`Scene::mirror_view`). `drawn` has the scene textures texture scenes are drawn into,
+    /// by `(scene id, atlas)`. A mirror that can't work is logged once.
+    fn mirror_passes(&mut self, drawn: &HashSet<(u64, usize)>) -> Vec<MirrorPass> {
+        let extent = self.data.swapchain.swapchain_extent;
+        let mut passes = Vec::new();
+        for index in 0..self.data.app.get_num_scenes_to_render() {
+            let scene = self.data.app.get_scene_to_render(index);
+            if let Some(camera) = scene.active_camera_mut() {
+                camera.set_screen_dimention(extent.width, extent.height);
+            }
+            let scene = &*scene;
+            let scene_id = scene.get_id();
+            let gpu = self.data.scenes.entry(scene_id).or_default();
+            gpu.warned_mirrors.retain(|&m| scene.get_mirror(m).is_some());
+            for mirror in scene.mirrors() {
+                let (handle, atlas) = (mirror.get_handle(), mirror.get_atlas());
+                let view = if drawn.contains(&(scene_id, atlas)) {
+                    Err(anyhow!("a texture scene is drawn into its texture"))
+                } else {
+                    scene.mirror_view(mirror)
+                };
+                match view {
+                    Ok(view) => {
+                        gpu.warned_mirrors.remove(&handle);
+                        // A texture that couldn't be created was logged then.
+                        if let Some(view) = view.filter(|_| gpu.scene_textures.contains_key(&atlas))
+                        {
+                            passes.push(MirrorPass {
+                                scene: index,
+                                atlas,
+                                glass: mirror.get_node(),
+                                view,
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        if gpu.warned_mirrors.insert(handle) {
+                            log::warn!("Mirror {handle} of scene {index} isn't drawn: {e:#}");
+                        }
+                    }
+                }
+            }
+        }
+        passes
+    }
+
     /// Adds the draws of the scene in `slot`, drawn into `target`, to `frame.draws`, and its
     /// shadow pass to `frame.shadow_passes` (see `collect_draws`). Its samplers sample its
     /// scene textures that were `drawn` this frame (by `(scene id, atlas)`); the others sample
-    /// the fallback texture. `stats` gets the scene's resources, culled nodes and shadow draws;
-    /// `timings` the time taken walking the nodes and sorting.
+    /// the fallback texture. With `mirror`, the scene is seen as that mirror reflects it instead
+    /// of through its camera, without the mirror's glass, and no shadow pass is added: it comes
+    /// with the scene's own draws. `stats` gets the scene's resources, culled nodes and shadow
+    /// draws; `timings` the time taken walking the nodes and sorting.
     unsafe fn collect_scene_draws(
         &mut self,
         slot: SceneSlot,
         target: &PipelineTarget,
+        mirror: Option<&MirrorPass>,
         drawn: &HashSet<(u64, usize)>,
         frame: &mut FrameDraws,
         stats: &mut SceneStats,
@@ -670,8 +782,13 @@ impl App {
             return Ok(());
         };
         gpu.warned_no_camera = false;
-        camera.set_screen_dimention(extent.width, extent.height);
-        let (view, proj) = (camera.get_view(), camera.get_projection());
+        let (view, proj) = match mirror {
+            Some(mirror) => (mirror.view.view, mirror.view.projection),
+            None => {
+                camera.set_screen_dimention(extent.width, extent.height);
+                (camera.get_view(), camera.get_projection())
+            }
+        };
         let scene = &*scene;
 
         // Pipelines of shaders that no longer exist. They may still be used by frames in
@@ -702,22 +819,13 @@ impl App {
         timings.draw_items += started.elapsed().as_secs_f32();
         stats.culled = culling.culled_count();
 
-        // Pipelines built for another target (e.g. the scene's texture changed) are rebuilt.
-        // The size isn't part of it: viewport and scissor are dynamic.
-        let target_key = (target.render_pass, target.msaa_samples);
-        if gpu.pipeline_target != Some(target_key) {
-            if !gpu.shader_pipelines.is_empty() {
-                self.device.device_wait_idle()?;
-                gpu.destroy_pipelines(&self.device);
-            }
-            gpu.pipeline_target = Some(target_key);
-        }
         let fallback_view = data.fallback_texture.as_ref().unwrap().view;
+        let blank_mirror_view = data.blank_mirror.as_ref().unwrap().view;
 
         // Shadows: the casters, drawn from the light into the scene's shadow map. Shaders
         // sample the map (or a map lit everywhere) with the shadow sampler.
         let shadow_matrix = light.unwrap_or_else(Mat4::identity);
-        if let (Some(light), Some(map)) = (light, &gpu.shadow_map) {
+        if let (Some(light), Some(map), None) = (light, &gpu.shadow_map, mirror) {
             let casters = items
                 .iter()
                 .filter(|item| item.casts_shadow)
@@ -754,7 +862,11 @@ impl App {
 
         // The main pass: what the camera may see. Opaque nodes first, by shader; then
         // transparent ones, back to front.
-        let mut items: Vec<_> = items.into_iter().filter(|item| item.in_view).collect();
+        let glass = mirror.map(|m| m.glass);
+        let mut items: Vec<_> = items
+            .into_iter()
+            .filter(|item| item.in_view && Some(item.node) != glass)
+            .collect();
         let started = Instant::now();
         sort_for_rendering(&mut items, &view, |shader| {
             instancing
@@ -764,7 +876,7 @@ impl App {
         });
 
         // Every so often: shaders that would draw many nodes in one call with an instance block.
-        if gpu.frames_drawn % INSTANCING_HINT_INTERVAL == 0 {
+        if mirror.is_none() && gpu.frames_drawn % INSTANCING_HINT_INTERVAL == 0 {
             let has_instances =
                 |s: usize| scene.get_shader(s).is_none_or(|s| s.get_layout().instances.is_some());
             for (shader, count) in repeated_draws(&items, has_instances) {
@@ -780,7 +892,7 @@ impl App {
                 }
             }
         }
-        gpu.frames_drawn += 1;
+        gpu.frames_drawn += mirror.is_none() as u64;
         timings.sort += started.elapsed().as_secs_f32();
 
         draws.reserve(items.len());
@@ -803,6 +915,7 @@ impl App {
             let key = PipelineKey {
                 shader: item.shader,
                 transparent: item.transparent,
+                target: target.kind,
             };
             issues.clear();
             if !last.as_ref().is_some_and(|l| l.key == key && l.material == item.material) {
@@ -852,19 +965,19 @@ impl App {
                     .iter()
                     .map(|source| match source {
                         SamplerSource::ShadowMap => (shadow_view, shadow_sampler),
-                        SamplerSource::Atlas(atlas) => (
-                            atlas
-                                .and_then(|a| {
-                                    gpu.gpu_atlases.get(&a).map(|image| image.view).or_else(|| {
-                                        drawn
-                                            .contains(&(scene_id, a))
-                                            .then(|| gpu.scene_textures.get(&a).map(|t| t.view))
-                                            .flatten()
-                                    })
-                                })
-                                .unwrap_or(fallback_view),
-                            data.texture_sampler,
-                        ),
+                        SamplerSource::Atlas(atlas) => atlas
+                            .and_then(|a| {
+                                if let Some(image) = gpu.gpu_atlases.get(&a) {
+                                    return Some((image.view, data.texture_sampler));
+                                }
+                                if drawn.contains(&(scene_id, a)) {
+                                    let texture = gpu.scene_textures.get(&a)?;
+                                    return Some((texture.view, data.scene_texture_sampler));
+                                }
+                                let mirror = scene.mirrors().any(|m| m.get_atlas() == a);
+                                mirror.then_some((blank_mirror_view, data.texture_sampler))
+                            })
+                            .unwrap_or((fallback_view, data.texture_sampler)),
                     })
                     .collect();
                 last = Some(LastItem {
@@ -1510,6 +1623,9 @@ impl App {
         if let Some(fallback) = self.data.fallback_texture.take() {
             fallback.destroy(&self.device);
         }
+        if let Some(blank) = self.data.blank_mirror.take() {
+            blank.destroy(&self.device);
+        }
         if let Some(fallback) = self.data.fallback_shadow_map.take() {
             fallback.destroy(&self.device);
         }
@@ -1517,6 +1633,7 @@ impl App {
             renderer.destroy(&self.device);
         }
         self.device.destroy_sampler(self.data.texture_sampler, None);
+        self.device.destroy_sampler(self.data.scene_texture_sampler, None);
         self.device.destroy_command_pool(self.data.command_pool, None);
         self.device.destroy_device(None);
         self.instance.destroy_surface_khr(self.data.surface, None);

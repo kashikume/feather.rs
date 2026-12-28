@@ -141,6 +141,7 @@ pub unsafe fn create_render_pass(
 /// What a pipeline renders into. Pipelines must be recreated when any of it changes (i.e.
 /// with the swapchain).
 pub struct PipelineTarget {
+    pub kind: TargetKind,
     pub render_pass: vk::RenderPass,
     pub msaa_samples: vk::SampleCountFlags,
     /// Whether to shade per sample (`DeviceFeatures::sample_rate_shading`).
@@ -150,13 +151,24 @@ pub struct PipelineTarget {
     pub cache: vk::PipelineCache,
 }
 
-/// Identifies a pipeline: a shader drawn either opaque or transparent (`Node::is_transparent`).
+/// The kind of target a pipeline renders into. A pipeline works with every render pass that has
+/// the same formats and samples: all scene textures with the same samples share theirs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TargetKind {
+    Window,
+    /// A scene texture drawn with this many samples per pixel.
+    SceneTexture(vk::SampleCountFlags),
+}
+
+/// Identifies a pipeline: a shader drawn either opaque or transparent (`Node::is_transparent`),
+/// into the window or a scene texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PipelineKey {
     /// Handle of the shader in `Scene::shaders`.
     pub shader: usize,
     /// Alpha blending on and depth writes off.
     pub transparent: bool,
+    pub target: TargetKind,
 }
 
 /// The most samplers a shader may have: the material's textures and the shadow map, with room
