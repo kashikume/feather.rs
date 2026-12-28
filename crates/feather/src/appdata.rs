@@ -68,7 +68,7 @@ pub struct AppData {
     pub texture_sampler: vk::Sampler,
     /// The sampler of scene textures: like `texture_sampler`, but clamping.
     pub scene_texture_sampler: vk::Sampler,
-    /// 1x1 dark grey: what a mirror shows where its reflection isn't drawn (in other mirrors).
+    /// 1x1 dark grey: what a mirror shows when there is no reflection to show.
     pub blank_mirror: Option<GpuImage>,
     /// 1x1 magenta image bound to samplers without a valid texture.
     pub fallback_texture: Option<GpuImage>,

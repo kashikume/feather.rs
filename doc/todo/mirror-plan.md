@@ -19,12 +19,22 @@ Details that weren't in the proposal:
 - The clamping sampler is used for every scene texture, also demo 23's and 24's.
 - A mirror whose node is removed goes with it; a scene texture belongs to one mirror at most.
 - Mirrors of texture scenes aren't drawn (as scene textures: no nesting).
+- **Mirrors in mirrors**, added after the first version, which showed them grey (question 2, item 6
+  of the details below). `Scene::seen_mirrors` finds the mirrors the camera sees, those seen in
+  them, and so on; each is drawn once, for the eye that sees it most directly, after those it
+  shows. Only where they see each other in a loop does one show the other's picture of the frame
+  before (`SceneTextureGpu::mirrored` tells whether there is one). Dark grey is left for a mirror
+  with no picture yet, in the first frame, and for one that can't work. The other way, a texture
+  for every reflection to a fixed depth, would be exact, at a drawing and a texture for each.
+  Demo 28 got a second mirror, behind the camera, facing the first.
 - The camera of demo 28 swings about 95° to each side instead of going round.
 
 Checked on Windows:
 
 - **Picture**: the sign reads backwards, the wall behind the mirror isn't in it, shadows are, and
   past the mirror's edge no texture pass is drawn. Demos 23, 24 and 26 look as before.
+- **Two mirrors** in demo 28: each repeats in the other, smaller and smaller; validation clean
+  again through F9, minimizing, resizing and changing the demo.
 - **Synchronization validation**: no messages through F9, minimizing and restoring, resizing, and
   switching 28 → 0 → 28 → 23 → 24 → 28. That it does check this pass was seen by taking away the
   pass's last dependency in a copy: it then reports `SYNC-HAZARD-READ-AFTER-WRITE`.

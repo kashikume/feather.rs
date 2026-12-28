@@ -2,12 +2,14 @@
   "atlases": [
     { "name": "Walker", "bitmap": "demo_007_walker_atlas.png", "metadata": "demo_007_walker_atlas.atlas" },
     { "name": "Font", "bitmap": "demo_020_animation_atlas.png", "metadata": "demo_020_animation_atlas.atlas" },
-    { "name": "Reflection", "scene_texture": { "width": 1200, "height": 1000 } }
+    { "name": "Reflection", "scene_texture": { "width": 1200, "height": 1000 } },
+    { "name": "Far reflection", "scene_texture": { "width": 960, "height": 480 } }
   ],
   "meshes": [
     { "name": "Plate", "cuboid": { "x": [-5, 5], "y": [-7.5, 3], "z": [-0.25, 0] } },
     { "name": "Box", "cuboid": {} },
     { "name": "Pane", "plane": { "x": [-1.2, 1.2], "y": [0, 2] } },
+    { "name": "Wide pane", "plane": { "x": [-1.7, 1.7], "y": [0, 1.7] } },
     { "name": "Ball", "sphere": { "radius": 1.0, "segments": 32, "rings": 16 } },
     { "name": "Pelvis", "file": "walker_pelvis.fmesh" },
     { "name": "Torso", "file": "walker_torso.fmesh" },
@@ -108,6 +110,12 @@
       "shader": "Glass",
       "texture": { "atlas": "Reflection" },
       "uniforms": { "size": { "vec2": [2.4, 2.0] }, "tint": { "vec3": [0.90, 0.96, 0.93] } }
+    },
+    {
+      "name": "Far mirror",
+      "shader": "Glass",
+      "texture": { "atlas": "Far reflection" },
+      "uniforms": { "size": { "vec2": [3.4, 1.7] }, "tint": { "vec3": [0.90, 0.96, 0.93] } }
     }
   ],
   "shadow_light": { "direction": [-0.6, 0.8, -1.5], "center": [0, -1, 0.8], "radius": 8.0 },
@@ -127,7 +135,9 @@
     "children": [
       { "name": "Glass", "mesh": "Pane", "material": "Mirror",
         "transform": { "translation": [0, 2.6, 0.2], "rotation": [90, 0, 0] } },
-      { "name": "Sign", "transform": { "translation": [0, -7.49, 1.9], "rotation": [90, 0, 180] } },
+      { "name": "Far glass", "mesh": "Wide pane", "material": "Far mirror",
+        "transform": { "translation": [0, -7.4, 0.2], "rotation": [90, 0, 180] } },
+      { "name": "Sign", "transform": { "translation": [0, -7.49, 2.45], "rotation": [90, 0, 180] } },
       {
         "name": "Lit",
         "uniforms": { "light": { "vec3": [0.6, -0.8, 1.5] } },
@@ -162,6 +172,20 @@
                 "uniforms": { "color": { "vec3": [0.3, 0.14, 0.05] } }, "casts_shadow": true },
               { "mesh": "Box", "material": "Paint", "transform": { "translation": [0, 0.04, 1], "scale": [2.4, 0.03, 2] },
                 "uniforms": { "color": { "vec3": [0.3, 0.14, 0.05] } }, "casts_shadow": true }
+            ]
+          },
+          {
+            "name": "Far frame",
+            "transform": { "translation": [0, -7.4, 0.2] },
+            "children": [
+              { "mesh": "Box", "material": "Paint", "transform": { "translation": [-1.75, 0, 0.85], "scale": [0.1, 0.1, 1.9] },
+                "uniforms": { "color": { "vec3": [0.05, 0.05, 0.06] } }, "casts_shadow": true },
+              { "mesh": "Box", "material": "Paint", "transform": { "translation": [1.75, 0, 0.85], "scale": [0.1, 0.1, 1.9] },
+                "uniforms": { "color": { "vec3": [0.05, 0.05, 0.06] } }, "casts_shadow": true },
+              { "mesh": "Box", "material": "Paint", "transform": { "translation": [0, 0, 1.75], "scale": [3.4, 0.1, 0.1] },
+                "uniforms": { "color": { "vec3": [0.05, 0.05, 0.06] } }, "casts_shadow": true },
+              { "mesh": "Box", "material": "Paint", "transform": { "translation": [0, 0, -0.05], "scale": [3.4, 0.1, 0.1] },
+                "uniforms": { "color": { "vec3": [0.05, 0.05, 0.06] } }, "casts_shadow": true }
             ]
           },
           {
@@ -310,5 +334,8 @@
       }
     ]
   },
-  "mirrors": [{ "node": "Glass", "atlas": "Reflection" }]
+  "mirrors": [
+    { "node": "Glass", "atlas": "Reflection" },
+    { "node": "Far glass", "atlas": "Far reflection" }
+  ]
 }

@@ -638,7 +638,7 @@ visible, the nearer ones (greater z) over the farther ones. With `"origin": "top
 
 A mirror joins a node, its glass, with a [scene texture](#scene-textures). While the glass is in
 view, the engine draws the scene into the texture as the glass reflects it (see the README's
-[Mirrors](../README.md#mirrors)); nothing is needed from the application.
+[Mirrors](../README.md#mirrors)); nothing is needed from the application. Mirrors show each other.
 
 ```json
 "mirrors": [{ "node": "Glass", "atlas": "Reflection" }]
@@ -652,7 +652,7 @@ view, the engine draws the scene into the texture as the glass reflects it (see 
 The node's mesh must be a flat rectangle in its own XY plane facing +Z, like a
 [`plane`](#planes), and its transform must not shear it. Its material shows the texture, with a
 shader that samples it at `(1 - u, v)`. Demo 28 of the test app
-([`demo_028_mirror_scene.json`](../apps/testapp/resources/demo_028_mirror_scene.json)) has one.
+([`demo_028_mirror_scene.json`](../apps/testapp/resources/demo_028_mirror_scene.json)) has two.
 
 ## Not in the format yet
 

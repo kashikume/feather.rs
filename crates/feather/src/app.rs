@@ -64,7 +64,7 @@ use super::logicaldevice::create_logical_device;
 use super::material::MAX_MATERIAL_TEXTURES;
 use super::math::Mat4;
 use super::meshuploads::MeshUploads;
-use super::mirror::MirrorView;
+use super::mirror::{Mirror, MirrorView};
 use super::object::Object;
 use super::physicaldevice::{pick_physical_device, DeviceFeatures};
 use super::node::Node;
@@ -530,9 +530,10 @@ impl App {
     }
 
     /// Collects the draw calls of every texture scene, each into its scene texture, then of
-    /// every mirror in view, each into its own (`mirror_passes`), then of every scene of the window, scene after scene, each in drawing order
-    /// (`sort_for_rendering`: opaque by shader, then transparent back to front) and seen
-    /// through its active camera, and packs their uniforms into the returned arena; and the
+    /// every mirror in view, each into its own (`mirror_passes`), then of every scene of the
+    /// window, scene after scene, each in drawing order (`sort_for_rendering`: opaque by shader,
+    /// then transparent back to front) and seen through its active camera, and packs their
+    /// uniforms into the returned arena; and the
     /// shadow passes of the scenes with a shadow light. Scenes without a camera are skipped. The
     /// first draw of every window scene but the first clears the depth buffer, so later scenes
     /// are drawn over earlier ones. Creates the pipelines of shaders drawn for the first time.
@@ -617,11 +618,25 @@ impl App {
             stats.texture_scenes.push(scene_stats);
         }
 
-        // The mirrors of the window's scenes: they show the texture scenes' textures, but not
-        // each other.
-        let mut reflected = Vec::new();
-        for mirror in self.mirror_passes(&drawn) {
+        // The mirrors of the window's scenes. They show the texture scenes' textures and each
+        // other: as drawn this frame, if already, or else (in a loop) in the last one. What the
+        // last frame left is there until the texture is drawn into again: its render pass waits
+        // for the passes before it to have read it.
+        let mirrors = self.mirror_passes(&drawn);
+        let mut reflections = HashSet::new();
+        for mirror in &mirrors {
             let scene_id = window_scenes[mirror.scene];
+            let texture = &self.data.scenes[&scene_id].scene_textures[&mirror.atlas];
+            if texture.mirrored.is_some_and(|frame| frame + 1 == self.frame) {
+                reflections.insert((scene_id, mirror.atlas));
+            }
+        }
+        let mut reflected = Vec::new();
+        for mirror in mirrors {
+            let scene_id = window_scenes[mirror.scene];
+            // Never the texture drawn into.
+            reflections.remove(&(scene_id, mirror.atlas));
+            let shown = drawn.union(&reflections).copied().collect();
             let texture = &self.data.scenes[&scene_id].scene_textures[&mirror.atlas];
             let mut pass = texture.pass(0..0);
             let target = self.texture_target(&pass, texture.samples);
@@ -631,7 +646,7 @@ impl App {
                 SceneSlot::Window(mirror.scene),
                 &target,
                 Some(&mirror),
-                &drawn,
+                &shown,
                 &mut frame,
                 &mut mirror_stats,
                 &mut stats.timings,
@@ -640,7 +655,10 @@ impl App {
             pass.draws = first_draw..frame.draws.len();
             frame.texture_passes.push(pass);
             stats.texture_scenes.push(mirror_stats);
+            reflections.insert((scene_id, mirror.atlas));
             reflected.push((scene_id, mirror.atlas));
+            let textures = &mut self.data.scenes.get_mut(&scene_id).unwrap().scene_textures;
+            textures.get_mut(&mirror.atlas).unwrap().mirrored = Some(self.frame);
         }
         drawn.extend(reflected);
 
@@ -691,8 +709,9 @@ impl App {
         }
     }
 
-    /// The mirrors to draw this frame: those of the window's scenes whose front is in view
-    /// (`Scene::mirror_view`). `drawn` has the scene textures texture scenes are drawn into,
+    /// The mirrors to draw this frame, in this order: those of the window's scenes whose front
+    /// is in view, directly or in another mirror (`Scene::seen_mirrors`). `drawn` has the scene
+    /// textures texture scenes are drawn into,
     /// by `(scene id, atlas)`. A mirror that can't work is logged once.
     fn mirror_passes(&mut self, drawn: &HashSet<(u64, usize)>) -> Vec<MirrorPass> {
         let extent = self.data.swapchain.swapchain_extent;
@@ -705,33 +724,32 @@ impl App {
             let scene = &*scene;
             let scene_id = scene.get_id();
             let gpu = self.data.scenes.entry(scene_id).or_default();
-            gpu.warned_mirrors.retain(|&m| scene.get_mirror(m).is_some());
-            for mirror in scene.mirrors() {
-                let (handle, atlas) = (mirror.get_handle(), mirror.get_atlas());
-                let view = if drawn.contains(&(scene_id, atlas)) {
-                    Err(anyhow!("a texture scene is drawn into its texture"))
-                } else {
-                    scene.mirror_view(mirror)
-                };
-                match view {
-                    Ok(view) => {
-                        gpu.warned_mirrors.remove(&handle);
-                        // A texture that couldn't be created was logged then.
-                        if let Some(view) = view.filter(|_| gpu.scene_textures.contains_key(&atlas))
-                        {
-                            passes.push(MirrorPass {
-                                scene: index,
-                                atlas,
-                                glass: mirror.get_node(),
-                                view,
-                            });
-                        }
-                    }
-                    Err(e) => {
-                        if gpu.warned_mirrors.insert(handle) {
-                            log::warn!("Mirror {handle} of scene {index} isn't drawn: {e:#}");
-                        }
-                    }
+
+            let taken = |m: &&Mirror| drawn.contains(&(scene_id, m.get_atlas()));
+            let (taken, mirrors): (Vec<&Mirror>, Vec<&Mirror>) = scene.mirrors().partition(taken);
+            let (seen, mut problems) = scene.seen_mirrors(&mirrors);
+            problems.extend(taken.iter().map(|m| {
+                let problem = anyhow!("a texture scene is drawn into its texture");
+                (m.get_handle(), problem)
+            }));
+            gpu.warned_mirrors
+                .retain(|m| problems.iter().any(|(handle, _)| handle == m));
+            for (handle, problem) in problems {
+                if gpu.warned_mirrors.insert(handle) {
+                    log::warn!("Mirror {handle} of scene {index} isn't drawn: {problem:#}");
+                }
+            }
+
+            for (handle, view) in seen {
+                let mirror = scene.get_mirror(handle).unwrap();
+                // A texture that couldn't be created was logged then.
+                if gpu.scene_textures.contains_key(&mirror.get_atlas()) {
+                    passes.push(MirrorPass {
+                        scene: index,
+                        atlas: mirror.get_atlas(),
+                        glass: mirror.get_node(),
+                        view,
+                    });
                 }
             }
         }

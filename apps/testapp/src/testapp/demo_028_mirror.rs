@@ -23,20 +23,24 @@ const CAMERA_HEIGHT: f32 = 1.9;
 /// Seconds the camera takes to go to one side, to the other and back.
 const CAMERA_PERIOD: f32 = 40.0;
 /// Height of the sign's letters.
-const SIGN_HEIGHT: f32 = 1.1;
+const SIGN_HEIGHT: f32 = 0.65;
 
-/// Demo 28: a mirror. Demo 18's person walks in front of it.
+/// Demo 28: mirrors. Demo 18's person walks between two, facing each other.
 ///
-/// The mirror is in the scene file (`demo_028_mirror_scene.json`): `mirrors` joins the node
-/// `Glass`, a plane, with the scene texture `Reflection`. The engine does the rest: every frame
-/// the glass is in view, it draws the scene as the glass reflects it into that texture, and the
-/// glass's shader shows it. This code never mentions the mirror's camera.
+/// They are in the scene file (`demo_028_mirror_scene.json`): `mirrors` joins each glass, a
+/// plane (`Glass`, and `Far glass` on the wall behind the camera), with a scene texture. The
+/// engine does the rest: every frame a glass is in view, it draws the scene as the glass
+/// reflects it into that texture, and the glass's shader shows it. This code never mentions the
+/// mirrors' cameras.
+///
+/// The camera mostly sees the far mirror only in the near one, where it shows the near one
+/// again, a frame late, and so on: the reflections go on and on.
 ///
 /// To see that it is right: the sign on the wall behind the camera reads backwards in the
 /// mirror, the wall behind the mirror doesn't show in it, the shadows do, and what is seen in it
 /// moves as the camera does. The camera sways from side to side round the mirror and looks past
-/// its edge once on each side: from there only the edge of its wall shows, and nothing is drawn
-/// into its texture (the HUD's `Texture 0` line is gone).
+/// its edge once on each side: from there only the edge of its wall shows. The HUD has a
+/// `Texture` line for each mirror drawn.
 pub struct MirrorDemo {
     scene: Scene,
     skeleton: Skeleton,

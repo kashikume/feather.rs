@@ -947,9 +947,9 @@ mod tests {
         // Only the window's scene: the engine draws the mirror.
         assert_eq!((demo.scene_count(), demo.texture_scene_count()), (1, 0));
         let scene = demo.scene();
-        let mirror = scene.mirrors().next().unwrap().clone();
-        assert_eq!(scene.mirrors().count(), 1);
-        assert_eq!(Some(mirror.get_node()), scene.find_node("Glass"));
+        let glass = scene.find_node("Glass").unwrap();
+        let mirror = scene.mirrors().find(|m| m.get_node() == glass).unwrap().clone();
+        assert_eq!(scene.mirrors().count(), 2);
         assert_eq!(Some(mirror.get_atlas()), scene.find_atlas("Reflection"));
         let glass = scene.get_node(mirror.get_node()).unwrap();
         let material = scene.get_material(glass.get_material().unwrap()).unwrap();
@@ -970,15 +970,23 @@ mod tests {
         let aspect = atlas.get_width() as f32 / atlas.get_height() as f32;
         assert!((aspect - half.x / half.y).abs() < 1e-3);
 
-        // Seen from the front, and for a moment on each side of the round not.
-        let mut seen = 0;
+        // Seen from the front, and for a moment on each side of the round not. The far mirror,
+        // behind the camera, is seen in it: drawn before it.
+        let far = scene.find_node("Far glass").unwrap();
+        let far = scene.mirrors().find(|m| m.get_node() == far).unwrap().clone();
+        let (mut seen, mut both) = (0, 0);
         for second in 0..40 {
             demo.update(second as f32).unwrap();
             let scene = demo.scene();
             scene.update_nodes();
             seen += scene.mirror_view(&mirror).unwrap().is_some() as i32;
+            let (order, problems) = scene.seen_mirrors(&[&mirror, &far]);
+            assert!(problems.is_empty());
+            let order: Vec<usize> = order.iter().map(|s| s.0).collect();
+            both += (order == [far.get_handle(), mirror.get_handle()]) as i32;
         }
         assert!((30..40).contains(&seen), "seen {seen} seconds of 40");
+        assert!(both > 10, "the far mirror in the near one {both} seconds of 40");
     }
 
     #[test]

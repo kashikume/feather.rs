@@ -35,6 +35,8 @@ pub struct SceneTextureGpu {
     /// The multisampled colour image, when `samples` is more than 1.
     msaa: Option<(vk::Image, vk::DeviceMemory, vk::ImageView)>,
     depth: (vk::Image, vk::DeviceMemory, vk::ImageView),
+    /// The number of the last frame a mirror was drawn into it (`App::collect_draws`).
+    pub mirrored: Option<u64>,
 }
 
 impl SceneTextureGpu {
@@ -82,6 +84,7 @@ impl SceneTextureGpu {
                 vk::DeviceMemory::null(),
                 vk::ImageView::null(),
             ),
+            mirrored: None,
         };
         let result = (|| -> Result<()> {
             let (image, memory) = create_image(

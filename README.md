@@ -39,7 +39,8 @@ What works today:
 - Scenes drawn into textures every frame (scene textures, with multisampling and mipmaps),
   shown by another scene like any texture (e.g. a screen showing a live scene)
 - Mirrors: a flat, rectangular glass shows the scene it stands in, live, drawn once more only
-  while the glass is seen (`Scene::add_mirror`, or `mirrors` in a scene file)
+  while the glass is seen (`Scene::add_mirror`, or `mirrors` in a scene file); mirrors show each
+  other, endlessly when they face each other
 - Atlases uploaded with mipmaps; each texture of a material passes its UV rectangle to the
   shader (four `float` uniforms named for its sampler)
 - Atlases built from `.atlist` image lists by the atlas creator during the build, and font
@@ -157,7 +158,7 @@ goes to the demo alone.
 | 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
 | 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards showing screenshots of other demos, changing picture every few seconds and brightness every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back, people standing in twos and threes talking and waiting in the shelters, walkers stopping now and then at the shop windows), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, a free camera the user flies (`F`), and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
 | 27   | Instancing  | 64 × 64 cubes, each its own node with its own colour, rising and falling in a ripple, drawn in one call (up to 1,024 a call): the shortest example of an instanced shader (the model matrix and the colour in an instance block). `N` or a click turns instancing off and on; the picture stays the same, the HUD shows the draw calls. See [Instancing](#instancing) |
-| 28   | Mirror      | Demo 18's person walking, with shadows, in front of a mirror: the glass shows the room from wherever the camera is, with a sign on the wall behind the camera reading backwards in it. The camera sways round the mirror and looks past its edge once on each side, where nothing is drawn into its texture (the HUD's `Texture 0` line goes). See [Mirrors](#mirrors) |
+| 28   | Mirror      | Demo 18's person walking, with shadows, in front of a mirror: the glass shows the room from wherever the camera is, with a sign on the wall behind the camera reading backwards in it, and under the sign a second mirror, facing the first, so that they reflect each other again and again. The camera sways round the mirror and looks past its edge once on each side. The HUD has a `Texture` line for each mirror drawn. See [Mirrors](#mirrors) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -905,12 +906,18 @@ outColor = texture(reflection, vec2(1.0 - fragTexCoord.x, fragTexCoord.y));
 - It costs another drawing of what the glass shows, and walking the scene's nodes once more; the
   shadow map is shared. A mirror out of view costs neither. `FrameStats::texture_scenes` has the
   stats of each mirror drawn, after the texture scenes'.
-- Scene textures that texture scenes are drawn into show in mirrors; other mirrors are dark grey
-  in them.
+- Scene textures that texture scenes are drawn into show in mirrors, and mirrors show each other.
+  Each mirror is drawn at most once a frame, also one the camera sees only in another mirror, and
+  after those it shows, so nothing is late. Only where mirrors see each other in a loop (facing
+  each other, say) does one show the other's picture from the frame before; the reflections then
+  repeat endlessly, for the price of one drawing per mirror.
+- A mirror has one texture, drawn for the eye that sees it most directly. So one seen directly and
+  in another mirror too is exact directly, and a little off in the other, as are the repeated
+  reflections of a loop.
 - Only mirrors of the window's scenes are drawn, and only for a perspective camera. A mirror that
   can't be drawn is logged once and stays dark grey.
 
-Demo 28 of the test app shows one.
+Demo 28 of the test app shows two, facing each other.
 
 ### Bones and animation
 
