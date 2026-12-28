@@ -110,6 +110,9 @@ pretty_env_logger = "0.5"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
+
+[patch.crates-io]
+winit = { git = "https://github.com/rust-windowing/winit", rev = "39c4009c41e5977d779cf8a365792c8153ca77c5" }
 ```
 
 - **`edition = "2024"`** is what `cargo new` writes with current Rust; the code in this tutorial
@@ -125,6 +128,10 @@ android_logger = "0.15"
 - **winit**, the window and event library, must be the version feather uses (0.30).
   `android-game-activity` makes it work on Android with GameActivity, the Android class the
   app's activity will be (step 11); it does nothing on Windows.
+- **`[patch.crates-io]`** takes winit 0.30.13 with one fix not released for 0.30 yet: without it,
+  the window grows while it is dragged between screens with different scaling
+  ([winit#4041](https://github.com/rust-windowing/winit/issues/4041)). feather.rs has the same
+  patch, but Cargo only reads the patches of the project being built, so the app needs its own.
 - **cgmath** is the math library behind `feather::math` (`Mat4` and the others).
 - **Logging**: `log` is what the engine and the app log through. `pretty_env_logger` prints it
   to the console on Windows; `android_logger` sends it to Android's log.

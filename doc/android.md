@@ -650,7 +650,8 @@ same GameActivity version. The versions go together:
 | 0.30   | 0.6.1              | 4.4.0                          | `androidx.games:games-activity:4.4.0`   |
 | 0.29   | 0.5.2              | 2.0.2                          | `androidx.games:games-activity:2.0.2`   |
 
-The engine uses winit 0.30. When upgrading winit (or `android-activity`), check which
+The engine uses winit 0.30 (0.30.13 with a fix for Windows, see `[patch.crates-io]` in the
+workspace's `Cargo.toml`; its Android part is the released one). When upgrading winit (or `android-activity`), check which
 GameActivity the new `android-activity` bundles (`#define GAMEACTIVITY_*_VERSION` in its
 `GameActivity.h`, or its changelog) and change the Java side to match.
 
