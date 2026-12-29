@@ -15,6 +15,25 @@ pub struct SceneTextureTarget {
     pub atlas: usize,
 }
 
+/// What moves the pointer (`FeatherApp::on_pointer_kind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerKind {
+    /// A mouse (or a touchpad).
+    Mouse,
+    /// A finger on a touch screen, passed on as the mouse's left button.
+    Touch,
+}
+
+impl PointerKind {
+    /// What an app can assume until `FeatherApp::on_pointer_kind` tells it otherwise: a finger
+    /// on Android, a mouse elsewhere.
+    pub const INITIAL: Self = if cfg!(target_os = "android") {
+        Self::Touch
+    } else {
+        Self::Mouse
+    };
+}
+
 /// What an app built on the engine provides: its scenes, and what it does every frame and on
 /// input.
 ///
@@ -62,6 +81,14 @@ pub trait FeatherApp {
     /// frame, whenever it changes (not while the window is minimized), and after the engine
     /// resumes from `Suspended` (Android: back from the background).
     fn on_resized(&mut self, _width: u32, _height: u32) -> Result<()> {
+        Ok(())
+    }
+
+    /// Called when the pointer changes between a mouse and a finger, before the first mouse or
+    /// zoom call that comes from the other one. Until the first call it is
+    /// `PointerKind::INITIAL`. For what should differ: a finger dragged pulls the view along,
+    /// a mouse may turn it.
+    fn on_pointer_kind(&mut self, _kind: PointerKind) -> Result<()> {
         Ok(())
     }
 

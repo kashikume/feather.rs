@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use feather::assetsprovider::AssetsProvider;
-use feather::featherapp::{FeatherApp, FrameStats, RenderSettings, SceneTextureTarget, Zoom};
+use feather::featherapp::{
+    FeatherApp, FrameStats, PointerKind, RenderSettings, SceneTextureTarget, Zoom,
+};
 use feather::scene::Scene;
 use feather::storageprovider::{read_json, write_json, StorageProvider};
 
@@ -458,6 +460,11 @@ impl FeatherApp for TestApp {
         self.demo.on_mouse_left()
     }
 
+    fn on_pointer_kind(&mut self, kind: PointerKind) -> Result<()> {
+        log::info!("Pointer: {kind:?}");
+        Ok(())
+    }
+
     /// The left button goes to the HUD first; the others, and what the HUD doesn't take, to
     /// the demo. Then the HUD's buttons switch demos.
     fn on_mouse_button(
@@ -467,6 +474,7 @@ impl FeatherApp for TestApp {
         x: f32,
         y: f32,
     ) -> Result<()> {
+        log::debug!("Mouse button {button:?} pressed: {pressed}, at ({x}, {y})");
         let taken = button == MouseButton::Left
             && !self.hud_hidden
             && self.hud.mouse_button(pressed, x, y)?;

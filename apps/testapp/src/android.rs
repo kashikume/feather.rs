@@ -57,6 +57,22 @@ fn run(app: AndroidApp) -> Result<()> {
     App::run(event_loop, window, Box::new(test_app))
 }
 
+/// `MainActivity.nativeMouseEvent()`: a mouse did something. The engine makes the same calls of
+/// it as on Windows (`feather::androidmouse`).
+#[no_mangle]
+extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeMouseEvent(
+    _env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    action: i32,
+    buttons: i32,
+    x: f32,
+    y: f32,
+    scroll_x: f32,
+    scroll_y: f32,
+) {
+    feather::androidmouse::event(action, buttons, x, y, scroll_x, scroll_y);
+}
+
 /// `MainActivity.nativeRequestExit()`: back was pressed and the activity is finishing. Ends the
 /// event loop (winit 0.30 doesn't, on Android), so the engine and the app are destroyed and
 /// `android_main` returns.

@@ -1,5 +1,6 @@
 #[cfg(target_os = "android")]
 pub mod androidassetsprovider;
+pub mod androidmouse;
 pub mod animation;
 pub mod animationclip;
 pub mod animator;

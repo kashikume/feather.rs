@@ -859,7 +859,9 @@ class MainActivity : GameActivity() {
 ```
 
 The test app's activity also hides the status and navigation bars and keeps the screen on; see
-`apps/testapp/android/app/src/main/kotlin/.../MainActivity.kt` in feather.rs.
+`apps/testapp/android/app/src/main/kotlin/.../MainActivity.kt` in feather.rs. It also passes a
+mouse connected to the device on as a mouse; without that, as here, every button is a finger's
+touch and the wheel does nothing. See [../android.md, Mouse](../android.md#mouse).
 
 **`local.properties`** tells Gradle where the Android SDK is. It differs per machine (keep it
 out of version control). From the `android` directory:

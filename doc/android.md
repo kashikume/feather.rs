@@ -833,7 +833,8 @@ decides what to rebuild.
 - the screen kept on (`FLAG_KEEP_SCREEN_ON`);
 - back, through `onBackPressedDispatcher` (see *Leaving the app*). Apps targeting Android 16 or
   later get back only through these callbacks (predictive back), not as `KEYCODE_BACK` or
-  `onBackPressed()`; without a callback, Android would move the app to the background.
+  `onBackPressed()`; without a callback, Android would move the app to the background;
+- a mouse's events passed to the engine as a mouse's (see *Mouse*).
 
 **The theme** (`themes.xml`) is `Theme.AppCompat.NoActionBar` (GameActivity needs an AppCompat
 theme), with a black window background (before the first frame) and
@@ -841,8 +842,8 @@ theme), with a black window background (before the first frame) and
 
 To make another app's Android project from this one, change: the package and application id
 (`namespace`, `applicationId`, the Kotlin file's package and folder), the library's name (in the
-manifest's `lib_name`, and `-p testapp` in the cargo task), the JNI name of
-`nativeRequestExit` on the Rust side, and the app's name in `strings.xml`.
+manifest's `lib_name`, and `-p testapp` in the cargo task), the JNI names of
+`nativeRequestExit` and `nativeMouseEvent` on the Rust side, and the app's name in `strings.xml`.
 
 ### The launcher icon
 
@@ -985,6 +986,40 @@ pinch. (The mapping is in
 `feather::touch`, with unit tests. That Windows doesn't also deliver touches as winit touch
 events alongside its mouse messages, or the other way round, hasn't been tried on a touch
 screen.)
+
+### Mouse
+
+A mouse connected to the device (e.g. through a USB hub) works as on Windows: the same
+`FeatherApp` calls for every button, the wheel (`on_mouse_wheel`, and `on_zoom`) and moving
+without a button.
+
+> Not tried with a real mouse on a device yet. Checked so far: the unit tests, that the APK
+> builds, and that the mouse on Windows, which shares the code making the calls, still works.
+
+winit (0.30) makes a touch of every mouse press on Android, without its button, and drops the
+wheel and hover. So the activity takes the mouse's events before winit gets them:
+
+1. `MainActivity` overrides `dispatchTouchEvent` (presses and drags) and
+   `dispatchGenericMotionEvent` (the rest). Events from a mouse (`InputDevice.SOURCE_MOUSE`) go to
+   its native method `nativeMouseEvent`, and no further; others to `super`.
+2. The app's library exports that method under its JNI name (`android.rs`), like
+   `nativeRequestExit`. It calls `feather::androidmouse::event`.
+3. The engine queues the event, wakes its loop, and makes the calls (`androidmouse.rs`).
+
+An app whose activity lacks this still works: its mouse is a finger, as before.
+
+- **Buttons**: left, right, middle and forward. The side **back** button isn't passed on: Android
+  makes "back" of it, which leaves the app.
+- **Leaving**: `on_mouse_left` comes 50 ms after the pointer is out, as Android also reports it
+  out right before every press.
+- **A finger** touching the screen takes over: a press of the mouse is cancelled and it leaves.
+- **A touchpad's** two-finger scroll is a drag without a button for Android; it moves the
+  pointer, and doesn't scroll.
+
+**Mouse or finger.** `FeatherApp::on_pointer_kind` tells the app when the pointer changes between
+the two (`PointerKind::Mouse`, `Touch`), before the first call from the other one; until then it is
+`PointerKind::INITIAL`. Use it, not `cfg!(target_os = "android")`, where a drag should differ: a
+finger pulls the view along, a mouse may turn it. The test app logs it (`Pointer: Mouse`).
 
 ## Troubleshooting
 

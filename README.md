@@ -64,7 +64,8 @@ What works today:
   storage buffer indexed by `gl_InstanceIndex`) has nodes with the same mesh and material drawn
   in one call; uniform blocks that hold the same values for many nodes are packed once
 - Mouse input (moves, buttons, wheel) and the window's size passed to the app; on Android,
-  touches as the mouse (one finger at a time)
+  touches as the mouse (one finger at a time), and a connected mouse as on Windows (not tried on
+  a device yet); the app can tell the two apart (`FeatherApp::on_pointer_kind`)
 - Zoom, one call for both platforms (`FeatherApp::on_zoom`, `Zoom`): the mouse wheel on Windows,
   two fingers pinching on Android, with the point to zoom about (the pointer, or midway between
   the fingers), the factor, and the gesture's phase (started, changed, ended)

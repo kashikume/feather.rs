@@ -7,7 +7,9 @@ use anyhow::{anyhow, bail, Result};
 use vulkanalia::loader::{LibloadingLoader, LIBRARY};
 use vulkanalia::prelude::v1_0::*;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch, WindowEvent};
+use winit::event::{
+    ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Icon, Window, WindowAttributes, WindowId};
@@ -18,7 +20,7 @@ use vulkanalia::vk::KhrSwapchainExtension;
 
 /// Set by `request_exit`, checked by `App::run`'s loop.
 static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
-/// Wakes `App::run`'s loop for `request_exit`: it sleeps while the window is minimized.
+/// Wakes `App::run`'s loop (`wake_loop`).
 static LOOP_PROXY: Mutex<Option<EventLoopProxy<()>>> = Mutex::new(None);
 
 /// A window icon (`WindowAttributes::with_window_icon`) from PNG data, e.g. built into the
@@ -38,6 +40,12 @@ pub fn window_icon_from_png(png: &[u8]) -> Result<Icon> {
 /// back handler; see the test app's `android.rs`).
 pub fn request_exit() {
     EXIT_REQUESTED.store(true, Ordering::SeqCst);
+    wake_loop();
+}
+
+/// Wakes `App::run`'s loop, if it runs: it sleeps while the window is minimized. Can be called
+/// from any thread.
+pub(crate) fn wake_loop() {
     if let Some(proxy) = &*LOOP_PROXY.lock().unwrap() {
         // Fails only when the loop has ended already.
         let _ = proxy.send_event(());
@@ -49,12 +57,15 @@ const NO_TEXTURES: [Option<Texture>; MAX_MATERIAL_TEXTURES] = [None; MAX_MATERIA
 
 use super::appdata::AppData;
 use super::atlas::{Atlas, ColorSpace};
+use super::androidmouse::{self, AndroidMouse, PointerCall};
 use super::buffers::FrameUniformBuffer;
 use super::colorobjects::create_color_objects;
 use super::commandbuffers::{create_command_buffers, record_command_buffer, GpuDraw};
 use super::commandpool::create_command_pool;
 use super::dephobjects::{create_depth_objects, get_depth_format};
-use super::featherapp::{FeatherApp, FrameStats, FrameTimings, SceneStats, PIXELS_PER_WHEEL_LINE};
+use super::featherapp::{
+    FeatherApp, FrameStats, FrameTimings, PointerKind, SceneStats, PIXELS_PER_WHEEL_LINE,
+};
 use super::framebuffers::create_framebuffers;
 use super::gpuimage::{create_texture_sampler, GpuImage, UploadContext};
 use super::gpumeshbuffer::GpuMeshBuffer;
@@ -1724,6 +1735,8 @@ impl App {
             cursor: (0.0, 0.0),
             keys_down: Vec::new(),
             touch: TouchAsMouse::default(),
+            android_mouse: AndroidMouse::default(),
+            pointer_kind: PointerKind::INITIAL,
             wheel_zoom: WheelZoom::default(),
             error: None,
         };
@@ -1751,6 +1764,10 @@ struct Runner {
     cursor: (f32, f32),
     /// Touches turned into mouse calls (Android).
     touch: TouchAsMouse,
+    /// A mouse on Android, whose events come from the activity, not winit.
+    android_mouse: AndroidMouse,
+    /// What the app was last told moves the pointer.
+    pointer_kind: PointerKind,
     /// The mouse wheel as zoom gestures.
     wheel_zoom: WheelZoom,
     /// The keys the app was told are down (`on_key_pressed`) and not yet let go.
@@ -1766,6 +1783,9 @@ impl ApplicationHandler for Runner {
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.android_mouse_events();
+        let calls = self.android_mouse.reset();
+        self.android_mouse_calls(calls);
         if let Some(engine) = &mut self.engine {
             // Nothing is left half done: a wheel zoom or a pinch ends, a touch press is
             // cancelled.
@@ -1784,11 +1804,13 @@ impl ApplicationHandler for Runner {
         self.check(result, event_loop);
     }
 
-    /// `request_exit` woke the loop. The exit has to be asked for here: asked for in
-    /// `about_to_wait`, winit on Windows would first wait for one more event, and while the
-    /// window is minimized none may come.
+    /// Something woke the loop (`wake_loop`): `request_exit`, or a mouse on Android. The exit
+    /// has to be asked for here: asked for in `about_to_wait`, winit on Windows would first wait
+    /// for one more event, and while the window is minimized none may come.
     fn user_event(&mut self, event_loop: &ActiveEventLoop, _: ()) {
-        self.exit_if_requested(event_loop);
+        if !self.exit_if_requested(event_loop) {
+            self.android_mouse_events();
+        }
     }
 
     // Request a redraw when all events were processed. Not while minimized: nothing would be
@@ -1797,6 +1819,9 @@ impl ApplicationHandler for Runner {
         if self.exit_if_requested(event_loop) {
             return;
         }
+        // A mouse on Android has left once it has been out for a while.
+        let left = self.android_mouse.tick(Instant::now());
+        self.android_mouse_calls(left);
         // A wheel zoom ends once the wheel has been still for a while.
         if let Some(engine) = &mut self.engine {
             let zoom = self.wheel_zoom.tick(Instant::now());
@@ -1823,6 +1848,42 @@ impl Runner {
             event_loop.exit();
         }
         requested
+    }
+
+    /// Passes on what a mouse on Android did since the last time.
+    fn android_mouse_events(&mut self) {
+        for event in androidmouse::take_events() {
+            let calls = self.android_mouse.event(&event, Instant::now());
+            self.android_mouse_calls(calls);
+        }
+    }
+
+    /// Makes the calls for a mouse on Android, the same as winit's events make on Windows.
+    fn android_mouse_calls(&mut self, calls: impl IntoIterator<Item = PointerCall>) {
+        let (Some(engine), Some(window)) = (&mut self.engine, &self.window) else {
+            return;
+        };
+        let (cursor, wheel_zoom) = (&mut self.cursor, &mut self.wheel_zoom);
+        for call in calls {
+            set_pointer_kind(
+                engine.data.app.as_mut(),
+                &mut self.pointer_kind,
+                PointerKind::Mouse,
+            );
+            match call {
+                PointerCall::Moved(x, y) => mouse_moved(engine, cursor, x, y),
+                PointerCall::Button { button, pressed } => {
+                    mouse_button(engine, window, wheel_zoom, button, pressed, *cursor)
+                }
+                PointerCall::Wheel(x, y) => mouse_wheel(engine, wheel_zoom, x, y, *cursor),
+                PointerCall::Left => mouse_left(engine, wheel_zoom),
+                PointerCall::Cancelled => {
+                    if let Err(e) = engine.data.app.on_mouse_cancelled() {
+                        log::error!("Handling a cancelled mouse press failed: {e:#}");
+                    }
+                }
+            }
+        }
     }
 
     /// Ends the loop on the first error, keeping it for `App::run` to return.
@@ -1856,6 +1917,17 @@ impl Runner {
     }
 
     fn on_window_event(&mut self, event: WindowEvent, event_loop: &ActiveEventLoop) -> Result<()> {
+        // A finger takes over from a mouse on Android: the mouse leaves first, or its leaving,
+        // told a little later (`AndroidMouse::tick`), would end what the finger does.
+        if let WindowEvent::Touch(Touch {
+            phase: TouchPhase::Started,
+            ..
+        }) = event
+        {
+            self.android_mouse_events();
+            let calls = self.android_mouse.reset();
+            self.android_mouse_calls(calls);
+        }
         let (Some(engine), Some(window)) = (&mut self.engine, &self.window) else {
             return Ok(());
         };
@@ -1882,25 +1954,14 @@ impl Runner {
             }
             // Pass the mouse to the app.
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = (position.x as f32, position.y as f32);
-                if let Err(e) = engine.data.app.on_mouse_moved(self.cursor.0, self.cursor.1) {
-                    log::error!("Handling a mouse move failed: {e:#}");
-                }
+                let (x, y) = (position.x as f32, position.y as f32);
+                mouse_moved(engine, &mut self.cursor, x, y);
             }
-            WindowEvent::CursorLeft { .. } => {
-                send_zoom(engine.data.app.as_mut(), self.wheel_zoom.end());
-                if let Err(e) = engine.data.app.on_mouse_left() {
-                    log::error!("Handling the mouse leaving failed: {e:#}");
-                }
-            }
+            WindowEvent::CursorLeft { .. } => mouse_left(engine, &mut self.wheel_zoom),
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
-                send_zoom(engine.data.app.as_mut(), self.wheel_zoom.end());
-                let (x, y) = self.cursor;
-                if let Err(e) = engine.data.app.on_mouse_button(button, pressed, x, y) {
-                    log::error!("Handling mouse button {button:?} failed: {e:#}");
-                }
-                engine.apply_window_title(window);
+                let wheel_zoom = &mut self.wheel_zoom;
+                mouse_button(engine, window, wheel_zoom, button, pressed, self.cursor);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let (dx, dy) = match delta {
@@ -1910,16 +1971,10 @@ impl Runner {
                         p.y as f32 / PIXELS_PER_WHEEL_LINE,
                     ),
                 };
-                let (x, y) = self.cursor;
-                if let Err(e) = engine.data.app.on_mouse_wheel(dx, dy, x, y) {
-                    log::error!("Handling the mouse wheel failed: {e:#}");
-                }
-                // Every turn zooms too (`FeatherApp::on_zoom`).
-                for zoom in self.wheel_zoom.turn(dy, x, y, Instant::now()) {
-                    send_zoom(engine.data.app.as_mut(), Some(zoom));
-                }
+                mouse_wheel(engine, &mut self.wheel_zoom, dx, dy, self.cursor);
             }
-            // Touches, on Android, as the mouse (`touch.rs`). Windows sends mouse events for
+            // Touches, on Android, as the mouse (`touch.rs`); a real mouse there comes through
+            // `androidmouse.rs`. Windows sends mouse events for
             // touch screens itself.
             WindowEvent::Touch(Touch {
                 id,
@@ -1929,6 +1984,8 @@ impl Runner {
             }) if cfg!(target_os = "android") => {
                 let (x, y) = (location.x as f32, location.y as f32);
                 for call in self.touch.touch(id, phase, x, y) {
+                    let app = engine.data.app.as_mut();
+                    set_pointer_kind(app, &mut self.pointer_kind, PointerKind::Touch);
                     send_touch_call(engine.data.app.as_mut(), call, &mut self.cursor);
                 }
             }
@@ -1996,6 +2053,65 @@ impl Runner {
             _ => {}
         }
         Ok(())
+    }
+}
+
+/// The mouse moved to `(x, y)`: kept in `cursor`, passed to the app.
+fn mouse_moved(engine: &mut App, cursor: &mut (f32, f32), x: f32, y: f32) {
+    *cursor = (x, y);
+    if let Err(e) = engine.data.app.on_mouse_moved(x, y) {
+        log::error!("Handling a mouse move failed: {e:#}");
+    }
+}
+
+/// The mouse left the window. A wheel zoom going on ends.
+fn mouse_left(engine: &mut App, wheel_zoom: &mut WheelZoom) {
+    send_zoom(engine.data.app.as_mut(), wheel_zoom.end());
+    if let Err(e) = engine.data.app.on_mouse_left() {
+        log::error!("Handling the mouse leaving failed: {e:#}");
+    }
+}
+
+/// A mouse button went down or up, with the pointer at `cursor`. A wheel zoom going on ends.
+fn mouse_button(
+    engine: &mut App,
+    window: &Window,
+    wheel_zoom: &mut WheelZoom,
+    button: MouseButton,
+    pressed: bool,
+    (x, y): (f32, f32),
+) {
+    send_zoom(engine.data.app.as_mut(), wheel_zoom.end());
+    if let Err(e) = engine.data.app.on_mouse_button(button, pressed, x, y) {
+        log::error!("Handling mouse button {button:?} failed: {e:#}");
+    }
+    engine.apply_window_title(window);
+}
+
+/// The wheel turned by `(dx, dy)` lines, with the pointer at `cursor`. Every turn zooms too
+/// (`FeatherApp::on_zoom`).
+fn mouse_wheel(
+    engine: &mut App,
+    wheel_zoom: &mut WheelZoom,
+    dx: f32,
+    dy: f32,
+    (x, y): (f32, f32),
+) {
+    if let Err(e) = engine.data.app.on_mouse_wheel(dx, dy, x, y) {
+        log::error!("Handling the mouse wheel failed: {e:#}");
+    }
+    for zoom in wheel_zoom.turn(dy, x, y, Instant::now()) {
+        send_zoom(engine.data.app.as_mut(), Some(zoom));
+    }
+}
+
+/// Tells the app that `kind` moves the pointer now, when it was the other before.
+fn set_pointer_kind(app: &mut dyn FeatherApp, current: &mut PointerKind, kind: PointerKind) {
+    if *current != kind {
+        *current = kind;
+        if let Err(e) = app.on_pointer_kind(kind) {
+            log::error!("Handling the pointer's kind ({kind:?}) failed: {e:#}");
+        }
     }
 }
 

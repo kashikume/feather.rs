@@ -1,6 +1,8 @@
 package com.kashikume.feather.testapp
 
 import android.os.Bundle
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -12,7 +14,7 @@ import com.google.androidgamesdk.GameActivity
 /**
  * The test app's activity. GameActivity loads the Rust library named in the manifest
  * (`android.app.lib_name`) and runs its `android_main`; this class only sets up the window:
- * full screen, kept on, and back leaving the app.
+ * full screen, kept on, back leaving the app, and a mouse passed on as a mouse.
  */
 class MainActivity : GameActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,6 +41,41 @@ class MainActivity : GameActivity() {
 
     /** In the Rust library (`android.rs`): asks the engine's event loop to end. */
     private external fun nativeRequestExit()
+
+    // A mouse goes straight to the engine, and no further: winit (0.30) would make a touch of
+    // every press, whatever the button, and drop the wheel and moves without a button. Presses
+    // and drags come as touch events, the rest as generic ones.
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        passMouse(event) || super.dispatchTouchEvent(event)
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        passMouse(event) || super.dispatchGenericMotionEvent(event)
+
+    /** Passes [event] to the engine if it is a mouse's; returns whether it was. */
+    private fun passMouse(event: MotionEvent): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            return false
+        }
+        nativeMouseEvent(
+            event.actionMasked,
+            event.buttonState,
+            event.x,
+            event.y,
+            event.getAxisValue(MotionEvent.AXIS_HSCROLL),
+            event.getAxisValue(MotionEvent.AXIS_VSCROLL),
+        )
+        return true
+    }
+
+    /** In the Rust library (`android.rs`): what a mouse did, for the engine. */
+    private external fun nativeMouseEvent(
+        action: Int,
+        buttons: Int,
+        x: Float,
+        y: Float,
+        scrollX: Float,
+        scrollY: Float,
+    )
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
