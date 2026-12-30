@@ -91,6 +91,9 @@ pub struct CityOptions {
     /// buildings' side of the sidewalk (where demo 26's extras put people standing and
     /// talking).
     pub behaviours: bool,
+    /// Simpler people far away, and none of them farther still: the levels of detail of the
+    /// scene file's meshes (`feather::lod`). Off, they aren't used.
+    pub lods: bool,
     /// A fifth camera, `Free`, after `Above` (`View::Free`): flown by demo 26.
     pub free_camera: bool,
 }
@@ -105,6 +108,7 @@ impl Default for CityOptions {
             interiors: false,
             rooms: false,
             behaviours: false,
+            lods: false,
             free_camera: false,
         }
     }
@@ -407,6 +411,7 @@ impl CityAssetsDemo {
     ) -> Result<Self> {
         let tiles = options.tiles.max(1);
         let options = CityOptions { tiles, ..options };
+        set_lods(&mut scene, options.lods);
         let blocks = BLOCKS * tiles;
         let find = |what: &str, handle: Option<usize>| {
             handle.ok_or_else(|| anyhow!("the scene has no {what}"))
@@ -1079,6 +1084,17 @@ impl CityAssetsDemo {
             node.set_culled(culled);
         }
     }
+
+    /// Switches the levels of detail (`CityOptions::lods`).
+    pub(super) fn set_lods(&mut self, lods: bool) {
+        set_lods(&mut self.scene, lods);
+    }
+}
+
+/// Uses the levels of detail of the scene's meshes, or not.
+fn set_lods(scene: &mut Scene, lods: bool) {
+    let scale = if lods { 1.0 } else { f32::INFINITY };
+    scene.set_lod_distance_scale(scale).unwrap();
 }
 
 /// Puts the sky dome (`sky_radius`) around the scene's active camera and the shadows (a map of

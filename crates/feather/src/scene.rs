@@ -12,6 +12,7 @@ use crate::{
     atlas::{Atlas, ColorSpace},
     bounds::Frustum,
     camera::Camera,
+    lod::LodView,
     material::{Material, MAX_MATERIAL_TEXTURES},
     mirror::Mirror,
     object::Object,
@@ -65,6 +66,8 @@ pub struct Culling {
     pub camera: Frustum,
     /// The shadow light's frustum (from `ShadowLight::view_projection`), when the scene has one.
     pub light: Option<Frustum>,
+    /// Where the levels of detail are measured from; `None`: every mesh is drawn as it is.
+    lod: Option<LodView>,
     /// Nodes found outside the camera's view, by every `draw_items` call with this culling.
     culled: Cell<usize>,
 }
@@ -75,8 +78,15 @@ impl Culling {
         Self {
             camera: Frustum::from_matrix(camera_view_projection),
             light: light_view_projection.map(Frustum::from_matrix),
+            lod: None,
             culled: Cell::new(0),
         }
+    }
+
+    /// Draws far meshes with their levels of detail, measured from `lod` (see the `lod` module).
+    pub fn with_lod(mut self, lod: Option<LodView>) -> Self {
+        self.lod = lod;
+        self
     }
 
     /// How many nodes `draw_items` found outside the camera's view with this culling (left out
@@ -192,6 +202,8 @@ pub struct Scene {
     shadow_light: Option<ShadowLight>,
     mirrors: ObjDB<Mirror>,
     needs_create_mesh_buffer: bool,
+    /// See `set_lod_distance_scale`.
+    pub(crate) lod_distance_scale: f32,
     /// Animations changing the scene; see `add_animation`.
     animations: Animator<Scene>,
 }
@@ -215,6 +227,7 @@ impl Scene {
             shadow_light: None,
             mirrors: ObjDB::new(),
             needs_create_mesh_buffer: false,
+            lod_distance_scale: 1.0,
             animations: Animator::new(),
         }
     }
@@ -395,7 +408,8 @@ impl Scene {
         self.meshes.get(handle)
     }
 
-    /// Removes a mesh from the scene and from every node that uses it. Its mesh buffer is
+    /// Removes a mesh from the scene, from every node that uses it, and from the levels of
+    /// detail of other meshes. Its mesh buffer is
     /// removed with its last mesh, and the renderer then releases its GPU memory. Use it for
     /// meshes that are replaced while the scene is shown, like changing text. Fails if the
     /// mesh does not exist.
@@ -413,6 +427,9 @@ impl Scene {
             }
         }
         self.meshes.remove(mesh_handle);
+        for mesh in self.meshes.iter_mut() {
+            mesh.lods.retain(|lod| lod.mesh != mesh_handle);
+        }
         for node in self.nodes.iter_mut() {
             if node.get_mesh() == Some(mesh_handle) {
                 node.remove_mesh();
@@ -624,6 +641,10 @@ impl Scene {
     /// and whether it casts a shadow that may be in the light's view (`casts_shadow`); nodes
     /// that are neither aren't listed. Nodes with `Node::set_culled(false)` are never culled.
     /// Without `culling`, every item is `in_view`.
+    ///
+    /// With levels of detail (`Culling::with_lod`), a far node's item has the range of the level
+    /// to draw, for the main pass and the shadow alike, and a node too far to be drawn isn't
+    /// listed, also when it is never culled.
     pub fn draw_items(&self, culling: Option<&Culling>) -> Vec<DrawItem> {
         let mut items = Vec::new();
         // Reversed, so that nodes are listed in the order they were added, parents first.
@@ -637,11 +658,7 @@ impl Scene {
             }
             stack.extend(node.get_children().iter().rev());
 
-            let Some(data) = node
-                .get_mesh()
-                .and_then(|m| self.meshes.get(m))
-                .and_then(|m| m.mesh_buffer_data.as_ref())
-            else {
+            let Some(mesh) = node.get_mesh().and_then(|m| self.meshes.get(m)) else {
                 continue;
             };
             let Some(material) = node.get_material().and_then(|m| self.materials.get(m)) else {
@@ -655,10 +672,7 @@ impl Scene {
             let mut in_view = true;
             let mut casts_shadow = node.casts_shadow();
             if let Some(culling) = culling.filter(|_| node.is_culled()) {
-                let bounds = node
-                    .get_mesh()
-                    .and_then(|m| self.meshes.get(m)?.get_bounds());
-                if let Some(bounds) = bounds {
+                if let Some(bounds) = mesh.get_bounds() {
                     in_view = culling.camera.intersects(bounds, &model);
                     if !in_view {
                         culling.culled.set(culling.culled.get() + 1);
@@ -670,6 +684,18 @@ impl Scene {
                     continue;
                 }
             }
+            // The mesh itself, or its level of detail at this distance.
+            let level = match culling.and_then(|c| c.lod.as_ref()) {
+                Some(view) => match mesh.level_seen(view, &model) {
+                    Some(level) if level != mesh.get_handle() => self.meshes.get(level),
+                    Some(_) => Some(mesh),
+                    None => None,
+                },
+                None => Some(mesh),
+            };
+            let Some(data) = level.and_then(|m| m.mesh_buffer_data.as_ref()) else {
+                continue;
+            };
             items.push(DrawItem {
                 node: handle,
                 transparent: node.is_transparent(),

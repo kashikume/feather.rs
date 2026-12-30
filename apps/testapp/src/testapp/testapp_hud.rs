@@ -311,6 +311,10 @@ impl TestHud {
                             (draws, counts)
                         })
                         .collect();
+                    let all = SceneStats::sum(self.texture_stats.iter().chain(&self.stats));
+                    if all.triangles + all.shadow_triangles > 0 {
+                        lines.push(triangle_lines(&all));
+                    }
                     if self.timings.total() > 0.0 {
                         lines.push(timing_lines(&self.timings, self.stats_frames));
                     }
@@ -522,9 +526,36 @@ fn gpu_lines(sum: &GpuTimings, frames: u32) -> (String, String) {
     )
 }
 
+/// The triangles of a frame, in two lines: the main passes', and the shadow maps'.
+fn triangle_lines(all: &SceneStats) -> (String, String) {
+    (
+        format!("Triangles: {}", count_text(all.triangles)),
+        format!("shadows {}", count_text(all.shadow_triangles)),
+    )
+}
+
+/// A large count, short: `950`, `12.3 k`, `4.56 M`.
+fn count_text(count: usize) -> String {
+    match count {
+        0..=999 => count.to_string(),
+        1_000..=999_949 => format!("{:.1} k", count as f32 / 1e3),
+        _ => format!("{:.2} M", count as f32 / 1e6),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_are_shortened() {
+        assert_eq!(count_text(0), "0");
+        assert_eq!(count_text(999), "999");
+        assert_eq!(count_text(1_000), "1.0 k");
+        assert_eq!(count_text(999_949), "999.9 k");
+        assert_eq!(count_text(999_950), "1.00 M");
+        assert_eq!(count_text(26_006_088), "26.01 M");
+    }
 
     #[test]
     fn gpu_lines_show_milliseconds_per_frame() {

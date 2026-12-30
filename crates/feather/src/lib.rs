@@ -28,6 +28,7 @@ pub mod gpumeshbuffer;
 pub mod gputimer;
 pub mod images;
 pub mod instance;
+pub mod lod;
 pub mod logicaldevice;
 pub mod material;
 pub mod math;

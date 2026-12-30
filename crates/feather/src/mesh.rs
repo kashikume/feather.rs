@@ -1,4 +1,5 @@
 use super::bounds::Aabb;
+use super::lod::MeshLod;
 use super::meshbufferdata::MeshBufferData;
 use super::object::Object;
 use super::vertex::Vertex;
@@ -13,6 +14,10 @@ pub struct Mesh {
     pub(crate) mesh_buffer_data: Option<MeshBufferData>,
     /// Box around the vertices, in the mesh's own space; `None` without vertices.
     bounds: Option<Aabb>,
+    /// Its levels of detail, from the nearest (see `lod`).
+    pub(crate) lods: Vec<MeshLod>,
+    /// The distance from which it isn't drawn.
+    pub(crate) hidden_from: Option<f32>,
 }
 
 impl Object for Mesh {
@@ -39,7 +44,20 @@ impl Mesh {
             indices,
             mesh_buffer_data: None,
             bounds,
+            lods: Vec::new(),
+            hidden_from: None,
         }
+    }
+
+    /// The simpler meshes drawn instead of this one when it is far, from the nearest
+    /// (`Scene::mesh_add_lod`).
+    pub fn get_lods(&self) -> &[MeshLod] {
+        &self.lods
+    }
+
+    /// The distance from which the mesh isn't drawn (`Scene::mesh_hide_from`).
+    pub fn get_hidden_from(&self) -> Option<f32> {
+        self.hidden_from
     }
 
     pub fn get_vertices(&self) -> &[Vertex] {

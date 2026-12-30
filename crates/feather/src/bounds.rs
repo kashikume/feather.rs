@@ -8,7 +8,7 @@
 
 use cgmath::InnerSpace;
 
-use super::math::{Mat4, Vec3, Vec4};
+use super::math::{Mat4, Point3, Vec3, Vec4};
 
 /// An axis-aligned box: every point with `min <= p <= max` on each axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +44,25 @@ impl Aabb {
 
     pub fn center(&self) -> Vec3 {
         (self.min + self.max) * 0.5
+    }
+
+    /// The square of the distance from `point` to the nearest point of the box moved by `model`;
+    /// 0 inside it. Exact for a moved, rotated and scaled box; for a sheared one it is about right.
+    pub fn distance2(&self, point: Point3, model: &Mat4) -> f32 {
+        let center = model * self.center().extend(1.0);
+        let to_point = Vec3::new(point.x - center.x, point.y - center.y, point.z - center.z);
+        let h = self.half_extents();
+        let axes = [(model.x, h.x), (model.y, h.y), (model.z, h.z)];
+        // Along each of the box's axes, how far the point is beyond the box's side.
+        let beyond = axes.map(|(axis, half)| {
+            let axis = axis.truncate();
+            let scale = axis.magnitude();
+            if scale == 0.0 {
+                return 0.0;
+            }
+            ((to_point.dot(axis) / scale).abs() - half * scale).max(0.0)
+        });
+        beyond.iter().map(|b| b * b).sum()
     }
 
     /// Half the box's size along each axis.
@@ -102,7 +121,6 @@ impl Frustum {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::Point3;
     use cgmath::{Deg, SquareMatrix};
 
     /// The same correction as the camera's: y down, depth 0..1.
@@ -126,6 +144,25 @@ mod tests {
             Vec3::new(0.0, 1.0, 0.0),
         );
         Frustum::from_matrix(&(proj * view))
+    }
+
+    #[test]
+    fn distance_to_the_nearest_point_of_the_box() {
+        let distance2 = |p: [f32; 3], model: &Mat4| unit_box().distance2(p.into(), model);
+        let still = Mat4::identity();
+        assert_eq!(distance2([0.2, -0.3, 0.4], &still), 0.0); // inside
+        assert_eq!(distance2([3.5, 0.2, 0.0], &still), 9.0); // to a wall
+        assert_eq!(distance2([3.5, -4.5, 0.0], &still), 25.0); // to an edge
+                                                               // Moved by 10 along x, 4 times as large, turned by 45 degrees: an edge towards the point.
+        let model = at(10.0, 0.0, 0.0) * Mat4::from_angle_z(Deg(45.0)) * Mat4::from_scale(4.0);
+        let distance = distance2([0.0, 0.0, 0.0], &model).sqrt();
+        assert!(
+            (distance - (10.0 - 8.0f32.sqrt())).abs() < 1e-4,
+            "{distance}"
+        );
+        // A scale of 0 along an axis: a flat box.
+        let flat = Mat4::from_nonuniform_scale(1.0, 1.0, 0.0);
+        assert_eq!(distance2([2.5, 0.0, 0.0], &flat), 4.0);
     }
 
     fn unit_box() -> Aabb {

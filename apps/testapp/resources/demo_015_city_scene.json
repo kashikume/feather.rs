@@ -73,27 +73,93 @@
     },
     {
       "name": "person_torso_mesh",
-      "file": "city_person_torso.fmesh"
+      "file": "city_person_torso.fmesh",
+      "lods": [
+        {
+          "mesh": "person_torso_mid_mesh",
+          "distance": 25
+        },
+        {
+          "mesh": "person_torso_far_mesh",
+          "distance": 60
+        }
+      ],
+      "hidden_from": 400
     },
     {
       "name": "person_upper_arm_mesh",
-      "file": "city_person_upper_arm.fmesh"
+      "file": "city_person_upper_arm.fmesh",
+      "lods": [
+        {
+          "mesh": "person_upper_arm_mid_mesh",
+          "distance": 25
+        },
+        {
+          "mesh": "person_upper_arm_far_mesh",
+          "distance": 60
+        }
+      ],
+      "hidden_from": 300
     },
     {
       "name": "person_forearm_mesh",
-      "file": "city_person_forearm.fmesh"
+      "file": "city_person_forearm.fmesh",
+      "lods": [
+        {
+          "mesh": "person_forearm_mid_mesh",
+          "distance": 25
+        },
+        {
+          "mesh": "person_forearm_far_mesh",
+          "distance": 60
+        }
+      ],
+      "hidden_from": 200
     },
     {
       "name": "person_thigh_mesh",
-      "file": "city_person_thigh.fmesh"
+      "file": "city_person_thigh.fmesh",
+      "lods": [
+        {
+          "mesh": "person_thigh_mid_mesh",
+          "distance": 25
+        },
+        {
+          "mesh": "person_thigh_far_mesh",
+          "distance": 60
+        }
+      ],
+      "hidden_from": 400
     },
     {
       "name": "person_shin_mesh",
-      "file": "city_person_shin.fmesh"
+      "file": "city_person_shin.fmesh",
+      "lods": [
+        {
+          "mesh": "person_shin_mid_mesh",
+          "distance": 25
+        },
+        {
+          "mesh": "person_shin_far_mesh",
+          "distance": 60
+        }
+      ],
+      "hidden_from": 400
     },
     {
       "name": "person_foot_mesh",
-      "file": "city_person_foot.fmesh"
+      "file": "city_person_foot.fmesh",
+      "lods": [
+        {
+          "mesh": "person_foot_mid_mesh",
+          "distance": 25
+        },
+        {
+          "mesh": "person_foot_far_mesh",
+          "distance": 60
+        }
+      ],
+      "hidden_from": 120
     },
     {
       "name": "leg_mesh",
@@ -106,6 +172,54 @@
     {
       "name": "sky_dome_mesh",
       "file": "city_sky_dome.fmesh"
+    },
+    {
+      "name": "person_torso_mid_mesh",
+      "file": "city_person_torso_mid.fmesh"
+    },
+    {
+      "name": "person_upper_arm_mid_mesh",
+      "file": "city_person_upper_arm_mid.fmesh"
+    },
+    {
+      "name": "person_forearm_mid_mesh",
+      "file": "city_person_forearm_mid.fmesh"
+    },
+    {
+      "name": "person_thigh_mid_mesh",
+      "file": "city_person_thigh_mid.fmesh"
+    },
+    {
+      "name": "person_shin_mid_mesh",
+      "file": "city_person_shin_mid.fmesh"
+    },
+    {
+      "name": "person_foot_mid_mesh",
+      "file": "city_person_foot_mid.fmesh"
+    },
+    {
+      "name": "person_torso_far_mesh",
+      "file": "city_person_torso_far.fmesh"
+    },
+    {
+      "name": "person_upper_arm_far_mesh",
+      "file": "city_person_upper_arm_far.fmesh"
+    },
+    {
+      "name": "person_forearm_far_mesh",
+      "file": "city_person_forearm_far.fmesh"
+    },
+    {
+      "name": "person_thigh_far_mesh",
+      "file": "city_person_thigh_far.fmesh"
+    },
+    {
+      "name": "person_shin_far_mesh",
+      "file": "city_person_shin_far.fmesh"
+    },
+    {
+      "name": "person_foot_far_mesh",
+      "file": "city_person_foot_far.fmesh"
     },
     {
       "name": "truck_mesh",

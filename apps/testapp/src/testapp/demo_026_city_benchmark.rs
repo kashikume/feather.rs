@@ -78,9 +78,9 @@ impl Level {
         Level::ALL[(self as usize + 1) % Level::ALL.len()]
     }
 
-    /// The city of this level, with or without its extras, the vehicles' interiors and the
-    /// buildings' rooms.
-    fn city(self, extras: bool, interiors: bool, rooms: bool) -> CityOptions {
+    /// The city of this level, with what the settings say: its extras, the vehicles' interiors,
+    /// the buildings' rooms and the levels of detail.
+    fn city(self, settings: &Settings) -> CityOptions {
         let (tiles, cars_per_tile_lane, people_per_block) = match self {
             Level::Light => (1, 3.0, 2),
             Level::Medium => (1, 6.0, 5),
@@ -91,10 +91,11 @@ impl Level {
             tiles,
             cars_per_tile_lane,
             people_per_block,
-            recreate_cars: extras,
-            interiors,
-            rooms,
-            behaviours: extras,
+            recreate_cars: settings.extras,
+            interiors: settings.interiors,
+            rooms: settings.rooms,
+            behaviours: settings.extras,
+            lods: settings.lods,
             free_camera: true,
         }
     }
@@ -156,6 +157,8 @@ pub struct Settings {
     pub interiors: bool,
     /// Rooms behind the buildings' windows, and a few shops along the Street camera's routes.
     pub rooms: bool,
+    /// Simpler people far away, and none farther still (levels of detail).
+    pub lods: bool,
     /// Start a run as soon as the demo is created again (`B` recreates the demo, so that every
     /// run starts from the same state). Not kept past that.
     pub start_run: bool,
@@ -170,6 +173,7 @@ impl Default for Settings {
             extras: true,
             interiors: true,
             rooms: true,
+            lods: true,
             start_run: false,
         }
     }
@@ -252,9 +256,7 @@ impl CityBenchmarkDemo {
         let (mut city, scene_seconds) = CityAssetsDemo::with_options_timed(
             context.assets,
             &mut random,
-            settings
-                .level
-                .city(settings.extras, settings.interiors, settings.rooms),
+            settings.level.city(&settings),
         )?;
         let extras = if settings.extras {
             let blocks = city.blocks();
@@ -316,13 +318,14 @@ impl CityBenchmarkDemo {
     /// The load and the switches, in one line.
     fn describe(&self) -> String {
         format!(
-            "{}, {}, culling {}, extras {}, interiors {}, rooms {}, MSAA {}",
+            "{}, {}, culling {}, extras {}, interiors {}, rooms {}, LOD {}, MSAA {}",
             self.settings.level.name(),
             self.settings.shadows.name(),
             on_off(self.settings.culling),
             on_off(self.settings.extras),
             on_off(self.settings.interiors),
             on_off(self.settings.rooms),
+            on_off(self.settings.lods),
             self.msaa
         )
     }
@@ -376,6 +379,9 @@ impl CityBenchmarkDemo {
         if after.culling != before.culling {
             self.city.set_culled(after.culling);
         }
+        if after.lods != before.lods {
+            self.city.set_lods(after.lods);
+        }
         self.update_overlay();
     }
 
@@ -408,6 +414,7 @@ impl CityBenchmarkDemo {
             MenuItem::Extras => self.change(|s| s.extras = !s.extras),
             MenuItem::Interiors => self.change(|s| s.interiors = !s.interiors),
             MenuItem::Rooms => self.change(|s| s.rooms = !s.rooms),
+            MenuItem::Lods => self.change(|s| s.lods = !s.lods),
             MenuItem::Msaa => self.toggle_msaa(),
             MenuItem::Run => {
                 self.overlay.set_menu_open(false);
@@ -466,6 +473,7 @@ impl CityBenchmarkDemo {
             extras: self.settings.extras,
             interiors: self.settings.interiors,
             rooms: self.settings.rooms,
+            lods: self.settings.lods,
             msaa: self.msaa,
             nodes: self.nodes,
             cars: self.city.car_count(),
@@ -513,12 +521,13 @@ impl CityBenchmarkDemo {
                 self.nodes
             ),
             format!(
-                "{}, culling {}, extras {}, interiors {}, rooms {}, {}, instancing {}",
+                "{}, culling {}, extras {}, interiors {}, rooms {}, LOD {}, {}, instancing {}",
                 s.shadows.name(),
                 on_off(s.culling),
                 on_off(s.extras),
                 on_off(s.interiors),
                 on_off(s.rooms),
+                on_off(s.lods),
                 self.msaa_text(),
                 on_off(self.instancing)
             ),
@@ -566,7 +575,7 @@ impl CityBenchmarkDemo {
             "WASD move  Q/E down/up  Shift fast  Drag: look  Wheel: fly  F back  Hold: menu"
                 .to_string()
         } else {
-            "L load  S shadows  C culling  X extras  I interiors  W rooms  M MSAA  N instancing  B run"
+            "L load  S shadows  C culling  X extras  I interiors  W rooms  D detail  M MSAA  N instancing  B run"
                 .to_string()
         });
         lines.truncate(overlay::LINES);
@@ -587,6 +596,7 @@ impl CityBenchmarkDemo {
             format!("Extras: {}", on_off(s.extras)),
             format!("Interiors: {}", on_off(s.interiors)),
             format!("Rooms: {}", on_off(s.rooms)),
+            format!("Levels of detail: {}", on_off(s.lods)),
             format!("MSAA: {}", self.msaa_samples_text()),
             run.to_string(),
             "Close".to_string(),
@@ -745,9 +755,11 @@ impl Demo for CityBenchmarkDemo {
                 sample.collect = stats.collect_time;
                 sample.draws = scene.draws;
                 sample.draw_calls = scene.draw_calls;
+                sample.triangles = scene.triangles;
                 sample.culled = scene.culled;
                 sample.shadow_draws = scene.shadow_draws;
                 sample.shadow_draw_calls = scene.shadow_draw_calls;
+                sample.shadow_triangles = scene.shadow_triangles;
                 sample.nodes_updated = scene.nodes_updated;
                 sample.binds = stats.binds;
                 sample.timings = stats.timings;
@@ -774,6 +786,7 @@ impl Demo for CityBenchmarkDemo {
             KeyCode::KeyX => self.change(|s| s.extras = !s.extras),
             KeyCode::KeyI => self.change(|s| s.interiors = !s.interiors),
             KeyCode::KeyW => self.change(|s| s.rooms = !s.rooms),
+            KeyCode::KeyD => self.change(|s| s.lods = !s.lods),
             KeyCode::KeyM => self.toggle_msaa(),
             KeyCode::KeyB => self.start_or_stop_run(),
             KeyCode::KeyN => {

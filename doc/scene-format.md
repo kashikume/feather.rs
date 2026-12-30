@@ -230,6 +230,8 @@ Give exactly one of `file`, `cuboid`, `plane` and `sphere`.
 | `cuboid` | object | one of   | A box, see below                |
 | `plane`  | object | one of   | A flat grid, see below          |
 | `sphere` | object | one of   | A ball, see below               |
+| `lods`   | array  | no       | Simpler meshes for far away, see [Levels of detail](#levels-of-detail) |
+| `hidden_from` | number | no  | The distance from which the mesh isn't drawn |
 
 The file's extension picks how it's read:
 
@@ -240,6 +242,36 @@ The file's extension picks how it's read:
   coordinates and normals. Faces are triangulated, and OBJ materials (`.mtl`) are ignored.
 
 Both give the same mesh; the `.fmesh` loads about ten times faster and is much smaller.
+
+### Levels of detail
+
+A mesh far from the camera can be drawn as a simpler one, and farther still not at all:
+
+```json
+"meshes": [
+  { "name": "Torso", "file": "torso.fmesh",
+    "lods": [
+      { "mesh": "Torso simple", "distance": 25 },
+      { "mesh": "Torso simplest", "distance": 60 }
+    ],
+    "hidden_from": 400 },
+  { "name": "Torso simple", "file": "torso_simple.fmesh" },
+  { "name": "Torso simplest", "sphere": { "segments": 5, "rings": 4 } }
+]
+```
+
+Each entry of `lods` has two fields, both required:
+
+| Field      | Type   | Description                                                     |
+| ---------- | ------ | --------------------------------------------------------------- |
+| `mesh`     | string | Another mesh of the file, listed before or after this one       |
+| `distance` | number | From how far it is drawn instead, above 0, in the scene's units |
+
+Nodes name the base mesh (`"mesh": "Torso"`) and follow its levels. The distance is from the
+camera to the nearest point of the mesh's box. The entries may be in any order, but no two with the
+same distance, and all nearer than `hidden_from`. A level can't have `lods` or `hidden_from` of its
+own; it may serve several meshes. How it works is in the README,
+["Levels of detail"](../README.md#levels-of-detail).
 
 ### Cuboids
 

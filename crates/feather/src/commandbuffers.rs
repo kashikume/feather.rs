@@ -45,6 +45,11 @@ pub struct GpuDraw {
 }
 
 impl GpuDraw {
+    /// The triangles drawn, of all its instances.
+    pub fn triangles(&self) -> usize {
+        self.index_count as usize / 3 * self.instance_count as usize
+    }
+
     /// Whether `next` draws the same as this draw but for its instance data, so that it can
     /// be drawn as another instance of it: the same scene, pipeline, textures, uniform blocks
     /// (offsets, so the same bytes), push constants and mesh, and room for one more instance.
@@ -327,6 +332,19 @@ mod tests {
             vertex_offset: 0,
             instance_count: 1,
         }
+    }
+
+    #[test]
+    fn triangles_of_all_instances_are_counted() {
+        assert_eq!(draw().triangles(), 12);
+        assert_eq!(
+            GpuDraw {
+                instance_count: 5,
+                ..draw()
+            }
+            .triangles(),
+            60
+        );
     }
 
     #[test]

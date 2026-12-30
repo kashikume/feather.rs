@@ -717,6 +717,7 @@ mod tests {
     use super::*;
     use feather::atlas::ColorSpace;
     use feather::featherapp::SceneStats;
+    use feather::mesh::Mesh;
     use feather::storageprovider::MemoryStorageProvider;
 
     use super::super::demo_015_city::{CityAssetsDemo, CityOptions};
@@ -2257,6 +2258,7 @@ mod tests {
         assert_eq!(settings["level"], "medium");
         assert_eq!(settings["interiors"], true);
         assert_eq!(settings["rooms"], true);
+        assert_eq!(settings["lods"], true);
         assert_eq!(settings["shadows"], "4096");
         assert_eq!(settings["start_run"], false);
 
@@ -2312,6 +2314,38 @@ mod tests {
         }
         let later = pictures(&mut demo);
         assert!(before.iter().zip(&later).all(|(b, l)| b.0 != l.0));
+    }
+
+    /// Demos 15 and 26 load the same people; only 26 uses their levels of detail.
+    #[test]
+    fn city_benchmark_draws_simpler_people_far_away() {
+        for rooms in [true, false] {
+            let mut demo = city_benchmark(
+                serde_json::json!({ "level": "light", "rooms": rooms, "interiors": rooms }),
+            );
+            let scene = demo.scene();
+            assert_eq!(scene.get_lod_distance_scale(), 1.0);
+            for part in ["torso", "upper_arm", "forearm", "thigh", "shin", "foot"] {
+                let mesh = |suffix: &str| {
+                    let handle = scene.find_mesh(&format!("person_{part}{suffix}_mesh"));
+                    scene.get_mesh(handle.unwrap()).unwrap()
+                };
+                let (base, mid, far) = (mesh(""), mesh("_mid"), mesh("_far"));
+                let lods: Vec<usize> = base.get_lods().iter().map(|l| l.mesh).collect();
+                assert_eq!(lods, [mid.get_handle(), far.get_handle()], "{part}");
+                assert!(base.get_hidden_from().is_some(), "{part}");
+                let triangles = |mesh: &Mesh| mesh.get_indices().len();
+                assert!(triangles(mid) * 2 < triangles(base), "{part}");
+                assert!(triangles(far) * 3 < triangles(mid) * 2, "{part}");
+            }
+            // D switches them at once.
+            demo.on_key_pressed(KeyCode::KeyD).unwrap();
+            assert!(demo.take_actions().is_empty());
+            assert_eq!(demo.settings().unwrap()["lods"], false);
+            assert_eq!(demo.scene().get_lod_distance_scale(), f32::INFINITY);
+            demo.on_key_pressed(KeyCode::KeyD).unwrap();
+            assert_eq!(demo.scene().get_lod_distance_scale(), 1.0);
+        }
     }
 
     #[test]
@@ -2388,6 +2422,7 @@ mod tests {
             KeyCode::KeyX,
             KeyCode::KeyI,
             KeyCode::KeyW,
+            KeyCode::KeyD,
             KeyCode::KeyM,
             KeyCode::KeyN,
             KeyCode::KeyF,
@@ -2504,6 +2539,7 @@ mod tests {
             interiors: false,
             rooms: false,
             behaviours: false,
+            lods: true,
             free_camera: false,
         };
         let mut demo =
@@ -3003,6 +3039,8 @@ mod tests {
             culled: 205,
             shadow_draws: 40,
             shadow_draw_calls: 40,
+            triangles: draws * 1000,
+            shadow_triangles: 500,
             nodes,
             nodes_updated: 5,
             meshes: 170,
@@ -3042,6 +3080,7 @@ mod tests {
                     counts(200)
                 ),
                 ("HUD: 77 draws  205 culled  40 shadow".into(), counts(77)),
+                ("Triangles: 259.0 k".into(), "shadows 1.5 k".into()),
             ]
         );
         // The panel grows by two lines per scene.
@@ -3067,6 +3106,7 @@ mod tests {
                     counts(3).as_str()
                 ),
                 ("HUD: 77 draws  205 culled  40 shadow", counts(77).as_str()),
+                ("Triangles: 80.0 k", "shadows 1.0 k"),
             ]
         );
         assert!(height(&hud) < three_scenes);
@@ -3089,7 +3129,12 @@ mod tests {
                 counts(9).as_str()
             )
         );
-        assert_eq!(hud.get_scene_lines().len(), 3);
+        // Three scenes, and the triangles of all of them.
+        assert_eq!(hud.get_scene_lines().len(), 4);
+        assert_eq!(
+            hud.get_scene_lines()[3],
+            ("Triangles: 89.0 k", "shadows 1.5 k")
+        );
     }
 
     #[test]

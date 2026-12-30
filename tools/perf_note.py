@@ -132,7 +132,7 @@ def main():
       f"{first['profile']}), drawing area {first['window'][0]}×{first['window'][1]}.")
     w(f"- **Settings**: shadows {first['shadow_map'] or 'off'}, culling {'on' if first['culling'] else 'off'}, "
       f"extras {'on' if first['extras'] else 'off'}, interiors {'on' if first['interiors'] else 'off'}, "
-      f"rooms {'on' if first['rooms'] else 'off'}, MSAA {first['msaa']}; each run started with "
+      f"rooms {'on' if first['rooms'] else 'off'}, levels of detail {'on' if first.get('lods') else 'off'}, MSAA {first['msaa']}; each run started with "
       "`start_run` in `state.json`, on a newly created demo.")
     w("- **A run**: 2 s of warm-up, then 10 s on each camera, the demo's clock 1/60 s a frame, so "
       "every run draws the same 2,400 measured frames.")
@@ -235,6 +235,19 @@ def main():
               f"{fmt(fm['p99'])} | {fmt(fm['worst'])} | {v['draws']:,.0f} | {v['culled']:,.0f} | {v['shadow_draws']:,.0f} | "
               f"{fmt(v['collect_ms'], 2)} | {fmt(v['update_ms'], 2)} |")
     w("")
+    # Reports from demo 26 after 2026-12-30 count the triangles.
+    if all("triangles" in v for r in reports.values() for v in r["views"]):
+        w("### Triangles per camera")
+        w("")
+        w("Millions per frame, means, of every node drawn: the main pass's and the shadow map's.")
+        w("")
+        w("| Level | Camera | main | shadows |")
+        w("| --- | --- | --- | --- |")
+        for level, r in reports.items():
+            for v in r["views"]:
+                w(f"| {level.capitalize()} | {v['view']} | {fmt(v['triangles'] / 1e6, 2)} | "
+                  f"{fmt(v['shadow_triangles'] / 1e6, 2)} |")
+        w("")
     # Reports from demo 26 after engine improvement 6 also count what the frames bound.
     if all("set_binds" in v for r in reports.values() for v in r["views"]):
         w("### Binds per camera")

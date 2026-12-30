@@ -43,6 +43,8 @@ What works today:
   other, endlessly when they face each other
 - Picking: the node whose mesh is seen at a point of the window, with the place that was hit
   (`Scene::pick`), or what any other ray meets (`Scene::raycast`)
+- Levels of detail: a mesh drawn as simpler ones when it is far from the camera, and not at all
+  farther still (`Scene::mesh_add_lod`, `Scene::mesh_hide_from`, or `lods` in a scene file)
 - Atlases uploaded with mipmaps; each texture of a material passes its UV rectangle to the
   shader (four `float` uniforms named for its sampler)
 - Atlases built from `.atlist` image lists by the atlas creator during the build, and font
@@ -120,7 +122,8 @@ to the previous and next demo; after the last demo comes the first. Over every d
 left corner shows the demo's number and name, the frame rate, and what the engine draws per frame
 (the time taken to collect the draws, then per scene, the demo's and the HUD's own: main-pass
 draws, i.e. nodes drawn, nodes culled as out of view and shadow draws, and the scene's nodes,
-meshes, mesh buffers and atlases; then where the frame's CPU time goes, in ms: the app's update,
+meshes, mesh buffers and atlases; then the triangles drawn, all scenes together, and into the
+shadow maps; then where the frame's CPU time goes, in ms: the app's update,
 preparing the scenes, syncing the GPU state, waiting for the GPU or the display, walking the nodes,
 sorting, packing uniforms, uploading them, recording and presenting; and where an earlier frame's
 GPU time went: the shadow passes, the texture scenes and the main pass, when the GPU has
@@ -162,8 +165,8 @@ goes to the demo alone.
 | 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards showing screenshots of other demos, changing picture every few seconds and brightness every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back, people standing in twos and threes talking and waiting in the shelters, walkers stopping now and then at the shop windows), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, a free camera the user flies (`F`), and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
 | 27   | Instancing  | 64 × 64 cubes, each its own node with its own colour, rising and falling in a ripple, drawn in one call (up to 1,024 a call): the shortest example of an instanced shader (the model matrix and the colour in an instance block). `N` or a click turns instancing off and on; the picture stays the same, the HUD shows the draw calls. See [Instancing](#instancing) |
 | 28   | Mirror      | Demo 18's person walking, with shadows, in front of a mirror: the glass shows the room from wherever the camera is, with a sign on the wall behind the camera reading backwards in it, and under the sign a second mirror, facing the first, so that they reflect each other again and again. The camera sways round the mirror and looks past its edge once on each side. The HUD has a `Texture` line for each mirror drawn. See [Mirrors](#mirrors) |
-
 | 29   | Picking     | Vases, solid and glass, two boxes and a grille on a floor: a click or a tap turns the object under the pointer lighter and stands a red pin on the place that was hit, along the surface's normal; the HUD names the object and how far it is. The grille can be clicked between its bars, the floor can't be. Drag to turn the camera, `O` switches between perspective and a flat view. See [Picking](#picking) |
+
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
 are shared: they are named after what they show, not after a demo, so any demo can use them:
@@ -187,6 +190,7 @@ run's progress or results. Keys, or a long press on a touch screen for a menu wi
 | `L` | Next load level: Light, Medium (demo 15's city), Heavy (2×2 tiles of it, about 9,000 nodes; 13,500 with the interiors), Extreme (3×3, about 25,000; 36,000) |
 | `S` | Next shadow setting: off, 1024, 2048, 4096 (demo 15's) |
 | `C` | Culling on or off |
+| `D` | Levels of detail on or off: simpler people from 25 and 60 m, the smallest parts not drawn from 120 m, whole people from 400 m |
 | `X` | The extras on or off |
 | `I` | The vehicles' interiors on (the default) or off |
 | `W` | The rooms behind the buildings' windows, and the shops, on (the default) or off |
@@ -207,7 +211,7 @@ so that every run starts from the same state, then advances the demo's clock 1/6
 whatever the wall clock does (so every run draws the same frames): 2 s of warm-up, then 10 s on
 each camera. For each camera it measures the frame time (mean, p50, p95, p99, worst), the frame
 rate, the engine's collect time, the demo's own update time, the draws, culled nodes and
-shadow draws, what the command buffers bound, and the split of the frame's CPU time
+shadow draws, their triangles (`triangles`, `shadow_triangles`), what the command buffers bound, and the split of the frame's CPU time
 (`cpu_ms`, the engine's `FrameTimings`) and of the GPU's (`gpu_ms`, `GpuTimings`; none without
 timestamps). The results are shown, logged, and written with the settings, the platform and
 the load times to the app's storage as `bench/<unix time>_<level>.json`
@@ -578,6 +582,7 @@ crates/
     shadow.rs, shadowpass.rs
                      shadow lights, and the shadow pass drawing casters into shadow maps
     mirror.rs        mirrors: how a glass reflects the scene
+    lod.rs           levels of detail: which mesh is drawn at which distance
     scenetexture.rs  scene textures on the GPU: drawing texture scenes into them, and mipmaps
     instance.rs, physicaldevice.rs, logicaldevice.rs, swapchain.rs, pipeline.rs, ...
                      Vulkan object wrappers
@@ -772,6 +777,38 @@ nodes that differ only in those values together. The pattern and its rules are i
   rectangles of the font atlas are per instance, the city's lighting in uniform blocks.
 - `SceneStats::draw_calls` and `shadow_draw_calls` count the calls issued (`draws` and
   `shadow_draws` count the nodes); `FeatherApp::instancing` turns it off at run time.
+  `SceneStats::triangles` and `shadow_triangles` count the triangles of all instances.
+
+### Levels of detail
+
+A mesh far from the camera can be drawn as a simpler one, and farther still not at all:
+
+```rust
+scene.mesh_add_lod(torso, torso_simple, 25.0)?; // drawn instead of `torso` from 25 units away
+scene.mesh_add_lod(torso, torso_simplest, 60.0)?;
+scene.mesh_hide_from(torso, Some(400.0))?;      // not drawn from 400
+```
+
+A scene file says the same with a mesh's `lods` and `hidden_from`
+([doc/scene-format.md](doc/scene-format.md#levels-of-detail)). The levels belong to the mesh, so
+every node with it has them; `Node::get_mesh` still gives the base mesh. The app makes the simpler
+meshes itself, e.g. with fewer segments, or with Decimate in Blender.
+
+- **The distance** is from the camera to the nearest point of the mesh's box, so a large mesh isn't
+  simplified while the camera stands by its side.
+- **One number for all**: `Scene::set_lod_distance_scale` multiplies every distance: 0.5 for a
+  weaker device, more than 1 for a narrow field of view, `f32::INFINITY` for no levels.
+- **Shadows** are cast by the mesh the camera sees; what isn't drawn casts none. So don't hide what
+  is large, or stands where its shadow is seen without it.
+- **Mirrors** measure from the eye's reflection. **Orthographic cameras** draw every mesh as it is,
+  as distance doesn't make it smaller there.
+- **A level should stay within the base mesh's box** (culling uses that box; a warning says when it
+  doesn't) and has the node's material, so it needs the same texture layout.
+- **Levels change at once**, without blending: choose distances where the change can't be seen.
+- **Whether it pays** shows in `SceneStats::triangles` and `shadow_triangles`. Simpler meshes save
+  the GPU's time, hiding also the CPU's. In demo 26 its people's levels raise the frame rate from
+  above the city from 50 to 68 at Heavy and from 19 to 31 at Extreme, and hardly change it in the
+  streets at Heavy ([measured on Windows](doc/perf/2026-12-30_1935_228b303.md)).
 
 ### Shadows
 
@@ -926,8 +963,6 @@ outColor = texture(reflection, vec2(1.0 - fragTexCoord.x, fragTexCoord.y));
 
 Demo 28 of the test app shows two, facing each other.
 
-### Bones and animation
-
 ### Picking
 
 `Scene::pick` answers what is seen at a point of the window: it sends a ray from the active camera
@@ -961,11 +996,15 @@ takes a press and a release for a click when the pointer stayed within a few pix
   `Camera::ray_through` gives the ray `pick` uses.
 - **Not known to it**: vertices moved by a shader (the mesh is hit where its own vertices are),
   pixels a shader discards, and reflections: a mirror is hit as its glass.
+- **Levels of detail**: the node's own mesh is hit, also where a simpler one is drawn. `pick`
+  misses nodes too far to be drawn; `raycast` hits them.
 - **Several scenes**: `pick` asks one; ask them from the last drawn to the first.
 
 It runs on the CPU and tests every triangle of the meshes whose box the ray enters. In demo 26's
 city at Heavy a pick takes about 6 ms in a release build and 0.3 s in a debug one (on Windows, a
 Snapdragon X Elite): fine for a click, too slow to do every frame there.
+
+### Bones and animation
 
 A `Skeleton` is made from a node's subtree: every named node in it is a bone, and its transform at
 that moment is the bone's rest pose. An `AnimationClip` (loaded from JSON with

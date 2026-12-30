@@ -366,6 +366,9 @@ pub struct SceneStats {
     /// Draw calls issued for them: fewer than `draws` when nodes of an instanced shader are
     /// drawn together.
     pub draw_calls: usize,
+    /// Triangles in those draws, every node's counted, whether or not they end up on the
+    /// screen: what the GPU's vertex work grows with.
+    pub triangles: usize,
     /// Nodes left out of the main pass because their mesh is outside the camera's view
     /// (frustum culling, see `bounds`).
     pub culled: usize,
@@ -373,6 +376,8 @@ pub struct SceneStats {
     pub shadow_draws: usize,
     /// Draw calls issued for them: casters with the same mesh are drawn together.
     pub shadow_draw_calls: usize,
+    /// Triangles drawn into the scene's shadow map.
+    pub shadow_triangles: usize,
     /// Nodes in the scene (`Scene::nodes`), visible or not.
     pub nodes: usize,
     /// Nodes whose uniforms were recomputed this frame (`Scene::nodes_updated`): those whose
@@ -388,10 +393,11 @@ pub struct SceneStats {
 }
 
 impl SceneStats {
-    /// Counts the main pass's nodes and draw calls in `draws`, the scene's.
+    /// Counts the main pass's nodes, draw calls and triangles in `draws`, the scene's.
     pub(crate) fn count_draws(&mut self, draws: &[crate::commandbuffers::GpuDraw]) {
         self.draws = draws.iter().map(|d| d.instance_count as usize).sum();
         self.draw_calls = draws.len();
+        self.triangles = draws.iter().map(|d| d.triangles()).sum();
     }
 
     /// `stats` added together.
@@ -401,9 +407,11 @@ impl SceneStats {
             .fold(SceneStats::default(), |a, b| SceneStats {
                 draws: a.draws + b.draws,
                 draw_calls: a.draw_calls + b.draw_calls,
+                triangles: a.triangles + b.triangles,
                 culled: a.culled + b.culled,
                 shadow_draws: a.shadow_draws + b.shadow_draws,
                 shadow_draw_calls: a.shadow_draw_calls + b.shadow_draw_calls,
+                shadow_triangles: a.shadow_triangles + b.shadow_triangles,
                 nodes: a.nodes + b.nodes,
                 nodes_updated: a.nodes_updated + b.nodes_updated,
                 meshes: a.meshes + b.meshes,

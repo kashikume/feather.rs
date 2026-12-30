@@ -820,9 +820,67 @@ def person_body():
 HIPS_Z = 0.93
 
 
-def person_torso():
+class RoughMesh(Mesh):
+    """A mesh whose ellipsoids have few triangles, for a level of detail. They are a little
+    larger, so that seen from afar they are as thick as the round ones, whose corners they cut."""
+    def __init__(self, seg, rings):
+        super().__init__()
+        self.seg, self.rings = seg, rings
+
+    def ellipsoid(self, mat, radii, seg, rings, region=(0,0,1,1), inward=False):
+        step = math.tau / self.seg
+        grow = min(math.sqrt(step / math.sin(step)), 1.08)
+        super().ellipsoid(mat, radii * grow, self.seg, self.rings, region, inward)
+
+
+# Simpler people for far away (`"lods"` in the scene files): for each level, how round its
+# ellipsoids are and how far from the camera it starts. The seated people are as simple as the
+# first level already, so they have only the second.
+PERSON_LODS = [("mid", (8, 5), 25), ("far", (5, 4), 60)]
+# From where parts of people aren't drawn at all: they are smaller than a pixel by then.
+PERSON_HIDDEN_FROM = {
+    "person_foot_mesh": 120, "person_forearm_mesh": 200, "person_upper_arm_mesh": 300,
+    "person_torso_mesh": 400, "person_thigh_mesh": 400, "person_shin_mesh": 400,
+    "seated_driver_mesh": 150, "seated_passenger_mesh": 150,
+}
+
+
+def lod_name(name, level):
+    """`person_foot_mesh`, `far` -> `person_foot_far_mesh`."""
+    return f"{name.removesuffix('_mesh')}_{level}_mesh"
+
+
+def person_lods():
+    """The meshes of the walking people's levels of detail, by name."""
+    parts = {
+        "person_torso_mesh": person_torso, "person_upper_arm_mesh": person_upper_arm,
+        "person_forearm_mesh": person_forearm, "person_thigh_mesh": person_thigh,
+        "person_shin_mesh": person_shin, "person_foot_mesh": person_foot,
+    }
+    return {lod_name(name, level): part(lambda: RoughMesh(*detail)) for level, detail, _ in PERSON_LODS for name, part in parts.items()}
+
+
+def seated_lods():
+    """The same for the seated people."""
+    level, detail, _ = PERSON_LODS[-1]
+    return {lod_name(f"seated_{who}_mesh", level): seated_person(who == "driver", lambda: RoughMesh(*detail)) for who in ("driver", "passenger")}
+
+
+def add_lods(meshes):
+    """Joins the scene file's `meshes` that have simpler versions with them."""
+    names = {mesh["name"] for mesh in meshes}
+    for mesh in meshes:
+        name = mesh["name"]
+        lods = [{"mesh": lod_name(name, level), "distance": distance} for level, _, distance in PERSON_LODS if lod_name(name, level) in names]
+        if lods:
+            mesh["lods"] = lods
+        if name in PERSON_HIDDEN_FROM:
+            mesh["hidden_from"] = PERSON_HIDDEN_FROM[name]
+
+
+def person_torso(mesh=Mesh):
     """Head, neck, chest, belly and hips, from the hips' joint."""
-    m = Mesh()
+    m = mesh()
     def at(x, y, z): return tr(V(x, y, z - HIPS_Z))
     for t, r, reg in [
         (at(0,0,1.645), V(0.105,0.095,0.12), PERSON["SKIN"]),
@@ -836,38 +894,38 @@ def person_torso():
     return m
 
 
-def person_upper_arm():
+def person_upper_arm(mesh=Mesh):
     """From the shoulder down to the elbow (the same for both sides)."""
-    m = Mesh()
+    m = mesh()
     m.ellipsoid(tr(V(0, 0, -0.15)), V(0.05, 0.048, 0.17), 14, 10, PERSON["SHIRT"])
     return m
 
 
-def person_forearm():
+def person_forearm(mesh=Mesh):
     """From the elbow: the forearm and the hand."""
-    m = Mesh()
+    m = mesh()
     m.ellipsoid(tr(V(0.01, 0, -0.13)), V(0.042, 0.04, 0.15), 14, 10, PERSON["SKIN"])
     m.ellipsoid(tr(V(0.015, 0, -0.32)), V(0.045, 0.03, 0.07), 12, 8, PERSON["SKIN"])
     return m
 
 
-def person_thigh():
+def person_thigh(mesh=Mesh):
     """From the hip joint down to the knee."""
-    m = Mesh()
+    m = mesh()
     m.ellipsoid(tr(V(0, 0, -0.22)), V(0.075, 0.07, 0.25), 14, 10, PERSON["PANTS"])
     return m
 
 
-def person_shin():
+def person_shin(mesh=Mesh):
     """From the knee down to the ankle."""
-    m = Mesh()
+    m = mesh()
     m.ellipsoid(tr(V(-0.01, 0, -0.19)), V(0.056, 0.053, 0.23), 14, 10, PERSON["PANTS"])
     return m
 
 
-def person_foot():
+def person_foot(mesh=Mesh):
     """From the ankle: the shoe, its sole 0.051 below the ankle."""
-    m = Mesh()
+    m = mesh()
     m.ellipsoid(tr(V(0.06, 0, -0.015)), V(0.12, 0.045, 0.036), 12, 8, PERSON["SHOES"])
     return m
 
@@ -892,12 +950,12 @@ def limb(m, a, b, radius, region, seg=8, rings=5):
     m.ellipsoid(mat, V(radius, radius, length / 2 + radius * 0.4), seg, rings, region)
 
 
-def seated_person(driving):
+def seated_person(driving, mesh=Mesh):
     """A person sitting, for demo 26's vehicles: the hip at the origin, facing +X, the hands on a
     steering wheel 0.47 m ahead and 0.4 m up (`driving`) or on the lap. Low-poly (ellipsoids of
     8 x 5), as it is seen through glass and mostly from afar. In the person texture's regions,
     the shirt tinted by the node's `tint`."""
-    m = Mesh()
+    m = mesh()
     def at(x, y, z): return tr(V(x, y, z))
     for t, r, reg in [
         (at(0.0, 0, 0.03), V(0.13, 0.17, 0.1), PERSON["PANTS"]),
@@ -982,6 +1040,7 @@ def make_scene_files(mesh_names, demo_026):
             {"name": "City", "uniforms": {"sunColor": {"vec3": [1.6, 1.45, 1.2]}, "skyColor": {"vec3": [0.14, 0.32, 0.72]}, "horizonColor": {"vec3": [0.62, 0.7, 0.8]}, "groundColor": {"vec3": [0.28, 0.27, 0.26]}, "fogDensity": {"float": 0.0055}, "tint": {"vec3": [1.0, 1.0, 1.0]}, "emissive": {"vec3": [0.0, 0.0, 0.0]}, "transparency": {"float": 0.0}}, "children": [{"name": "Static"}]},
         ]},
     }
+    add_lods(scene["meshes"])
     (RES_DIR / "demo_015_city_scene.json").write_text(json.dumps(scene, indent=2) + "\n", encoding="ascii")
     make_benchmark_scene_file(scene, demo_026)
 
@@ -992,7 +1051,7 @@ def make_benchmark_scene_file(scene, demo_026):
     people, and their materials: `vehicle_interior` (the seats tinted per car) and
     `vehicle_glass` (drawn transparent; tint and transparency per car)."""
     vehicles = json.loads((RES_DIR / "city_vehicles.json").read_text(encoding="ascii"))
-    names = ["seated_driver_mesh", "seated_passenger_mesh"]
+    names = ["seated_driver_mesh", "seated_passenger_mesh"] + [lod_name(f"seated_{who}_mesh", PERSON_LODS[-1][0]) for who in ("driver", "passenger")]
     for name in VEHICLES:
         names += [f"{name}_open_mesh", f"{name}_interior_mesh", f"{name}_glass_front_mesh"]
         if vehicles[name]["rear_glass"]:
@@ -1005,6 +1064,7 @@ def make_benchmark_scene_file(scene, demo_026):
     # by the window shader (frame and rooms textures; the style's window opening, how often its
     # rooms are offices, its reflectivity), the shops and their glass.
     scene["meshes"] += [{"name": name, "file": f"{mesh_file(name)}.fmesh"} for name in demo_026["meshes"]]
+    add_lods(scene["meshes"])
     scene["shaders"].append({
         "name": "Window", "vertex": "demo_015_city_shader.vert.spv", "fragment": "demo_026_city_window_shader.frag.spv",
         "model_uniform": "model", "view_uniform": "view", "projection_uniform": "proj",
@@ -1077,9 +1137,10 @@ def main():
         "leg_mesh": leg_mesh(),
         "lamp_mesh": lamp_mesh(),
         "sky_dome_mesh": sky_dome(),
+        **person_lods(),
     })
     # Demo 26's only: not in demo 15's scene file.
-    for name, mesh in {"seated_driver_mesh": seated_person(True), "seated_passenger_mesh": seated_person(False)}.items():
+    for name, mesh in {"seated_driver_mesh": seated_person(True), "seated_passenger_mesh": seated_person(False), **seated_lods()}.items():
         mesh.write(RES_DIR / f"{mesh_file(name)}.obj")
         print(f"{name:24s} vertices={len(mesh.verts):7d} triangles={len(mesh.faces):7d}")
     for name, mesh in meshes.items():

@@ -414,6 +414,13 @@ pub struct ShadowDraw {
     pub instance_count: u32,
 }
 
+impl ShadowDraw {
+    /// The triangles drawn, of all its instances.
+    pub fn triangles(&self) -> usize {
+        self.mesh.index_count as usize / 3 * self.instance_count as usize
+    }
+}
+
 /// The shadow pass of one scene.
 pub struct ShadowPass {
     pub framebuffer: vk::Framebuffer,
@@ -601,6 +608,10 @@ mod tests {
         assert_eq!(
             draws.iter().map(|d| (d.mesh.first_index, d.instance_count)).collect::<Vec<_>>(),
             [(0, 3), (6, 1)]
+        );
+        assert_eq!(
+            draws.iter().map(|d| d.triangles()).collect::<Vec<_>>(),
+            [6, 2]
         );
         // Each draw's model matrices one after the other, at aligned offsets.
         assert_eq!(draws[0].models_offset, 0);

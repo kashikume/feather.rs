@@ -27,6 +27,9 @@ pub struct Sample {
     pub culled: usize,
     pub shadow_draws: usize,
     pub shadow_draw_calls: usize,
+    /// Triangles in the draws, and in the shadow draws.
+    pub triangles: usize,
+    pub shadow_triangles: usize,
     /// Nodes whose uniforms were recomputed (`SceneStats::nodes_updated`).
     pub nodes_updated: usize,
     /// What the frame's command buffer bound (`FrameStats::binds`, all scenes).
@@ -175,6 +178,10 @@ pub struct ViewResult {
     pub shadow_draws: f32,
     /// Draw calls issued for the shadow casters (`SceneStats::shadow_draw_calls`).
     pub shadow_draw_calls: f32,
+    /// Triangles drawn in the main pass and into the shadow map (`SceneStats::triangles`,
+    /// `shadow_triangles`).
+    pub triangles: f64,
+    pub shadow_triangles: f64,
     /// Nodes whose uniforms were recomputed (`SceneStats::nodes_updated`).
     pub nodes_updated: f32,
     /// Pipelines, other descriptor sets and mesh buffers bound per frame (means, all scenes).
@@ -262,6 +269,9 @@ impl ViewResult {
     pub fn of(view: &str, samples: &[Sample]) -> Self {
         let n = samples.len().max(1) as f32;
         let mean = |f: &dyn Fn(&Sample) -> f32| samples.iter().map(f).sum::<f32>() / n;
+        // Counted in integers: an f32 can't hold the sum of millions a frame.
+        let triangles =
+            |f: &dyn Fn(&Sample) -> usize| samples.iter().map(f).sum::<usize>() as f64 / n as f64;
         let frames: Vec<f32> = samples.iter().map(|s| s.frame).collect();
         let total: f32 = frames.iter().sum();
         Self {
@@ -280,6 +290,8 @@ impl ViewResult {
             culled: mean(&|s| s.culled as f32),
             shadow_draws: mean(&|s| s.shadow_draws as f32),
             shadow_draw_calls: mean(&|s| s.shadow_draw_calls as f32),
+            triangles: triangles(&|s| s.triangles),
+            shadow_triangles: triangles(&|s| s.shadow_triangles),
             nodes_updated: mean(&|s| s.nodes_updated as f32),
             pipeline_binds: mean(&|s| s.binds.pipelines as f32),
             set_binds: mean(&|s| s.binds.descriptor_sets as f32),
@@ -336,6 +348,9 @@ pub struct Report {
     pub interiors: bool,
     /// Rooms behind the buildings' windows, and shops.
     pub rooms: bool,
+    /// Levels of detail: simpler people far away.
+    #[serde(default)]
+    pub lods: bool,
     pub msaa: u32,
     pub nodes: usize,
     pub cars: usize,
@@ -415,6 +430,8 @@ mod tests {
             culled: 10,
             shadow_draws: 5,
             shadow_draw_calls: 2,
+            triangles: draws * 1_000_001,
+            shadow_triangles: 300,
             nodes_updated: 7,
             binds: BindCounts {
                 pipelines: 4,
@@ -445,6 +462,8 @@ mod tests {
         assert_eq!(result.draws, 110.0);
         assert_eq!(result.draw_calls, 55.0);
         assert_eq!(result.shadow_draw_calls, 2.0);
+        assert_eq!(result.triangles, 110.0 * 1_000_001.0);
+        assert_eq!(result.shadow_triangles, 300.0);
         assert_eq!(result.culled, 10.0);
         assert_eq!(result.nodes_updated, 7.0);
         assert_eq!(result.set_binds, 20.0);

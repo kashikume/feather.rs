@@ -12,7 +12,8 @@
 //!
 //! The mesh is hit where its vertices are, with the node's transform from the last
 //! `Scene::update_nodes`: vertices moved by the shader, and pixels it discards, aren't known
-//! here. A mirror or a scene texture is hit as the surface it is on.
+//! here. The mesh is the node's own, also where one of its levels of detail is drawn (see
+//! `lod`). A mirror or a scene texture is hit as the surface it is on.
 
 use cgmath::{InnerSpace, Matrix, Matrix4, SquareMatrix, Vector3, Vector4};
 
@@ -171,13 +172,16 @@ fn corners<T>(mesh: &Mesh, indices: &[u32], of: impl Fn(usize) -> T) -> Option<[
 impl Scene {
     /// What is seen at `(x, y)`, in pixels from the image's top left corner like the mouse
     /// events' positions, through the active camera: the nearest hit of `Camera::ray_through`.
-    /// `None` where there is nothing, or without a camera.
+    /// `None` where there is nothing, or without a camera. Nodes too far to be drawn
+    /// (`Scene::mesh_hide_from`) aren't hit; `raycast` hits them.
     ///
     /// Only of this scene: an app that draws several asks them from the last to the first, and
     /// its UI before them.
     pub fn pick(&self, x: f32, y: f32) -> Option<RayHit> {
         let ray = self.active_camera()?.ray_through(x, y);
-        self.raycast(&ray, &RaycastOptions::default())
+        self.raycast_where(&ray, &RaycastOptions::default(), |hit| {
+            self.is_near_enough(hit.node)
+        })
     }
 
     /// The nearest hit of `ray`, see `raycast`'s module documentation for what can be hit. Uses

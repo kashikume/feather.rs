@@ -57,19 +57,21 @@ pub enum MenuItem {
     Extras,
     Interiors,
     Rooms,
+    Lods,
     Msaa,
     Run,
     Close,
 }
 
 impl MenuItem {
-    pub const ALL: [MenuItem; 9] = [
+    pub const ALL: [MenuItem; 10] = [
         MenuItem::Load,
         MenuItem::Shadows,
         MenuItem::Culling,
         MenuItem::Extras,
         MenuItem::Interiors,
         MenuItem::Rooms,
+        MenuItem::Lods,
         MenuItem::Msaa,
         MenuItem::Run,
         MenuItem::Close,
@@ -232,7 +234,7 @@ impl Overlay {
     }
 
     /// The menu's button texts, in `MenuItem::ALL` order.
-    pub fn set_menu_texts(&mut self, texts: [String; 9]) {
+    pub fn set_menu_texts(&mut self, texts: [String; 10]) {
         for (&button, text) in self.buttons.iter().zip(texts) {
             let current = self.hud.get(button).unwrap().get_label().map(|l| l.text());
             if current != Some(text.as_str()) {

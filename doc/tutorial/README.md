@@ -939,6 +939,8 @@ Errors, such as a missing asset or a panic, show here.
   at least the model matrix, in an instance block, and the engine draws them with one call:
   [../scene-format.md#instanced-shaders](../scene-format.md#instanced-shaders). The engine logs
   a hint naming a shader that would gain from it.
+- **Many far objects**: give their mesh simpler ones for a distance, and one from which it isn't
+  drawn: [../../README.md#levels-of-detail](../../README.md#levels-of-detail).
 - **Meshes**: the `.fmesh` format and the mesh converter: [../fmesh-format.md](../fmesh-format.md).
 - **Android in depth**: the lifecycle (what happens when the app goes to the background), touch
   input, release APKs and signing, debugging: [../android.md](../android.md).

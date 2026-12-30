@@ -70,6 +70,9 @@
 //!   `y` ranges (default `[-0.5, 0.5]`) and `segments` (default `[1, 1]`), or a `sphere`
 //!   (`MeshBuilderSphere`) with optional `radius` (default 0.5), `segments` (default 48) and
 //!   `rings` (default 24).
+//! - A mesh's `lods` (optional) are its levels of detail: other meshes of the file, each a
+//!   `mesh` drawn instead from a `distance` away; `hidden_from` (optional) is the distance from
+//!   which the mesh isn't drawn (see `lod`).
 //! - Uniform values are written as `{ "<glsl type>": value }`: `float`, `int`, `uint`, `bool`,
 //!   `vec2`-`vec4`, `ivec2`-`ivec4`, `uvec2`-`uvec4` (arrays), or `mat2`-`mat4` (column-major
 //!   arrays of 4, 9 or 16 numbers).
@@ -248,6 +251,19 @@ struct MeshEntry {
     cuboid: Option<CuboidEntry>,
     plane: Option<PlaneEntry>,
     sphere: Option<SphereEntry>,
+    /// Simpler meshes drawn instead from a distance (`Scene::mesh_add_lod`).
+    #[serde(default)]
+    lods: Vec<LodEntry>,
+    /// The distance from which the mesh isn't drawn (`Scene::mesh_hide_from`).
+    hidden_from: Option<f32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LodEntry {
+    /// Name of another mesh of the file, before or after this one.
+    mesh: String,
+    distance: f32,
 }
 
 /// A box with walls parallel to the axes (`MeshBuilderCuboid`). `{}` is the default 1x1x1 cube
@@ -499,6 +515,24 @@ impl Scene {
             let handle = build_mesh(&mut scene, assets, entry)
                 .with_context(|| format!("mesh `{}`", entry.name))?;
             meshes.insert(entry.name.as_str(), handle);
+        }
+        for entry in &file.meshes {
+            (|| {
+                let mesh = meshes[entry.name.as_str()];
+                for (index, lod) in entry.lods.iter().enumerate() {
+                    let level = *meshes
+                        .get(lod.mesh.as_str())
+                        .ok_or_else(|| anyhow!("lod {index}: unknown mesh `{}`", lod.mesh))?;
+                    scene
+                        .mesh_add_lod(mesh, level, lod.distance)
+                        .with_context(|| format!("lod {index}"))?;
+                }
+                match entry.hidden_from {
+                    Some(distance) => scene.mesh_hide_from(mesh, Some(distance)),
+                    None => Ok(()),
+                }
+            })()
+            .with_context(|| format!("mesh `{}`", entry.name))?;
         }
         if !file.meshes.is_empty() {
             log::info!(
@@ -1645,6 +1679,20 @@ mod tests {
                 r#"{ "root": { "name": "R", "children": [{ "name": "C", "mesh": "X" }] } }"#,
                 "node `R`: node `C`: unknown mesh `X`",
             ),
+            (
+                r#"{ "meshes": [{ "name": "M", "cuboid": {},
+                                  "lods": [{ "mesh": "Nope", "distance": 5 }] }], "root": {} }"#,
+                "mesh `M`: lod 0: unknown mesh `Nope`",
+            ),
+            (
+                r#"{ "meshes": [{ "name": "M", "cuboid": {}, "lods": [{ "mesh": "N", "distance": 0 }] },
+                                { "name": "N", "cuboid": {} }], "root": {} }"#,
+                "mesh `M`: lod 0: the distance must be a number above 0",
+            ),
+            (
+                r#"{ "meshes": [{ "name": "M", "cuboid": {}, "hidden_from": -1 }], "root": {} }"#,
+                "mesh `M`: the distance must be a number above 0",
+            ),
         ];
         for (json, expected) in cases {
             let error = load_error(json);
@@ -1653,6 +1701,35 @@ mod tests {
                 "expected `{expected}` in: {error}"
             );
         }
+    }
+
+    #[test]
+    fn levels_of_detail() {
+        let json = r#"{
+            "meshes": [
+                { "name": "Ball", "sphere": {}, "hidden_from": 100,
+                  "lods": [{ "mesh": "Rough ball", "distance": 40 },
+                           { "mesh": "Smooth ball", "distance": 10.5 }] },
+                { "name": "Smooth ball", "sphere": { "segments": 24, "rings": 12 } },
+                { "name": "Rough ball", "sphere": { "segments": 8, "rings": 4 } }
+            ],
+            "root": { "mesh": "Ball" }
+        }"#;
+        let scene = Scene::from_json(&assets(), json).unwrap();
+        let ball = scene.meshes.get_by_name("Ball").unwrap();
+        let lods: Vec<_> = ball
+            .get_lods()
+            .iter()
+            .map(|l| (l.mesh, l.distance))
+            .collect();
+        let named = |name| scene.find_mesh(name).unwrap();
+        assert_eq!(
+            lods,
+            [(named("Smooth ball"), 10.5), (named("Rough ball"), 40.0)]
+        );
+        assert_eq!(ball.get_hidden_from(), Some(100.0));
+        let rough = scene.meshes.get_by_name("Rough ball").unwrap();
+        assert!(rough.get_lods().is_empty() && rough.get_hidden_from().is_none());
     }
 
     #[test]

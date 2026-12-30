@@ -530,11 +530,13 @@ impl App {
             }
             for (index, s) in stats.scenes.iter().enumerate() {
                 log::debug!(
-                    "  Scene {index}: {} draws, {} culled, {} shadow draws; {} nodes, {} meshes, \
-                     {} mesh buffers, {} atlases",
+                    "  Scene {index}: {} draws ({} triangles), {} culled, {} shadow draws \
+                     ({} triangles); {} nodes, {} meshes, {} mesh buffers, {} atlases",
                     s.draws,
+                    s.triangles,
                     s.culled,
                     s.shadow_draws,
+                    s.shadow_triangles,
                     s.nodes,
                     s.meshes,
                     s.mesh_buffers,
@@ -815,11 +817,15 @@ impl App {
             return Ok(());
         };
         gpu.warned_no_camera = false;
-        let (view, proj) = match mirror {
-            Some(mirror) => (mirror.view.view, mirror.view.projection),
+        let (view, proj, eye) = match mirror {
+            Some(mirror) => (mirror.view.view, mirror.view.projection, mirror.view.eye),
             None => {
                 camera.set_screen_dimention(extent.width, extent.height);
-                (camera.get_view(), camera.get_projection())
+                (
+                    camera.get_view(),
+                    camera.get_projection(),
+                    camera.get_eye_position(),
+                )
             }
         };
         let scene = &*scene;
@@ -846,7 +852,7 @@ impl App {
 
         // What may be seen: by the camera (the main pass) or by the shadow light (casters).
         let light = scene.get_shadow_light().map(|l| l.view_projection);
-        let culling = Culling::new(&(proj * view), light.as_ref());
+        let culling = Culling::new(&(proj * view), light.as_ref()).with_lod(scene.lod_view(eye));
         let started = Instant::now();
         let items = scene.draw_items(Some(&culling));
         timings.draw_items += started.elapsed().as_secs_f32();
@@ -879,6 +885,7 @@ impl App {
             stats.shadow_draws = casters.len();
             let draws = shadow_draws(casters, instancing, arena);
             stats.shadow_draw_calls = draws.len();
+            stats.shadow_triangles = draws.iter().map(|d| d.triangles()).sum();
             shadow_passes.push(ShadowPass {
                 framebuffer: map.framebuffer,
                 size: map.size,
