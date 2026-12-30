@@ -49,6 +49,7 @@ pub mod physicaldevice;
 pub mod pipeline;
 pub mod pipelinecache;
 pub mod queuefamilyindices;
+pub mod raycast;
 pub mod retired;
 pub mod scene;
 pub mod scenefile;

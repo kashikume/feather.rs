@@ -42,6 +42,7 @@ use super::demo_025_zoom::ZoomDemo;
 use super::demo_026_city_benchmark::CityBenchmarkDemo;
 use super::demo_027_instancing::InstancingDemo;
 use super::demo_028_mirror::MirrorDemo;
+use super::demo_029_picking::PickingDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -299,6 +300,10 @@ pub const DEMOS: &[DemoInfo] = &[
     DemoInfo {
         name: "Mirror",
         create: |cx| Ok(Box::new(MirrorDemo::new(cx.assets)?)),
+    },
+    DemoInfo {
+        name: "Picking",
+        create: |cx| Ok(Box::new(PickingDemo::new(cx.assets)?)),
     },
 ];
 
@@ -947,6 +952,114 @@ mod tests {
         demo.update(3.0).unwrap();
         assert_ne!(room(&mut demo), room1, "the room doesn't turn");
         assert_ne!(eye(&mut demo), eye1, "the camera doesn't sway");
+    }
+
+    /// Where `point` is in an image of 1000 by 800 pixels, drawn by the scene's camera.
+    fn pixel(scene: &mut Scene, point: feather::math::Vec3) -> (f32, f32) {
+        let camera = scene.active_camera_mut().unwrap();
+        camera.set_screen_dimention(1000, 800);
+        let p = camera.get_projection() * camera.get_view() * point.extend(1.0);
+        ((p.x / p.w + 1.0) * 500.0, (p.y / p.w + 1.0) * 400.0)
+    }
+
+    #[test]
+    fn picking_demo_finds_what_is_clicked() {
+        use feather::math::Vec3;
+        let mut demo = demo(29);
+        demo.scene().update_nodes();
+        fn click(demo: &mut Box<dyn Demo>, (x, y): (f32, f32)) -> String {
+            demo.on_mouse_button(MouseButton::Left, true, x, y).unwrap();
+            demo.on_mouse_button(MouseButton::Left, false, x, y)
+                .unwrap();
+            demo.caption().unwrap().to_string()
+        }
+        fn place(demo: &mut Box<dyn Demo>, name: &str, local: Vec3) -> (f32, f32) {
+            let scene = demo.scene();
+            let node = scene.get_node(scene.find_node(name).unwrap()).unwrap();
+            let point = node.get_global_transform().unwrap() * local.extend(1.0);
+            pixel(scene, point.truncate())
+        }
+        let color = |demo: &mut Box<dyn Demo>, name: &str| {
+            let scene = demo.scene();
+            let node = scene.get_node(scene.find_node(name).unwrap()).unwrap();
+            node.uniforms().get("color").cloned()
+        };
+        let marked = |demo: &mut Box<dyn Demo>| {
+            let scene = demo.scene();
+            let marker = scene.find_node("Marker").unwrap();
+            scene.get_node(marker).unwrap().is_visible()
+        };
+
+        let own = color(&mut demo, "Turned box");
+        for _ in 0..2 {
+            let at = place(&mut demo, "Turned box", Vec3::new(0.0, 0.0, 0.0));
+            assert!(click(&mut demo, at).starts_with("Turned box, "));
+            assert_ne!(color(&mut demo, "Turned box"), own);
+            assert!(marked(&mut demo));
+            // Between two of the grille's bars.
+            let at = place(&mut demo, "Grille", Vec3::new(0.17, 0.0, 1.0));
+            assert!(click(&mut demo, at).starts_with("Grille, "));
+            assert_eq!(color(&mut demo, "Turned box"), own);
+            // The floor isn't pickable.
+            let at = place(&mut demo, "Floor", Vec3::new(3.8, -3.8, 0.0));
+            assert_eq!(click(&mut demo, at), "click something");
+            assert!(!marked(&mut demo));
+            // The same again in the flat view.
+            demo.on_key_pressed(KeyCode::KeyO).unwrap();
+        }
+
+        // A drag turns the camera and is no click.
+        let eye =
+            |demo: &mut Box<dyn Demo>| demo.scene().active_camera().unwrap().get_eye_position();
+        let before = eye(&mut demo);
+        let (x, y) = place(&mut demo, "Turned box", Vec3::new(0.0, 0.0, 0.0));
+        demo.on_mouse_button(MouseButton::Left, true, x - 50.0, y)
+            .unwrap();
+        demo.on_mouse_moved(x, y).unwrap();
+        demo.on_mouse_button(MouseButton::Left, false, x, y)
+            .unwrap();
+        assert_ne!(eye(&mut demo), before);
+        assert_eq!(demo.caption(), Some("click something"));
+    }
+
+    /// How long a click takes in demo 26's city at Heavy:
+    /// `cargo test --release -p testapp --lib -- --ignored --nocapture picking_in_the_city`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn picking_in_the_city() {
+        use std::time::Instant;
+        let settings = serde_json::json!({ "level": "heavy" });
+        let mut context = DemoContext::new(&SourceAssets);
+        context.settings = Some(&settings);
+        let mut demo = (DEMOS[26].create)(&context).unwrap();
+        demo.update(1.0).unwrap();
+        let scene = demo.scene();
+        scene.update_nodes();
+        let handles: Vec<usize> = scene.cameras.iter().map(|c| c.get_handle()).collect();
+        for handle in handles {
+            scene.set_active_camera(handle).unwrap();
+            let camera = scene.active_camera_mut().unwrap();
+            camera.set_screen_dimention(1600, 900);
+            let name = camera.get_name().unwrap_or_default();
+            let (mut times, mut hits) = (Vec::new(), 0);
+            // A debug build is some 50 times slower.
+            let (across, down) = if cfg!(debug_assertions) { (5, 3) } else { (16, 9) };
+            for i in 0..across * down {
+                let x = ((i % across) as f32 + 0.5) * 1600.0 / across as f32;
+                let y = ((i / across) as f32 + 0.5) * 900.0 / down as f32;
+                let start = Instant::now();
+                hits += scene.pick(x, y).is_some() as i32;
+                times.push(start.elapsed().as_secs_f32() * 1000.0);
+            }
+            times.sort_by(f32::total_cmp);
+            println!(
+                "{name}: {} picks, {hits} hits, median {:.2} ms, 90% under {:.2}, longest {:.2}",
+                times.len(),
+                times[times.len() / 2],
+                times[times.len() * 9 / 10],
+                times[times.len() - 1]
+            );
+        }
     }
 
     #[test]

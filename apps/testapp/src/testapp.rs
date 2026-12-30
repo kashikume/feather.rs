@@ -27,6 +27,7 @@ pub mod demo_025_zoom;
 pub mod demo_026_city_benchmark;
 pub mod demo_027_instancing;
 pub mod demo_028_mirror;
+pub mod demo_029_picking;
 pub mod random;
 pub mod walking;
 pub mod testapp;

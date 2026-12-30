@@ -932,6 +932,8 @@ Errors, such as a missing asset or a panic, show here.
   [Writing an application](../../README.md#writing-an-application) and the test app's demos
   (`apps/testapp/src/testapp/demo_*.rs` in feather.rs). Demo 1 is a textured cube; demo 4 adds
   lighting with a highlight; demo 6 loads OBJ meshes like this feather.
+- **Finding what was clicked or tapped**: `Scene::pick`, see the README's
+  [Picking](../../README.md#picking); demo 29 shows it.
 - **The scene file format**: [../scene-format.md](../scene-format.md).
 - **Many copies of a mesh** (trees, crowds, letters): put the values that differ between them,
   at least the model matrix, in an instance block, and the engine draws them with one call:

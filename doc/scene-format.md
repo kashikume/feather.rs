@@ -451,6 +451,7 @@ A texture sampler whose slot is empty draws magenta, and a warning is logged.
 | `transparent` | boolean        | no       | `true` blends the node over what is behind it, using its shader's output alpha; drawn after opaque nodes, back to front (default `false`, not inherited) |
 | `casts_shadow` | boolean       | no       | `true` makes the node's mesh cast a shadow when the scene has a `shadow_light` (default `false`, not inherited) |
 | `culled`    | boolean          | no       | `false` draws the node even when its mesh is outside the camera's (or the shadow light's) view; for shaders that move vertices beyond the mesh (default `true`, not inherited) |
+| `pickable`  | boolean          | no       | `false` keeps rays from hitting the node's mesh, see [Picking](../README.md#picking) (default `true`, not inherited). A node with a `mesh` and no `material` isn't drawn, but can be hit |
 | `uniforms`  | object           | no       | Uniform values, see [Uniforms](#uniforms)      |
 | `children`  | array of nodes   | no       | Child nodes                                    |
 

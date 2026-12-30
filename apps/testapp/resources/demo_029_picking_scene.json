@@ -1,0 +1,100 @@
+{
+  "meshes": [
+    { "name": "Plate", "cuboid": { "x": [-4, 4], "y": [-4, 4], "z": [-0.25, 0] } },
+    { "name": "Box", "cuboid": {} },
+    { "name": "Ball", "sphere": { "radius": 1.0, "segments": 24, "rings": 12 } },
+    { "name": "Classic", "file": "vase_classic.fmesh" },
+    { "name": "Bottle", "file": "vase_bottle.fmesh" },
+    { "name": "Urn", "file": "vase_urn.fmesh" }
+  ],
+  "shaders": [
+    {
+      "name": "Colored",
+      "vertex": "demo_017_vases_shader.vert.spv",
+      "fragment": "demo_017_vases_shader.frag.spv",
+      "model_uniform": "model",
+      "view_uniform": "view",
+      "projection_uniform": "proj",
+      "shadow_matrix_uniform": "lightViewProj",
+      "shadow_map_sampler": "shadowMap"
+    }
+  ],
+  "materials": [
+    {
+      "name": "Ceramic",
+      "shader": "Colored",
+      "uniforms": { "shininess": { "float": 32.0 }, "specularStrength": { "float": 0.5 }, "opacity": { "float": 1.0 } }
+    },
+    {
+      "name": "Glass",
+      "shader": "Colored",
+      "uniforms": { "shininess": { "float": 80.0 }, "specularStrength": { "float": 1.0 }, "opacity": { "float": 0.4 } }
+    },
+    {
+      "name": "Matte",
+      "shader": "Colored",
+      "uniforms": { "shininess": { "float": 8.0 }, "specularStrength": { "float": 0.1 }, "opacity": { "float": 1.0 } }
+    }
+  ],
+  "shadow_light": { "direction": [-0.5, 0.7, -1.4], "center": [0, 0, 1], "radius": 7.0 },
+  "cameras": [
+    {
+      "name": "Camera",
+      "perspective": { "fov": 45 },
+      "eye": [0, -10, 5],
+      "target": [0, 0, 0.6],
+      "up": [0, 0, 1],
+      "near": 0.1,
+      "far": 50
+    }
+  ],
+  "root": {
+    "name": "Scene root",
+    "uniforms": { "light": { "vec3": [0.5, -0.7, 1.4] } },
+    "children": [
+      {
+        "name": "Floor",
+        "mesh": "Plate",
+        "material": "Matte",
+        "pickable": false,
+        "uniforms": { "color": { "vec3": [0.45, 0.5, 0.58] } }
+      },
+      {
+        "name": "Objects",
+        "children": [
+          { "name": "Red vase", "mesh": "Classic", "material": "Ceramic", "transform": { "translation": [-2.4, 1.2, 0], "rotation": [0, 0, 0], "scale": 1.5 }, "uniforms": { "color": { "vec3": [0.75, 0.2, 0.2] } }, "casts_shadow": true },
+          { "name": "Glass bottle", "mesh": "Bottle", "material": "Glass", "transform": { "translation": [-0.9, -0.6, 0], "rotation": [0, 0, 37], "scale": 1.6 }, "uniforms": { "color": { "vec3": [0.36, 0.7, 0.8] } }, "transparent": true, "casts_shadow": true },
+          { "name": "Green urn", "mesh": "Urn", "material": "Ceramic", "transform": { "translation": [0.2, 2.1, 0], "rotation": [0, 0, 74], "scale": 1.5 }, "uniforms": { "color": { "vec3": [0.2, 0.6, 0.25] } }, "casts_shadow": true },
+          { "name": "Glass urn", "mesh": "Urn", "material": "Glass", "transform": { "translation": [1.2, -2.2, 0], "rotation": [0, 0, 10], "scale": 1.0 }, "uniforms": { "color": { "vec3": [0.8, 0.5, 0.3] } }, "transparent": true, "casts_shadow": true },
+          { "name": "Violet bottle", "mesh": "Bottle", "material": "Ceramic", "transform": { "translation": [-2.6, -1.8, 0], "rotation": [0, 0, 120], "scale": 1.2 }, "uniforms": { "color": { "vec3": [0.45, 0.25, 0.7] } }, "casts_shadow": true },
+          { "name": "Turned box", "mesh": "Box", "material": "Ceramic", "transform": { "translation": [3.0, 1.0, 0.45], "rotation": [0, 0, 30], "scale": 0.9 }, "uniforms": { "color": { "vec3": [0.2, 0.35, 0.7] } }, "casts_shadow": true },
+          { "name": "Leaning slab", "mesh": "Box", "material": "Matte", "transform": { "translation": [-0.8, -2.6, 0.5], "rotation": [35, 0, 20], "scale": [1.4, 0.25, 1.1] }, "uniforms": { "color": { "vec3": [0.6, 0.45, 0.2] } }, "casts_shadow": true }
+        ]
+      },
+      {
+        "name": "Grille",
+        "transform": { "translation": [1.5, -0.3, 0], "rotation": [0, 0, 15] },
+        "uniforms": { "color": { "vec3": [0.3, 0.32, 0.36] } },
+        "children": [
+          { "mesh": "Box", "material": "Matte", "pickable": false, "transform": { "translation": [-0.7, 0, 0.75], "scale": [0.05, 0.05, 1.5] }, "casts_shadow": true },
+          { "mesh": "Box", "material": "Matte", "pickable": false, "transform": { "translation": [-0.35, 0, 0.75], "scale": [0.05, 0.05, 1.5] }, "casts_shadow": true },
+          { "mesh": "Box", "material": "Matte", "pickable": false, "transform": { "translation": [0.0, 0, 0.75], "scale": [0.05, 0.05, 1.5] }, "casts_shadow": true },
+          { "mesh": "Box", "material": "Matte", "pickable": false, "transform": { "translation": [0.35, 0, 0.75], "scale": [0.05, 0.05, 1.5] }, "casts_shadow": true },
+          { "mesh": "Box", "material": "Matte", "pickable": false, "transform": { "translation": [0.7, 0, 0.75], "scale": [0.05, 0.05, 1.5] }, "casts_shadow": true },
+          { "mesh": "Box", "material": "Matte", "pickable": false, "transform": { "translation": [0, 0, 0.1], "scale": [1.5, 0.07, 0.07] }, "casts_shadow": true },
+          { "mesh": "Box", "material": "Matte", "pickable": false, "transform": { "translation": [0, 0, 1.4], "scale": [1.5, 0.07, 0.07] }, "casts_shadow": true },
+          { "name": "Grille stand-in", "mesh": "Box", "transform": { "translation": [0, 0, 0.75], "scale": [1.5, 0.07, 1.5] } }
+        ]
+      },
+      {
+        "name": "Marker",
+        "visible": false,
+        "uniforms": { "color": { "vec3": [1.0, 0.1, 0.05] } },
+        "children": [
+          { "mesh": "Ball", "material": "Matte", "pickable": false, "transform": { "scale": 0.05 } },
+          { "mesh": "Box", "material": "Matte", "pickable": false, "transform": { "translation": [0, 0, 0.25], "scale": [0.025, 0.025, 0.5] } }
+        ]
+      }
+    ]
+  }
+}

@@ -41,6 +41,8 @@ What works today:
 - Mirrors: a flat, rectangular glass shows the scene it stands in, live, drawn once more only
   while the glass is seen (`Scene::add_mirror`, or `mirrors` in a scene file); mirrors show each
   other, endlessly when they face each other
+- Picking: the node whose mesh is seen at a point of the window, with the place that was hit
+  (`Scene::pick`), or what any other ray meets (`Scene::raycast`)
 - Atlases uploaded with mipmaps; each texture of a material passes its UV rectangle to the
   shader (four `float` uniforms named for its sampler)
 - Atlases built from `.atlist` image lists by the atlas creator during the build, and font
@@ -161,6 +163,7 @@ goes to the demo alone.
 | 27   | Instancing  | 64 × 64 cubes, each its own node with its own colour, rising and falling in a ripple, drawn in one call (up to 1,024 a call): the shortest example of an instanced shader (the model matrix and the colour in an instance block). `N` or a click turns instancing off and on; the picture stays the same, the HUD shows the draw calls. See [Instancing](#instancing) |
 | 28   | Mirror      | Demo 18's person walking, with shadows, in front of a mirror: the glass shows the room from wherever the camera is, with a sign on the wall behind the camera reading backwards in it, and under the sign a second mirror, facing the first, so that they reflect each other again and again. The camera sways round the mirror and looks past its edge once on each side. The HUD has a `Texture` line for each mirror drawn. See [Mirrors](#mirrors) |
 
+| 29   | Picking     | Vases, solid and glass, two boxes and a grille on a floor: a click or a tap turns the object under the pointer lighter and stands a red pin on the place that was hit, along the surface's normal; the HUD names the object and how far it is. The grille can be clicked between its bars, the floor can't be. Drag to turn the camera, `O` switches between perspective and a flat view. See [Picking](#picking) |
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
 are shared: they are named after what they show, not after a demo, so any demo can use them:
@@ -924,6 +927,45 @@ outColor = texture(reflection, vec2(1.0 - fragTexCoord.x, fragTexCoord.y));
 Demo 28 of the test app shows two, facing each other.
 
 ### Bones and animation
+
+### Picking
+
+`Scene::pick` answers what is seen at a point of the window: it sends a ray from the active camera
+through that pixel and returns the nearest hit, or `None`. The point is what the mouse calls give:
+
+```rust
+// on_mouse_button, when the UI didn't take it:
+if let Some(hit) = self.scene.pick(x, y) {
+    if let Some(&door) = self.door_of_node.get(&hit.node) {
+        self.toggle(door);
+    }
+}
+```
+
+A `RayHit` has the `node`, its `mesh` and which `triangle` of it, the `distance`, and the
+`position`, `normal` and `tex_coord` there. Telling a click from a drag is up to the app: demo 29
+takes a press and a release for a click when the pointer stayed within a few pixels in between.
+
+- **What can be hit**: visible nodes with a mesh, transparent ones too, where the last
+  `update_nodes` put them (the last frame, usually). `Node::set_pickable(false)`, or
+  `"pickable": false` in a scene file, leaves a node out (not its children), e.g. a sky or a floor.
+- **A simpler shape to click**: a node with a mesh and **no material** isn't drawn, but can be
+  hit. Give a grille a cuboid like that as a child, and make its bars not pickable. The hit names
+  the cuboid's node; `Node::get_parent` leads to the grille.
+- **Only what is drawn counts**: triangles facing away, and what is before the camera's near plane
+  or beyond the far one, aren't hit.
+- **Going on past a hit**: `Scene::raycast_where` takes a function that accepts or refuses hits,
+  e.g. for walls to see through, a cut-away part, or holes in a texture (by `tex_coord`).
+- **Other rays**: `Scene::raycast` takes any `Ray` (`Ray::new(origin, direction)`), e.g. for what
+  is ahead of a walker; `RaycastOptions::back_faces` makes it hit triangles from both sides.
+  `Camera::ray_through` gives the ray `pick` uses.
+- **Not known to it**: vertices moved by a shader (the mesh is hit where its own vertices are),
+  pixels a shader discards, and reflections: a mirror is hit as its glass.
+- **Several scenes**: `pick` asks one; ask them from the last drawn to the first.
+
+It runs on the CPU and tests every triangle of the meshes whose box the ray enters. In demo 26's
+city at Heavy a pick takes about 6 ms in a release build and 0.3 s in a debug one (on Windows, a
+Snapdragon X Elite): fine for a click, too slow to do every frame there.
 
 A `Skeleton` is made from a node's subtree: every named node in it is a bone, and its transform at
 that moment is the bone's rest pose. An `AnimationClip` (loaded from JSON with

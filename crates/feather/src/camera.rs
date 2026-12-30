@@ -6,10 +6,11 @@
 
 use std::sync::OnceLock;
 
-use cgmath::Deg;
+use cgmath::{Angle, Deg, InnerSpace};
 
 use super::math::{Mat4, Point3, Vec3};
 use super::object::Object;
+use super::raycast::Ray;
 
 /// How a camera projects the scene onto the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,6 +343,49 @@ impl Camera {
 
     pub fn set_up_vector(&mut self, up_vector: Vec3) -> &mut Self {
         self.set_view(self.eye_position, self.target_position, up_vector)
+    }
+
+    /// The ray from the camera through the point `(x, y)` of its image, in pixels from the top
+    /// left corner with Y going down, like the mouse events' positions. Its `near` and `far` are
+    /// where it crosses the camera's near and far planes: only what is between them is drawn.
+    ///
+    /// The image is the one the camera was last drawn into (`get_screen_dimention`); before
+    /// that, set its size with `set_screen_dimention`.
+    pub fn ray_through(&self, x: f32, y: f32) -> Ray {
+        // The axes of the view matrix.
+        let forward = (self.target_position - self.eye_position).normalize();
+        let right = forward.cross(self.up_vector).normalize();
+        let up = right.cross(forward);
+        let (width, height) = (self.screen_width.max(1), self.screen_height.max(1));
+        let (u, v) = (x / width as f32, y / height as f32);
+        match self.projection {
+            Projection::Perspective => {
+                let half_height = Deg(self.fov / 2.0).tan();
+                let half_width = half_height * width as f32 / height as f32;
+                // To the plane at depth 1.
+                let through = forward
+                    + right * ((2.0 * u - 1.0) * half_width)
+                    + up * ((1.0 - 2.0 * v) * half_height);
+                let length = through.magnitude();
+                Ray {
+                    origin: self.eye_position,
+                    direction: through / length,
+                    near: self.near * length,
+                    far: self.far * length,
+                }
+            }
+            Projection::Orthographic => {
+                let (left, right_edge, bottom, top) = self.orthographic_area();
+                Ray {
+                    origin: self.eye_position
+                        + right * (left + u * (right_edge - left))
+                        + up * (top + v * (bottom - top)),
+                    direction: forward,
+                    near: self.near,
+                    far: self.far,
+                }
+            }
+        }
     }
 
     /// Drops the cached projection if the camera has `kind` of projection: settings of the
@@ -795,5 +839,71 @@ mod tests {
         assert_eq!(camera.get_eye_position(), Point3::new(1.0, 1.0, 1.0));
         assert_eq!(camera.get_target_position(), Point3::new(0.0, 1.0, 0.0));
         assert_eq!(camera.get_up_vector(), Vec3::new(0.0, 0.0, 1.0));
+    }
+
+    /// Every kind of camera, looking askew, in images of several shapes.
+    fn ray_cameras() -> Vec<Camera> {
+        let mut cameras = vec![Camera::perspective()];
+        for origin in [
+            ScreenOrigin::TopLeft,
+            ScreenOrigin::Center,
+            ScreenOrigin::BottomLeft,
+        ] {
+            for units in [ScreenUnits::Pixels, ScreenUnits::Height(7.0)] {
+                cameras.push(Camera::orthographic(origin, units));
+            }
+        }
+        let sizes = [(800, 600), (400, 900), (1920, 1080)];
+        let mut all = Vec::new();
+        for camera in cameras {
+            for (width, height) in sizes {
+                let mut camera = camera.clone();
+                camera
+                    .set_fov(70.0)
+                    .set_near_far(0.5, 60.0)
+                    .set_view(
+                        Point3::new(3.0, -4.0, 2.5),
+                        Point3::new(-1.0, 2.0, 0.5),
+                        Vec3::new(0.1, 0.0, 1.0),
+                    )
+                    .set_screen_dimention(width, height);
+                all.push(camera);
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn rays_go_through_what_is_drawn_at_the_pixel() {
+        for camera in ray_cameras() {
+            let (width, height) = camera.get_screen_dimention();
+            let (width, height) = (width as f32, height as f32);
+            let seen = camera.get_projection() * camera.get_view();
+            for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.5, 0.5), (0.2, 0.9), (1.0, 1.0)] {
+                let ray = camera.ray_through(u * width, v * height);
+                assert!((ray.direction.magnitude() - 1.0).abs() < 1e-5);
+                let middle = (ray.near + ray.far) / 2.0;
+                for (distance, depth) in
+                    [(ray.near, Some(0.0)), (middle, None), (ray.far, Some(1.0))]
+                {
+                    let point = seen * ray.at(distance).to_homogeneous();
+                    let point = point / point.w;
+                    let (x, y) = ((point.x + 1.0) / 2.0, (point.y + 1.0) / 2.0);
+                    assert!((x - u).abs() < 1e-3 && (y - v).abs() < 1e-3, "{camera:?}");
+                    if let Some(depth) = depth {
+                        assert!((point.z - depth).abs() < 1e-3, "{} {camera:?}", point.z);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_flat_cameras_rays_may_start_behind_it() {
+        let camera = Camera::orthographic(ScreenOrigin::TopLeft, ScreenUnits::Pixels);
+        let ray = camera.ray_through(30.0, 20.0);
+        assert_eq!((ray.near, ray.far), (-1000.0, 1000.0));
+        assert_eq!(ray.origin, Point3::new(30.0, -20.0, 0.0));
+        assert_eq!(ray.direction, Vec3::new(0.0, 0.0, -1.0));
     }
 }

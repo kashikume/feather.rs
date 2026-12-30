@@ -18,6 +18,7 @@ pub struct Node {
     transparent: bool,
     casts_shadow: bool,
     culled: bool,
+    pickable: bool,
     visible: bool,
     mesh: Option<usize>,
     material: Option<usize>,
@@ -85,6 +86,7 @@ impl Node {
             transparent,
             casts_shadow: false,
             culled: true,
+            pickable: true,
             visible: true,
             mesh: None,
             material: None,
@@ -200,6 +202,17 @@ impl Node {
 
     pub fn is_culled(&self) -> bool {
         self.culled
+    }
+
+    /// Sets whether rays can hit the node's mesh (`Scene::pick`, `Scene::raycast`; on by
+    /// default). Turn it off for what isn't meant to be clicked and is in the way: a sky, an
+    /// effect, a marker. Applies to this node only, not to its children.
+    pub fn set_pickable(&mut self, pickable: bool) {
+        self.pickable = pickable;
+    }
+
+    pub fn is_pickable(&self) -> bool {
+        self.pickable
     }
 
     pub fn set_mesh(&mut self, mesh: usize) {

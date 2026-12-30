@@ -76,8 +76,9 @@
 //! - A node transform is either `matrix` (16 numbers, column-major) or any of `translation`
 //!   `[x, y, z]`, `rotation` `[x, y, z]` in degrees (applied around X, then Y, then Z) and
 //!   `scale` (a number or `[x, y, z]`). Nodes may also set `"visible": false`,
-//!   `"transparent": true` (see `Node::set_transparent`), `"casts_shadow": true` and
-//!   `"culled": false` (see `Node::set_culled`).
+//!   `"transparent": true` (see `Node::set_transparent`), `"casts_shadow": true`,
+//!   `"culled": false` (see `Node::set_culled`) and `"pickable": false` (see
+//!   `Node::set_pickable`).
 //! - `shadow_light` (optional) is a directional light casting the scene's shadows
 //!   (`ShadowLight::directional`): its `direction`, the `center` (default the origin) and
 //!   `radius` of the area it covers, and an optional `map_size` in pixels (default 2048).
@@ -376,6 +377,8 @@ struct NodeEntry {
     casts_shadow: bool,
     #[serde(default = "default_culled")]
     culled: bool,
+    #[serde(default = "default_pickable")]
+    pickable: bool,
     #[serde(default)]
     uniforms: BTreeMap<String, UniformEntry>,
     #[serde(default)]
@@ -387,6 +390,10 @@ fn default_visible() -> bool {
 }
 
 fn default_culled() -> bool {
+    true
+}
+
+fn default_pickable() -> bool {
     true
 }
 
@@ -774,6 +781,7 @@ fn setup_node(scene: &mut Scene, handle: usize, entry: &NodeEntry, names: &Names
         node.set_transparent(entry.transparent);
         node.set_casts_shadow(entry.casts_shadow);
         node.set_culled(entry.culled);
+        node.set_pickable(entry.pickable);
         set_uniforms(node.uniforms_mut(), &entry.uniforms)
     })()
     .with_context(what)?;
@@ -1364,7 +1372,7 @@ mod tests {
                 "name": "Root",
                 "children": [
                     { "name": "Caster", "mesh": "Triangle", "casts_shadow": true },
-                    { "name": "Receiver", "mesh": "Triangle", "culled": false }
+                    { "name": "Receiver", "mesh": "Triangle", "culled": false, "pickable": false }
                 ]
             }
         }"#;
@@ -1380,6 +1388,8 @@ mod tests {
         assert!(!node("Receiver").casts_shadow());
         assert!(node("Caster").is_culled());
         assert!(!node("Receiver").is_culled());
+        assert!(node("Caster").is_pickable());
+        assert!(!node("Receiver").is_pickable());
 
         let shader = scene.shaders.get_by_name("Shadowed").unwrap();
         assert_eq!(shader.get_uniform_shadow_matrix_name(), Some("view"));
