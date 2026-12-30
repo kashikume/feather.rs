@@ -4,7 +4,7 @@ Goal: **a mouse connected to an Android device works as on Windows**: every butt
 and moving without a button (hover), through the same `FeatherApp` calls. The case in mind: a
 phone on a monitor through a USB hub, with a mouse and a keyboard. Fingers work as today.
 
-Steps 1 to 3 and 6 are done, for the test app; nothing here was tried on a device yet.
+Steps 1 to 3, 6 and 7 are done; nothing here was tried on a device yet.
 
 ## What happens today
 
@@ -116,7 +116,7 @@ drag should differ: a finger pulls the view along, a mouse turns it.
    Needs the user.
 6. *Done.* **Docs**: `android.md` (a new *Mouse*), README, and a pointer in the tutorial, whose app
    stays without it.
-7. **Odk27K**, once the engine is pushed (see *In each app*).
+7. *Done.* **Odk27K**, once the engine is pushed (see *In each app*).
 
 ## Decided
 

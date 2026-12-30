@@ -1,7 +1,10 @@
 # Instancing and shared uniform data: plan
 
-Item 1 of [engine-performance-improvements.md](engine-performance-improvements.md), done: now
-item 8 of [../archive/done-engine-performance-improvements.md](../archive/done-engine-performance-improvements.md). The aim is an
+> Archived on 2026-12-31: done. What it left open (its engine benchmark, transparent nodes) is in
+> [../todo/engine-performance-improvements.md](../todo/engine-performance-improvements.md).
+
+Item 1 of [engine-performance-improvements.md](../todo/engine-performance-improvements.md), done: now
+item 8 of [done-engine-performance-improvements.md](done-engine-performance-improvements.md). The aim is an
 engine that draws many nodes cheaply in any application, and stays easy to use:
 
 - every application should gain without changing anything, wherever that is possible;

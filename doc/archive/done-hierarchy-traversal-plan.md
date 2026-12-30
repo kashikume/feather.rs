@@ -1,7 +1,11 @@
 # Cheaper hierarchy traversal: plan
 
-Item 1 of [engine-performance-improvements.md](engine-performance-improvements.md). It also covers
-item 2 of [text-performance-improvements.md](text-performance-improvements.md) (update only the
+> Archived on 2026-12-31: done. What it left open (transforms, memory of the inherited lists,
+> `set_text`) is in item 2 of
+> [../todo/text-performance-improvements.md](../todo/text-performance-improvements.md).
+
+Item 1 of the engine list, now item 11 of [done-engine-performance-improvements.md](done-engine-performance-improvements.md). It also covers
+item 2 of the text list, now in [done-text-performance-improvements.md](done-text-performance-improvements.md) (update only the
 nodes that changed), for uniforms. The aim: a frame costs what changed in the scene, not how many
 nodes it has, with no change in applications.
 

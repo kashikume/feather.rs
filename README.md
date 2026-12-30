@@ -181,7 +181,7 @@ started from any directory.
 ### The city benchmark
 
 Demo 26 is the standard load for measuring the engine (its plan:
-[doc/todo/city-benchmark-plan.md](doc/todo/city-benchmark-plan.md)). A panel at the top shows the
+[doc/archive/done-city-benchmark-plan.md](doc/archive/done-city-benchmark-plan.md)). A panel at the top shows the
 load, the switches, how long the demo took to load, the last frames' times as a graph, and a
 run's progress or results. Keys, or a long press on a touch screen for a menu with the same:
 
@@ -206,7 +206,7 @@ those keys then don't change the settings (the menu still does). Dragging with t
 finger turns it (across the window's shorter side: half a turn); the wheel or a pinch flies it
 forward and back. It flies through buildings, but stays between 1.6 m and 300 m up and within
 100 m of the city's edge. Runs don't use it. Plan:
-[doc/todo/free-camera-plan.md](doc/todo/free-camera-plan.md). A run creates the demo again,
+[doc/archive/done-free-camera-plan.md](doc/archive/done-free-camera-plan.md). A run creates the demo again,
 so that every run starts from the same state, then advances the demo's clock 1/60 s per frame
 whatever the wall clock does (so every run draws the same frames): 2 s of warm-up, then 10 s on
 each camera. For each camera it measures the frame time (mean, p50, p95, p99, worst), the frame
@@ -234,9 +234,9 @@ them transparent and sorted every frame. The meshes and `city_vehicles.json` (wh
 come from `tools/import_demo_015_city_vehicles.py` and `tools/vehicle_interiors.py`, demo 26's
 scene file from `tools/generate_demo_015_city_assets.py`; demo 15 keeps its own vehicles. With
 `I` off the cars are demo 15's, so a run compares with runs made before the interiors (reports
-say `interiors` and `riders`). Plan: [doc/todo/car-interiors-plan.md](doc/todo/car-interiors-plan.md).
+say `interiors` and `riders`). Plan: [doc/archive/done-car-interiors-plan.md](doc/archive/done-car-interiors-plan.md).
 
-**The city's people.** In demos 14, 15 and 26 people walk on the engine's bones
+<a id="the-citys-people"></a>**The city's people.** In demos 14, 15 and 26 people walk on the engine's bones
 ([Bones and animation](#bones-and-animation)): a person is a root node (where they stand,
 which way they face, their size) and 11 parts, each a bone: `Hips` (torso and head), and on
 each side `Shoulder` (upper arm), `Elbow` (forearm and hand), `Hip` (thigh), `Knee` (shin) and
@@ -263,7 +263,7 @@ stand and talk (one group a block, by the buildings: the walkers keep off that s
 sidewalk) and one to three people wait in each bus shelter, facing the street. A person is 12
 nodes instead of demo 15's 3 before (a body and two legs), so the people cost much more: on
 Heavy, all cameras, 45 to 24 fps (twice the draws, 3 ms more update); see the plan:
-[doc/todo/walking-people-plan.md](doc/todo/walking-people-plan.md).
+[doc/archive/done-walking-people-plan.md](doc/archive/done-walking-people-plan.md).
 
 **The billboards.** One of the extras: a panel on a pole on each side of every block (100 on
 Medium), showing pictures: screenshots of 12 other demos, in `billboards.png` in the city atlas
@@ -289,7 +289,7 @@ The first starts the test app on each demo, hides the HUD (`H`) and captures the
 drawing area into `target\billboards\` (leave the mouse and keyboard alone while it runs; the
 app's `state.json` is put back afterwards); the second crops them to 16:10, scales and puts
 them into `apps/testapp/atlases/images/city/billboards.png`. Plan:
-[doc/todo/billboard-images-plan.md](doc/todo/billboard-images-plan.md).
+[doc/archive/done-billboard-images-plan.md](doc/archive/done-billboard-images-plan.md).
 
 **The buildings' rooms.** With `W` on, every window (about 20,000 a tile) shows a room behind it:
 the panes are meshes of their own, drawn by `demo_026_city_window_shader.frag`, which goes on
@@ -308,7 +308,7 @@ a room with shelves, goods, a counter and lights behind transparent glass, with 
 `tools/building_interiors.py` makes the textures, the shops and `city_shops.json`;
 `tools/generate_demo_015_city_assets.py` the facades without panes and the panes alone (demo
 15's facades stay as they were). With `W` off the buildings are demo 15's (reports say `rooms`
-and `shopkeepers`). Plan: [doc/todo/building-interiors-plan.md](doc/todo/building-interiors-plan.md).
+and `shopkeepers`). Plan: [doc/archive/done-building-interiors-plan.md](doc/archive/done-building-interiors-plan.md).
 
 ### Android
 

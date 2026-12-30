@@ -1,5 +1,8 @@
 # Plan: cars with see-through windows and an interior (demo 26)
 
+> Archived on 2026-12-31: done. Its check on the phone is in the open Android items
+> ([../todo/android-plan.md](../todo/android-plan.md)).
+
 Demo 26 (city benchmark) gets vehicles whose windows you can see through, with a full interior
 behind them: seats, a dashboard, a steering wheel, door panels, a driver and passengers, and
 glass in several configurations (clear, tinted, privacy rear windows, ...). Demo 15 and the

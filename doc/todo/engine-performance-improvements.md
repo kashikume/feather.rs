@@ -3,10 +3,12 @@
 Findings from a review of the engine (`crates/feather`) on 2026-11-12, and from measuring demo 26
 since: each item says what to check once it is done. Done items (MSAA store, cheaper MSAA, lazily
 allocated attachments, frustum culling, uniform issues without strings, fewer descriptor set
-lookups, sort keys computed once, instancing, pipelines kept across resizes, a pipeline cache),
+lookups, sort keys computed once, instancing, pipelines kept across resizes, a pipeline cache, a
+cheaper hierarchy traversal, the last node's packing reused, no waits for the GPU between frames),
 with their measurements, are in
 [../archive/done-engine-performance-improvements.md](../archive/done-engine-performance-improvements.md).
 Demo 26 (the city benchmark) measures each change; its notes are in [../perf/](../perf/).
+The items keep their numbers, as other notes refer to them.
 
 **Still to measure**:
 
@@ -15,101 +17,40 @@ Demo 26 (the city benchmark) measures each change; its notes are in [../perf/](.
   [../archive/done-frustum-culling-plan.md](../archive/done-frustum-culling-plan.md).
 - The pipeline cache on Android: time to the first frame on the second start (Windows: the 10
   pipelines of demo 26 in 1.4–2.0 ms instead of 123 ms).
-- The engine benchmark of [instancing-plan.md](instancing-plan.md) (*How it is checked*): copies
+- The engine benchmark of [done-instancing-plan.md](../archive/done-instancing-plan.md) (*How it is checked*): copies
   of one mesh, all different meshes, a mix, with instancing on and off. Demo 27 covers the first.
 
 Items already planned in [text-performance-improvements.md](text-performance-improvements.md)
-are not repeated (removing
-mesh buffers without `device_wait_idle`, updating only changed nodes, fewer per-draw allocations
-in `collect_draws`, sorting less, text-specific work).
+are not repeated (transforms of unchanged nodes, fewer per-draw allocations in `collect_draws`,
+sorting less, text-specific work).
 
 File references are relative to `crates/feather/src/`.
 
 ## Where a frame goes now
 
-Demo 26 at Extreme (90,325 nodes, about 18,700 drawn a frame on Windows and 25,000 on the phone),
-the engine's split (`FrameTimings`), ms per frame, after instancing
-([Windows](../perf/2026-12-21_2349_3d6f6b6.md), [Android](../perf/2026-12-22_0006_656c788.md)):
+Demo 26 at Extreme (90,325 nodes, about 8,900 drawn a frame on Windows, of 18,700 before levels of
+detail), the engine's split (`FrameTimings`), mean ms per frame on Windows
+([2026-12-30](../perf/2026-12-30_1935_228b303.md), levels on, two runs):
 
-| | prepare | pack | the demo's update | draw items | sort | record | frame |
+| the demo's update | pack | prepare | draw items | sort | record | sync | frame |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Windows | 30.5 | 19.5 | 10.5 | 7.9 | 1.2 | 0.4 | 72.7 |
-| Galaxy S25 | 55.1 | 45.1 | 18.9 | 11.6 | 3.1 | 0.9 | 142.5 |
+| 11.8 | 5.8 | 3.7 | 3.4 | 0.5 | 0.4 | 0.2 | 26.3 |
 
-These are from before item 1 below, which cuts *prepare* and *draw items*.
-
-Recording is no longer a cost (one call per group of nodes, about 40 shadow calls). What is left
-is CPU work per node: *prepare* (animations, node transforms, inherited uniforms), *pack* (each
-drawn node's uniform blocks and instance values) and walking the nodes for draw items.
+The phone hasn't been measured since [2026-12-22](../perf/2026-12-22_1644_5c76864.md).
 
 ## CPU per frame
 
-### 1. Cheaper hierarchy traversal
-
-**Done** ([plan and status](hierarchy-traversal-plan.md), notes:
-[Windows](../perf/2026-12-22_0942_8104855.md), [Android](../perf/2026-12-22_1127_451d5e5.md)): children in a list, a root list kept by the
-scene, uniforms recomputed only where they can have changed. At Extreme on Windows, both builds
-in the same session: *prepare* 35.5 → 4.0 ms, *draw items* 9.6 → 3.6 ms, 11.4 → 14.6 fps; on the Galaxy S25
-59.3 → 6.3 ms, 13.5 → 6.7 ms, 6.4 → 8.4 fps, with no measurable gain at Light and Medium. Part
-of the saved time is now spent in *sync*. What follows describes the engine before it.
-
-**Problem**:
-
-- Node children are a `HashSet<usize>` (`node.rs:13`): slower to walk than a list, and the
-  drawing order of siblings is random.
-- `update_subtree` (`scene.rs:539`) allocates the uniforms passed to children once per node and
-  clones them once per child.
-- `root_nodes()` (`scene.rs:504`) scans every node and allocates a list, twice per frame
-  (`update_nodes`, `draw_items`).
-
-This is most of *prepare*, the largest part of the frame at Heavy and Extreme.
-
-**Proposal**: children as a `Vec<usize>` (removal is rare); a stack of computed parent uniforms
-shared by siblings (index into a per-traversal arena instead of a clone per child); the scene
-keeps its list of root nodes up to date in `create_root_node`, `disconnect_node` and
-`remove_node`.
-
-**Check**: *prepare* and *draw items* in demo 26 at Heavy and Extreme;
-`text::tests::uniform_benchmark`'s `update_nodes` time.
-
-**Plan**: [hierarchy-traversal-plan.md](hierarchy-traversal-plan.md). Measured first: at Extreme
-uniforms are 80 % of *prepare* (24.5 of 30.8 ms) though only 1 % of the nodes' uniforms change in
-a frame; the walk is 5.8 ms, transforms 0.5 ms. The plan also covers item 2 of
-[text-performance-improvements.md](text-performance-improvements.md).
-
 ### 2. Packing per node
 
-**Done, its first part** ([measured](../perf/2026-12-22_1800_6601a6e.md)): the last node's result is reused, *pack* halved
-(Extreme 26.7 → 13.6 ms), Heavy 53.9 → 62.6 fps and Extreme 18.8 → 24.9 on Windows; the phone isn't
-measured. Before going on, *pack* has to be split again. What follows describes the engine before it.
+The first part, reusing the last node's result, is done: item 12 of
+[done-engine-performance-improvements.md](../archive/done-engine-performance-improvements.md).
+*Pack* halved then, and halved again at Extreme with levels of detail, which draw fewer nodes.
 
-**Problem**: *pack* is 19.5 ms at Extreme on Windows and 45 ms on the phone, about 1 µs per
-drawn node. For every node, every frame, `pack_draw` looks up each uniform block's shared key
-(a hash lookup per block), and for an instanced shader fills the blocks that miss it into a
-scratch buffer to look them up by their bytes, then `pack_instance` fills the instance struct,
-finding each member's value by name among the engine's values and the node's uniforms
-(`uniformdata.rs`). Most nodes' values don't change from frame to frame; only their model
-matrix does, when they move.
+**Next**: split *pack* again; the split it had
+([2026-12-22](../perf/2026-12-22_1656_5c76864.md)) is from before that change. Two ideas wait for it:
 
-**Measured** ([the split](../perf/2026-12-22_1656_5c76864.md)): 93 % of the drawn nodes have the same shader, material and
-mesh as the node before, yet each finds its block offsets, engine values and samplers again and makes
-a whole draw that is thrown away. These four parts are about 73 % of *pack* on both devices; filling
-the instances is 6-8 %.
-
-**Proposal**: keep the last node's result while the next one has the same shader, transparency,
-material and mesh.
-
-- With the same material, reuse the pipeline, the samplers and the engine's values but the model
-  matrix, whatever the mesh.
-- With the same mesh too, and an instanced shader, add the node's instance to the last draw without
-  making a draw, when its blocks are the same: the node's own uniforms set no member of a block,
-  and it inherits from the same ancestor, or none of the blocks read inherited values. Otherwise
-  look up only the blocks that can differ.
-- Nothing is kept between frames, so there is nothing to invalidate. The test: the same draws,
-  offsets and bytes as packing every node on its own.
-
-Not first any more: resolving in advance where each member's value comes from (at most 10-11 % of
-*pack*), and keeping packed bytes between frames (needs change tracking).
+- resolving in advance where each member's value comes from (it was at most 10-11 % of *pack*);
+- keeping packed bytes between frames, for nodes whose values don't change (needs change tracking).
 
 **Check**: *pack* in demo 26 at every level, on Windows and the phone; same picture.
 
@@ -170,10 +111,7 @@ its mipmaps. Devices limit the number of allocations (4,096 on many), and each o
   (`meshuploads.rs`, `retired.rs`).
 - Query the memory properties once, at device creation.
 
-Together with item 1 of [text-performance-improvements.md](text-performance-improvements.md)
-(uploads without waiting), this also helps text that changes every frame.
-
-**Check**: load time of demo 15; "sync" time for changing one-mesh text.
+**Check**: load time of demo 15; *sync* in a frame that adds or removes an atlas.
 
 ## Suggested order
 
@@ -181,31 +119,7 @@ The aim is a general engine that is easy to use, not a fast demo: changes that h
 application with no work on its side come first, and demo 26 is one measurement among others.
 All of these need nothing from applications.
 
-1. Item 1, the hierarchy traversal: done. What *sync* waits for since then is
-   measured too: the GPU, when texts change (item 1 of
-   [text-performance-improvements.md](text-performance-improvements.md), with the numbers).
-   Removing that wait gives at most 8 % at Heavy and 1 % at Extreme, because **on Windows the GPU
-   now sets the frame rate** at Extreme from every camera but Crossroads. The engine has GPU
-   times since then (`FrameStats::gpu`, [gpu-timing-plan.md](gpu-timing-plan.md)), and they show
-   **that was wrong**: at Extreme the GPU works 34 ms of a 70 ms frame, the CPU 52 ms, and the
-   CPU's work after *wait* and the GPU's took turns instead of overlapping. The phone wasn't
-   checked for this.
-
-   **The two waits that caused it**, for every application
-   ([measured](../perf/2026-12-22_1247_f184d1d.md)):
-   - each frame waited for the previous one through a reused fence: **done**
-     ([measured](../perf/2026-12-22_1313_48072d3.md)), Heavy +57 % and Extreme +41 % when no text
-     changes, Heavy +24 % in demo 26 as it is;
-   - when a text changes, `device_wait_idle` in *sync* waited for the same frame: **done** (item 1
-     of [text-performance-improvements.md](text-performance-improvements.md),
-     [measured](../perf/2026-12-22_1531_5c76864.md)): Heavy +39 %, Extreme +36 % in demo 26 as it is.
-
-   Both together on the phone ([measured](../perf/2026-12-22_1644_5c76864.md)): about twice the
-   frames at Light, Medium (both now at the display's 60 fps) and Heavy (18 → 40 fps), Extreme
-   10.7 → 13.5. Found there: the display stays at 60 fps in a run though it can do 120, probably
-   because the engine doesn't ask for a rate; not checked.
-2. **Next**: item 2, packing per node. *Pack* is split ([measured](../perf/2026-12-22_1656_5c76864.md)); reusing the last
-   node's result is **done** ([measured](../perf/2026-12-22_1800_6601a6e.md)): *pack* halved, Heavy +16 %, Extreme +32 %.
-3. Items 3 and 4, small and local, each measured before and after with the timing split.
-4. Item 5 once the interleaving is counted: it matters only for scenes with much transparency.
-5. Item 6 is larger and needs its own design; it is about loading, not frames.
+1. The new split of *pack* (item 2), to see whether anything there is still worth doing.
+2. Items 3 and 4, small and local, each measured before and after with the timing split.
+3. Item 5 once the interleaving is counted: it matters only for scenes with much transparency.
+4. Item 6 is larger and needs its own design; it is about loading, not frames.

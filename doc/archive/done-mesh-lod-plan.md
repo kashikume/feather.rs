@@ -1,5 +1,8 @@
 # Levels of detail for meshes: plan
 
+> Archived on 2026-12-31: done. Its check on the phone is in the open Android items
+> ([../todo/android-plan.md](../todo/android-plan.md)).
+
 Goal: **far objects are drawn with fewer triangles**. A mesh is shown from distance 0; an app may
 add simpler meshes, each with the least distance from the camera at which it is used.
 
@@ -99,7 +102,7 @@ What needs care:
   is logged when one doesn't).
 - **Orthographic cameras**: distance doesn't change the size, so always the base mesh.
 - **`draw_items(None)`** has no camera: the base mesh, as today.
-- **Picking** ([picking-plan.md](picking-plan.md), a plan too) and a mirror's glass use the base
+- **Picking** ([done-picking-plan.md](done-picking-plan.md), a plan too) and a mirror's glass use the base
   mesh.
 
 ## Proposal

@@ -9,32 +9,33 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
   rotation through `adb` changed nothing visible).
 - Locking and unlocking the screen (goes through the same `suspended` / `resumed` as
   background and back).
+- **Back** still ends the app: `request_exit` wakes the event loop since 99c28fe.
+- **The display's rate**: a run of demo 26 stays at 60 fps though the display can do 120, probably
+  because the engine doesn't ask for a rate.
+- **The mouse**: steps 4 and 5 of [android-mouse-plan.md](android-mouse-plan.md).
+- **The pinch**: on demo 25's map, starting on a HUD button (no click) and on demo 21's scrollbar (the
+  knob stays) ([done-zoom-plan.md](../archive/done-zoom-plan.md)).
+- **Demo 26**: the menu by a long press; the free camera by drag and pinch; the pictures on the
+  billboards, the vehicles' interiors, the rooms behind the windows and the people, up close.
+- **Demo 28** (mirrors): runs, and the pass's GPU and CPU time.
+- **Demo 29** (picking): by finger, and how long a click takes in a large scene.
+- **Measurements** in demo 26, the builds or switches in turn: levels of detail, reusing the last
+  node's packing (6601a6e), and the GPU's time part by part. Frustum culling and the pipeline cache:
+  *Still to measure* in [engine-performance-improvements.md](engine-performance-improvements.md).
 - Following `doc/android.md`'s *Setup* on a clean user account or a second machine.
 
 ## Ideas
 
-- **Tutorial: a feather app for Windows and Android**, in `doc/tutorial/`: from an empty
-  directory to an app with a scene, a HUD and input, running on both. Its setup chapter is
-  `doc/android.md`'s *Setup* plus the Windows setup (moved from the README's *Requirements* into
-  a `doc/` page of its own, in the same install / configure / check form). Its Android chapter
-  builds on *Making an app run on Android*. The Gradle project may by then become a template
-  (names as Gradle properties) so a new app copies it without editing.
 - **Pre-rotation**: pass `current_transform` as `pre_transform` and rotate the projection in the
   engine, avoiding the compositor's rotation pass (Android's recommended Vulkan practice).
 - **Validation layers in debug APKs**: put `libVkLayer_khronos_validation.so` from the
   Vulkan-ValidationLayers releases into `jniLibs/arm64-v8a`.
 - **`x86_64` for the emulator**: second ABI; the emulator's Vulkan support varies, so a real
   device stays the reference.
-- **Touch beyond one finger**: drag to scroll in featherui (see the featherui plan's *Later*),
-  pinch.
+- **Touch beyond one finger**: drag to scroll in featherui (see the featherui plan's *Later*).
 - **Density-aware HUD scale**: size the HUD from the screen's DPI (`AConfiguration_getDensity`)
   instead of its height, so buttons are finger-sized on small screens.
-- **Release signing**, launcher icon, app name per demo.
-- **Texture handles in the descriptor set cache**: `ShaderPipeline::descriptor_sets` is keyed
-  by `(image view, sampler)` handles. A driver may reuse a destroyed image view's handle for a
-  new one (as happened with buffers, step 10), so a scene that removes an atlas and uploads
-  another could draw with sets pointing at the freed view. Key by atlas ids instead, or drop a
-  pipeline's cached sets when an atlas it used is released.
+- **Release signing** in Gradle, app name per demo.
 - **Stale assets**: `build.rs` copies into `assets/` but never removes, so assets deleted or
   renamed in the sources stay there (19 such files in `target/debug/assets` today) and would
   be packed into the APK. Clear the directory first, or copy to a fresh one.

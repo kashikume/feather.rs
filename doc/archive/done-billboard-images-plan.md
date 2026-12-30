@@ -1,5 +1,8 @@
 # Plan: billboards showing pictures (demo 26)
 
+> Archived on 2026-12-31: done. Its check on the phone is in the open Android items
+> ([../todo/android-plan.md](../todo/android-plan.md)).
+
 Demo 26's billboards (one of the extras, `X`) are panels on poles on the sidewalks whose colour
 changes every frame and which blink: plain colour, nothing on them. They should show pictures
 instead: screenshots of the other demos, as adverts.
@@ -40,7 +43,7 @@ What changed from the proposal:
   one per block side: 100 billboards on Medium, 400 on Heavy, 900 on Extreme.
 - `Extras::update` sets each panel's `emissive` every frame (a hue going round, off 15 % of the
   time): the point is to load the path of **uniforms changing every frame** (plan:
-  `doc/todo/city-benchmark-plan.md`, *Blinking billboards*). That stays.
+  `doc/archive/done-city-benchmark-plan.md`, *Blinking billboards*). That stays.
 
 Neither the C++ feather nor GuitarPrompter has billboards, screenshots or anything to port. The
 engine already has what's needed: atlases with several images, materials with textures; and

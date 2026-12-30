@@ -1,4 +1,4 @@
-//! The `Free` camera: the user flies it through the city (`doc/todo/free-camera-plan.md`).
+//! The `Free` camera: the user flies it through the city (`doc/archive/done-free-camera-plan.md`).
 //!
 //! Held keys move it (`W` `S` forward and back where it looks, `A` `D` sideways, `E` or
 //! `Space` up, `Q` or `Ctrl` down, `Shift` four times as fast); dragging with the left button

@@ -1,5 +1,8 @@
 # Plan: a free camera in demo 26
 
+> Archived on 2026-12-31: done. Its check on the phone is in the open Android items
+> ([../todo/android-plan.md](../todo/android-plan.md)).
+
 **Status: done** (see *Decisions* and *Status* at the end).
 
 The user flies the camera through the city themself, besides the four cameras that move by

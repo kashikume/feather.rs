@@ -1,9 +1,13 @@
 # City benchmark (demo 26): plan
 
+> Archived on 2026-12-31: done, and measured since on Windows and the Galaxy S25: the notes are in
+> [../perf/](../perf/), not in a `doc/performance.md`. What is left to check on the phone is in the
+> open Android items ([../todo/android-plan.md](../todo/android-plan.md)).
+
 Goal: a **standard load for measuring the engine**, built on demo 15's city: adjustable load,
 repeatable runs with a report, switches for engine features, and scene parts that exercise the
-paths listed in [engine-performance-improvements.md](engine-performance-improvements.md) and
-[text-performance-improvements.md](text-performance-improvements.md). Every optimisation on
+paths listed in [engine-performance-improvements.md](../todo/engine-performance-improvements.md) and
+[text-performance-improvements.md](../todo/text-performance-improvements.md). Every optimisation on
 those lists says "Check: … in demo 15"; today each check needs temporary timers and a temporary
 demo (see [../text-performance.md](../text-performance.md), *Setup*).
 
@@ -23,9 +27,9 @@ Steps 1–6 and 8 are done; see the README's *The city benchmark* for how to use
 - **Windows baseline** in `doc/performance.md`: one run so far (below), not yet written up.
 
 Later (2026-12-21): the vehicles' interiors (`I`, on by default, see
-[car-interiors-plan.md](car-interiors-plan.md)). With them on, Medium is no longer demo 15's city
+[done-car-interiors-plan.md](done-car-interiors-plan.md)). With them on, Medium is no longer demo 15's city
 and the numbers below aren't comparable; turn them off to compare. Likewise the buildings' rooms (`W`, on
-by default, see [building-interiors-plan.md](building-interiors-plan.md)).
+by default, see [done-building-interiors-plan.md](done-building-interiors-plan.md)).
 
 What changed from the plan:
 
@@ -163,17 +167,17 @@ report. The check for the pipeline cache (item 3) and fewer allocations and wait
    frame: many nodes with changing uniforms. Uniform packing and descriptor set lookups
    (items 4, 5). Later (2026-12-21) they show pictures, screenshots of other demos,
    and their brightness changes every frame instead of their colour
-   ([billboard-images-plan.md](billboard-images-plan.md)).
+   ([done-billboard-images-plan.md](done-billboard-images-plan.md)).
 
 Later (2026-12-21) the people walk on bones (11 parts and a root each, posed by clips every
 frame), and the extras add people standing and talking, waiting in the shelters, and walkers
-stopping at the shop windows ([walking-people-plan.md](walking-people-plan.md)): a load of its
+stopping at the shop windows ([done-walking-people-plan.md](done-walking-people-plan.md)): a load of its
 own, many more nodes and draws and the engine's animation path; Heavy went from 45 to 24 fps.
 3. **Glass bus shelters**: transparent panels (the city shader gets a `transparency` uniform,
    0 by default, so demo 15 looks the same). Sorting transparent items (item 6).
 4. **Departure boards**: a one-mesh text on every shelter, counting down every second. The GPU
    waits when changing text
-   ([text-performance-improvements.md](text-performance-improvements.md), item 1). The font and
+   ([text-performance-improvements.md](../todo/text-performance-improvements.md), item 1). The font and
    text shader are demo 9's, added to the scene in code.
 5. **Cars coming and going**: a car leaving the end of its lane gets a new node (the old one
    removed) instead of only being moved back. `remove_node`, `ObjDB::remove` (item 9),

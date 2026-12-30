@@ -1,9 +1,12 @@
 # GPU time per pass: plan
 
+> Archived on 2026-12-31: done. Its check on the phone is in the open Android items
+> ([../todo/android-plan.md](../todo/android-plan.md)).
+
 The engine says where a frame's time goes on the CPU (`FrameStats::timings`) but nothing about the
 GPU. After the hierarchy traversal the GPU seemed to set the frame rate at demo 26's Extreme on
 Windows, which step 2 showed to be wrong
-(see *Suggested order* in [engine-performance-improvements.md](engine-performance-improvements.md)),
+(see item 13 of [done-engine-performance-improvements.md](done-engine-performance-improvements.md)),
 and any application may meet the same question: which pass is the time spent in? The aim is an
 answer in `FrameStats`, for every application, with no work on its side.
 

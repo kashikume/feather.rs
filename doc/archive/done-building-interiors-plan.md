@@ -1,9 +1,12 @@
 # Plan: see-through building windows with rooms behind them (demo 26)
 
+> Archived on 2026-12-31: done. Its check on the phone is in the open Android items
+> ([../todo/android-plan.md](../todo/android-plan.md)).
+
 Demo 26 (city benchmark) gets building windows you can see into: behind every pane a room
 (an office, a flat, a shop on the ground floor, ...), different from window to window, some lit,
 some with blinds down. Demo 15 keeps its buildings as they are, as for the car interiors
-([car-interiors-plan.md](car-interiors-plan.md)).
+([done-car-interiors-plan.md](done-car-interiors-plan.md)).
 
 File references are relative to `apps/testapp/src/testapp/` unless they start with `tools/`,
 `crates/` or `apps/`.

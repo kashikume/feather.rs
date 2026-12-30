@@ -1,6 +1,6 @@
 //! Demo 26: the city benchmark. Demo 15's city with a load to choose, engine features to
 //! switch, extra scene parts that load other paths of the engine, and a repeatable run that
-//! measures each camera and writes a report. See `doc/todo/city-benchmark-plan.md`.
+//! measures each camera and writes a report. See `doc/archive/done-city-benchmark-plan.md`.
 //!
 //! Keys: `L` next load level, `S` next shadow setting, `C` culling, `X` extras, `I` the
 //! vehicles' interiors, `W` the rooms behind the buildings' windows, `M` MSAA (from the next

@@ -103,3 +103,11 @@ Per-node textures are still missing.
 - **Multiple textures per material** (`Material::get_textures`, `texture` lines in the material
   file): several sampler slots, each with its own atlas region (`texUmin0`, ...). Rust has one
   texture per material and binds every sampler to its atlas.
+
+### Ordered children (see [done-hierarchy-traversal-plan.md](done-hierarchy-traversal-plan.md))
+
+Removed on 2026-12-31, done on 2026-12-22. `Node::get_children` returns the children as a slice, in the
+order they were added.
+
+- **Ordered children** (`Node::getChildAt`, `getChildrenCount`): children are kept in insertion
+  order and can be accessed by index; in Rust they are a `HashSet`.

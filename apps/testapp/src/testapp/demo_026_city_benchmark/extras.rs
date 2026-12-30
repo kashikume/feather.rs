@@ -1,5 +1,5 @@
 //! The benchmark's extras: scene parts demo 15 doesn't have, each loading a path of the
-//! engine the city alone doesn't (see `doc/todo/city-benchmark-plan.md`, *More scene parts*):
+//! engine the city alone doesn't (see `doc/archive/done-city-benchmark-plan.md`, *More scene parts*):
 //!
 //! - street furniture, benches and bins, as separate static nodes: the cost per node;
 //! - billboards showing pictures (screenshots of other demos, `billboards.png`) that change

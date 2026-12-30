@@ -1,5 +1,8 @@
 # Plan: people in the city walking more naturally (demos 15 and 26)
 
+> Archived on 2026-12-31: done. Its check on the phone is in the open Android items
+> ([../todo/android-plan.md](../todo/android-plan.md)).
+
 The people on the city's sidewalks walk stiffly: straight legs swinging from the hip like
 scissors, arms hanging still, the body bobbing the wrong way, turning on the spot at the corners.
 They should walk like people: knees bending, feet rolling, arms swinging, the body rising and

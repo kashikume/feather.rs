@@ -174,3 +174,8 @@ Each step should leave the app running.
 - [x] Sort draws: opaque by shader, transparent back to front (`scene::sort_for_rendering`);
       transparent nodes get a blending pipeline variant without depth writes (`PipelineKey`)
 - [x] Transparent nodes drawn after opaque ones, back to front
+- [x] More than one texture per material ([done-multiple-textures-plan.md](done-multiple-textures-plan.md))
+- [x] Opaque draws sorted by material and mesh buffer too, and descriptor sets bound only when they
+      change ([done-instancing-plan.md](done-instancing-plan.md))
+- [x] Per-frame data (camera) filled once instead of per node: a uniform block with equal values is
+      packed once a frame and shared by its offset, whatever set it is in (the same plan)

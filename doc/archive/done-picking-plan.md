@@ -1,5 +1,8 @@
 # Plan: finding what was clicked (picking)
 
+> Archived on 2026-12-31: done. Step 7 is in Odk27K, which uses `raycast_where` now. Its check on the
+> phone is in the open Android items ([../todo/android-plan.md](../todo/android-plan.md)).
+
 Goal: **an app gives the engine a point of the window and gets back the node whose mesh is seen
 there**, with the place that was hit. A ray goes from the camera through the pixel, and the
 nearest triangle it meets wins. The same ray can be cast from anywhere, e.g. for what is ahead of

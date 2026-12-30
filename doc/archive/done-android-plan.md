@@ -411,3 +411,27 @@ Every step ends with its part of `doc/android.md` (in brackets below), verified 
     covered features, and item 16 notes that on Vulkan only the surface and swapchain are lost.
     Read `doc/android.md` through from the top as a newcomer would, and follow its *Setup* on
     a clean user account or a second machine if one is available.
+
+## Done since
+
+Moved from the open items on 2026-12-31, as they read there:
+
+- **Tutorial: a feather app for Windows and Android**, in `doc/tutorial/`: from an empty
+  directory to an app with a scene, a HUD and input, running on both. Its setup chapter is
+  `doc/android.md`'s *Setup* plus the Windows setup (moved from the README's *Requirements* into
+  a `doc/` page of its own, in the same install / configure / check form). Its Android chapter
+  builds on *Making an app run on Android*. The Gradle project may by then become a template
+  (names as Gradle properties) so a new app copies it without editing.
+
+  **Done**: [../tutorial/README.md](../tutorial/README.md). The Gradle project is written out there instead of
+  becoming a template.
+- **Texture handles in the descriptor set cache**: `ShaderPipeline::descriptor_sets` is keyed
+  by `(image view, sampler)` handles. A driver may reuse a destroyed image view's handle for a
+  new one (as happened with buffers, step 10), so a scene that removes an atlas and uploads
+  another could draw with sets pointing at the freed view. Key by atlas ids instead, or drop a
+  pipeline's cached sets when an atlas it used is released.
+
+  **Done**: removing an atlas destroys the scene's pipelines with their cached sets, after a wait for
+  the device (`sync_gpu_state` in `app.rs`).
+- **The launcher icon** ([done-app-icon-plan.md](done-app-icon-plan.md)) and **the pinch** ([done-zoom-plan.md](done-zoom-plan.md),
+  not tried on the phone yet).

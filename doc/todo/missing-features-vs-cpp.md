@@ -11,79 +11,77 @@ Features feather.rs already covers are listed in
 
 1. **Rendering priority** (`Node::setRenderingPriority`, optionally passed to children): an
    explicit draw order that wins over the depth sort, for both opaque and transparent nodes.
-2. **Ordered children** (`Node::getChildAt`, `getChildrenCount`): children are kept in insertion
-   order and can be accessed by index; in Rust they are a `HashSet`.
-3. **Reattach a node to another parent** (`Node::reattach`): Rust can only disconnect a node
+2. **Reattach a node to another parent** (`Node::reattach`): Rust can only disconnect a node
    (`Scene::disconnect_node`), not attach it under a new parent.
-4. **Set material on a whole subtree** (`Node::set_material(material, passToChildren)`).
-5. **Per-node textures** (`Node::set_texture`, `get_texture`): a node can override or add texture
+3. **Set material on a whole subtree** (`Node::set_material(material, passToChildren)`).
+4. **Per-node textures** (`Node::set_texture`, `get_texture`): a node can override or add texture
    slots on top of its material's.
-6. **Effective visibility query** (`Node::isEffectivelyVisible`): whether a node is visible
+5. **Effective visibility query** (`Node::isEffectivelyVisible`): whether a node is visible
    taking its ancestors into account.
-7. **Transform convenience API** (`Node::setPos`, `setScale`, `x`/`y`/`z` and
+6. **Transform convenience API** (`Node::setPos`, `setScale`, `x`/`y`/`z` and
    `global_x`/`global_y`/`global_z` properties): set or read position and scale without building
    a whole matrix.
-8. **Shader override per node** (`Node::shader`): a node can use a different shader than its
+7. **Shader override per node** (`Node::shader`): a node can use a different shader than its
    material's.
 
 ## Rendering
 
-9. **Camera sort modes** (`CameraType` in `feather-RenderingState`): sort transparent (and opaque)
+8. **Camera sort modes** (`CameraType` in `feather-RenderingState`): sort transparent (and opaque)
     nodes along X, Y or Z, ascending or descending, for 2D and 3D cameras, as alternatives to
     sorting by camera distance.
-10. **Opaque nodes sorted front to back** (`RenderingBatcher::sortOpaqueNodes`): Rust groups
+9. **Opaque nodes sorted front to back** (`RenderingBatcher::sortOpaqueNodes`): Rust groups
     opaque draws by shader only.
-11. **Configurable clear mode and clear color** (`RenderingState::setClearMode`,
+10. **Configurable clear mode and clear color** (`RenderingState::setClearMode`,
     `setClearColor`): Rust always clears to black and only chooses whether to clear depth between
     scenes.
-12. **Built-in shader generator** (`ShaderProgram::Create(flags)`): GLSL generated at runtime from
+11. **Built-in shader generator** (`ShaderProgram::Create(flags)`): GLSL generated at runtime from
     flags `SpecLight`, `Shadow`, `Transparency`, `Glow`, `SingleColor`, so simple materials need no
     hand-written shaders. Rust needs every shader written and compiled to SPIR-V by the app.
 
 ## Resources and assets
 
-13. **Global resource cache shared between scenes** (`feather-Cache`): atlases, meshes, shaders
+12. **Global resource cache shared between scenes** (`feather-Cache`): atlases, meshes, shaders
     and materials stored once by name and reused by every root/scene, with garbage collection of
     unused entries and `getStats()`. In Rust each `Scene` owns its own resources.
-14. **Material description file** (`feather-Material`, `assets/materials.mdb`): text format with
+13. **Material description file** (`feather-Material`, `assets/materials.mdb`): text format with
     `@material` sections, `shader`, `texture` (atlas / single), `uniform` (float, int, vec3, vec4,
     RGB, RGBA), `font`, `version` and `define` / `%name` macros. Rust has JSON scene files instead;
     loading `.mdb` would let GuitarPrompter's assets be reused unchanged.
-15. **Font atlas attached to a material** (`Material::font_atlas`, `TextBuilder(material)`): build
+14. **Font atlas attached to a material** (`Material::font_atlas`, `TextBuilder(material)`): build
     text directly from a material that names its font.
-16. **Asset enumeration** (`AssetManager::enumerate_files`): list the files of an asset directory.
-17. **Typed loading errors** (`feather-Exceptions.h`: `FileNotFound`, `FileReadError`,
+15. **Asset enumeration** (`AssetManager::enumerate_files`): list the files of an asset directory.
+16. **Typed loading errors** (`feather-Exceptions.h`: `FileNotFound`, `FileReadError`,
     `IncorrectFileFormat`, `UnsupportedFileVersion`, `MaterialNotFound`): callers can tell failure
     kinds apart; Rust returns opaque `anyhow` errors.
 
 ## Images and textures
 
-18. **JPEG loading** (`feather-jpeg`): decode JPEG images into atlases/textures.
-19. **Mutable atlases** (`Atlas::setTexel`, `m_isMutable`, `buildTexBuffer`): change pixels at
+17. **JPEG loading** (`feather-jpeg`): decode JPEG images into atlases/textures.
+18. **Mutable atlases** (`Atlas::setTexel`, `m_isMutable`, `buildTexBuffer`): change pixels at
     runtime and re-upload the texture.
-20. **Texture from a raw buffer** (`Texture::CreateFromBuffer(w, h, format, buffer)`), including
+19. **Texture from a raw buffer** (`Texture::CreateFromBuffer(w, h, format, buffer)`), including
     **RGB (3-byte) pixel format** (`PixelFormat::RGB`); Rust atlases are RGBA only.
-21. **Texture size in pixels** (`Texture::getWidth`, `getHeight`, `getSize`).
+20. **Texture size in pixels** (`Texture::getWidth`, `getHeight`, `getSize`).
 
 ## Meshes
 
-22. **Ribbon mesh builder** (`feather-MeshBuilderRibbon`): a strip built from pairs of points with
+21. **Ribbon mesh builder** (`feather-MeshBuilderRibbon`): a strip built from pairs of points with
     UVs, with normals generated automatically.
-23. **Custom mesh builder** (`feather-MeshBuilderCustom`): add points (position, normal, UV) and
+22. **Custom mesh builder** (`feather-MeshBuilderCustom`): add points (position, normal, UV) and
     faces (polygons, optionally inverted) one by one.
-24. **Mesh merger** (`feather-MeshMerger`): combine two meshes into one.
-25. **Plane builder variants** (`feather-MeshBuilderPlane`): planes in the XZ plane, centered unit
+23. **Mesh merger** (`feather-MeshMerger`): combine two meshes into one.
+24. **Plane builder variants** (`feather-MeshBuilderPlane`): planes in the XZ plane, centered unit
     planes (`unitCXY`, `unitCXZ`), planes with custom UV ranges, and the **9-patch plane**
     (`build9pInXY`) for scalable UI panels.
-26. **Coordinate system preview** (`CreateCoordinateSystemPreview`): a helper that adds X/Y/Z axes
+25. **Coordinate system preview** (`CreateCoordinateSystemPreview`): a helper that adds X/Y/Z axes
     gizmo nodes under a parent, for debugging.
 
 ## Input and application
 
-27. **Thread-safe scene objects** (`ThreadsafeObject`, `FEATHER_THREADSAFE`): optional locking so
+26. **Thread-safe scene objects** (`ThreadsafeObject`, `FEATHER_THREADSAFE`): optional locking so
     the scene can be modified from a thread other than the render thread, and a debug check that
     catches access from the wrong thread.
-28. **Profiler integration** (Tracy `ZoneScoped` in `types.h`).
+27. **Profiler integration** (Tracy `ZoneScoped` in `types.h`).
 
 ## Animation ideas (not in C++ either)
 
@@ -99,7 +97,7 @@ Features feather.rs already covers are listed in
 
 ## UI ideas (not in C++ either)
 
-- **9-patch track and knob** (item 26): rounded knobs and buttons that don't stretch their
+- **9-patch track and knob** (item 25): rounded knobs and buttons that don't stretch their
   corners.
 - **Clipping**: a scissor rectangle per scene or per node, so a scrolled list is cut at the
   view's edges. Today widgets must stay in their rectangle themselves (demo 21's list hides the

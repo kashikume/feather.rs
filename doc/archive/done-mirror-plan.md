@@ -1,5 +1,8 @@
 # Plan: a mirror
 
+> Archived on 2026-12-31: done. Its check on the phone is in the open Android items
+> ([../todo/android-plan.md](../todo/android-plan.md)).
+
 Goal: **a flat, rectangular mirror in a scene**: a node whose glass shows the scene it stands
 in, live, correct from wherever the camera is. First use: a new demo, the walker of demo 18 in
 front of a mirror.
