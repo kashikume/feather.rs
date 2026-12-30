@@ -89,13 +89,20 @@ pub fn compile_shaders(shader_dir: &Path, out_dir: &Path) -> Vec<CompiledShader>
         .collect()
 }
 
-/// The directory of the executable being built, given the build script's `OUT_DIR`
-/// (`<target>/<profile>/build/<package>-<hash>/out`, so three levels up).
+/// The directory of the executable being built (`<target>/<profile>`), given the build script's
+/// `OUT_DIR`. Cargo's layout of it isn't a stable interface; both known ones work:
+/// - `<target>/<profile>/build/<package>/<hash>/out` (newer Cargo, e.g. 1.101),
+/// - `<target>/<profile>/build/<package>-<hash>/out` (older Cargo).
+///
+/// Panics (failing the build) on any other, rather than putting files where nothing reads them.
 pub fn exe_dir(out_dir: &Path) -> PathBuf {
-    out_dir
-        .ancestors()
-        .nth(3)
-        .expect("unexpected OUT_DIR layout")
+    // The new layout first: in it, a package named `build` would look like the old one.
+    [3, 2]
+        .into_iter()
+        .filter_map(|levels| out_dir.ancestors().nth(levels))
+        .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+        .and_then(Path::parent)
+        .unwrap_or_else(|| panic!("unexpected OUT_DIR layout: {}", out_dir.display()))
         .to_path_buf()
 }
 
@@ -355,5 +362,40 @@ fn collect_shaders(dir: &Path, shaders: &mut Vec<PathBuf>) {
         {
             shaders.push(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exe_dir_in_the_new_layout() {
+        for out_dir in [
+            "target/debug/build/testapp/4c01ea2383b73ca1/out",
+            "target/debug/build/build/4c01ea2383b73ca1/out",
+        ] {
+            assert_eq!(exe_dir(Path::new(out_dir)), Path::new("target/debug"));
+        }
+        assert_eq!(
+            assets_dir(Path::new(
+                "target/aarch64-linux-android/release/build/testapp/4c01ea2383b73ca1/out"
+            )),
+            Path::new("target/aarch64-linux-android/release/assets")
+        );
+    }
+
+    #[test]
+    fn exe_dir_in_the_old_layout() {
+        assert_eq!(
+            exe_dir(Path::new("target/debug/build/testapp-0ae0d19b098ae5e6/out")),
+            Path::new("target/debug")
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "unexpected OUT_DIR layout")]
+    fn exe_dir_in_an_unknown_layout() {
+        exe_dir(Path::new("target/debug/elsewhere/testapp/4c01ea2383b73ca1/out"));
     }
 }

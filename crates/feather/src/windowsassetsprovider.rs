@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn create_assets_provider_uses_executable_dir() {
-        // Test executables live in target/<profile>/deps, which has no assets/ directory,
+        // Test executables live in a directory of Cargo's own, which has no assets/ directory,
         // so only check that the provider is created and reports missing files.
         let provider = crate::assetsprovider::create_assets_provider("assets").unwrap();
         assert!(provider.get_asset("does_not_exist.png").is_err());
