@@ -231,6 +231,9 @@ impl Swapchain {
             .old_swapchain(vk::SwapchainKHR::null());
 
         let swapchain = device.create_swapchain_khr(&info, None)?;
+        // After every swapchain, to see Alt+Enter before the driver's DXGI.
+        #[cfg(windows)]
+        super::altenter::hook();
 
         // Images
 

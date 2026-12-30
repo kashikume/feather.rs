@@ -725,6 +725,9 @@ goes away when the app is in the background (`Suspended`) and comes back on `Res
 engine handles that, and the app keeps its scenes. In debug builds, F9 suspends and resumes at
 once, to try this on Windows.
 
+On Windows, **Alt+Enter** makes the window cover its screen, without a frame, and puts it back.
+The app does nothing for it: it gets the new size (`on_resized`), and isn't told of that Enter.
+
 While the window is minimized (Windows) nothing is drawn and `on_update` isn't called: the loop
 sleeps until the next event, so the app uses no processor time.
 

@@ -12,6 +12,8 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
+#[cfg(windows)]
+use winit::window::Fullscreen;
 use winit::window::{Icon, Window, WindowAttributes, WindowId};
 
 use vulkanalia::vk::ExtDebugUtilsExtension;
@@ -57,6 +59,8 @@ const NO_TEXTURES: [Option<Texture>; MAX_MATERIAL_TEXTURES] = [None; MAX_MATERIA
 
 use super::appdata::AppData;
 use super::atlas::{Atlas, ColorSpace};
+#[cfg(windows)]
+use super::altenter;
 use super::androidmouse::{self, AndroidMouse, PointerCall};
 use super::buffers::FrameUniformBuffer;
 use super::colorobjects::create_color_objects;
@@ -1716,6 +1720,9 @@ impl App {
     /// In debug builds, F9 suspends and resumes at once, to exercise on Windows what Android
     /// does when the app goes to the background and back.
     ///
+    /// On Windows, Alt+Enter makes the window cover its screen, and puts it back. The app isn't
+    /// told of that Enter, only of the new size (`on_resized`).
+    ///
     /// While the window is minimized nothing is drawn or updated, and the loop sleeps until the
     /// next event.
     ///
@@ -1742,6 +1749,8 @@ impl App {
         };
         *LOOP_PROXY.lock().unwrap() = Some(event_loop.create_proxy());
         let result = event_loop.run_app(&mut runner);
+        #[cfg(windows)]
+        altenter::unhook();
         *LOOP_PROXY.lock().unwrap() = None;
         result?;
         match runner.error {
@@ -1804,11 +1813,15 @@ impl ApplicationHandler for Runner {
         self.check(result, event_loop);
     }
 
-    /// Something woke the loop (`wake_loop`): `request_exit`, or a mouse on Android. The exit
-    /// has to be asked for here: asked for in `about_to_wait`, winit on Windows would first wait
-    /// for one more event, and while the window is minimized none may come.
+    /// Something woke the loop (`wake_loop`): `request_exit`, a mouse on Android, or Alt+Enter on
+    /// Windows. The exit has to be asked for here: asked for in `about_to_wait`, winit on Windows
+    /// would first wait for one more event, and while the window is minimized none may come.
     fn user_event(&mut self, event_loop: &ActiveEventLoop, _: ()) {
         if !self.exit_if_requested(event_loop) {
+            #[cfg(windows)]
+            if let (true, Some(window)) = (altenter::take_pressed(), &self.window) {
+                toggle_full_screen(window);
+            }
             self.android_mouse_events();
         }
     }
@@ -2054,6 +2067,21 @@ impl Runner {
         }
         Ok(())
     }
+}
+
+/// Makes the window cover the screen it is on, without a frame, or puts it back as it was. The
+/// display's mode is not changed.
+#[cfg(windows)]
+fn toggle_full_screen(window: &Window) {
+    let full_screen = match window.fullscreen() {
+        Some(_) => None,
+        None => Some(Fullscreen::Borderless(None)),
+    };
+    log::info!(
+        "Full screen {}.",
+        if full_screen.is_some() { "on" } else { "off" }
+    );
+    window.set_fullscreen(full_screen);
 }
 
 /// The mouse moved to `(x, y)`: kept in `cursor`, passed to the app.
