@@ -24,7 +24,7 @@ The loader is in [`crates/feather/src/scenefile.rs`](../crates/feather/src/scene
 - **No binary data.** Images, atlas metadata, meshes and shaders are separate files. The scene file holds only
   their asset names, which are read through the `AssetsProvider`. On Windows that means paths
   relative to the `assets/` directory next to the executable, e.g.
-  `"viking_room.png"` or `"textures/wall.png"` (always with `/`).
+  `"viking_room.jpg"` or `"textures/wall.png"` (always with `/`).
 - **Strict.** Unknown fields, duplicate names, unknown names and wrong value types are errors.
   The error message says where the problem is, so a typo never goes unnoticed.
 
@@ -35,7 +35,7 @@ The viking room used by the test app ([`apps/testapp/resources/demo_000_viking_r
 ```json
 {
   "atlases": [
-    { "name": "Room atlas", "bitmap": "viking_room.png" }
+    { "name": "Room atlas", "bitmap": "viking_room.jpg" }
   ],
   "meshes": [
     { "name": "Room", "file": "viking_room.fmesh" }
@@ -115,13 +115,15 @@ An atlas is an image that textures are cut from, with optional metadata naming i
 | Field      | Type   | Required | Description                                 |
 | ---------- | ------ | -------- | ------------------------------------------- |
 | `name`     | string | yes      | Unique among atlases                        |
-| `bitmap`   | string | see below | PNG asset                                  |
+| `bitmap`   | string | see below | PNG or JPEG asset                          |
 | `scene_texture` | object | see below | A texture another scene is drawn into, see [Scene textures](#scene-textures) |
-| `metadata` | string | no       | `.atlas` asset naming rectangles of the PNG |
+| `metadata` | string | no       | `.atlas` asset naming rectangles of the bitmap |
 | `color_space` | string | no    | `"srgb"` (default): colours; `"linear"`: data, e.g. a normal map |
 
-Any PNG color type and bit depth is accepted; the image is converted to 8-bit RGBA. On the GPU
-the atlas becomes one image with mipmaps: an sRGB image by default, so shaders read its colours
+The bitmap is a PNG (any color type and bit depth) or a JPEG (baseline or progressive), told
+apart by its content, not by its extension; the image is converted to 8-bit RGBA. JPEG suits
+photo-like images used whole. Use PNG for images packed into an atlas with `metadata` and for
+normal maps: JPEG has no transparency, and loses detail around sharp edges. On the GPU the atlas becomes one image with mipmaps: an sRGB image by default, so shaders read its colours
 converted to linear values (a stored 128 reads as about 0.22), or with `"color_space": "linear"`
 a plain one, read as stored (128 reads as about 0.5). Normal maps and other images that hold
 numbers, not colours, need `"linear"`.
@@ -584,7 +586,7 @@ Loading fails, and nothing of the scene is kept, when:
 - a name refers to an object that doesn't exist (e.g. `"mesh": "Rom"`), or a material names a
   texture its atlas's metadata doesn't have, or has both `texture` and `textures`, or more
   than four textures;
-- a file is missing or invalid (not a PNG, `.atlas`, OBJ or SPIR-V), or a metadata rectangle is
+- a file is missing or invalid (not a PNG or JPEG, `.atlas`, OBJ or SPIR-V), or a metadata rectangle is
   outside its atlas;
 - a shader uses resources the engine doesn't support, or its matrix or texture edge uniform
   names are wrong, or it has a sampler that is neither in `texture_samplers` nor the

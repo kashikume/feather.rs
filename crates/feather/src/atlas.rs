@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use anyhow::{bail, Context, Result};
 
 use super::assetsprovider::AssetsProvider;
+use super::imagedecoder::decode_rgba;
 use super::object::Object;
 use super::texture::Texture;
 
@@ -18,7 +19,7 @@ pub struct AtlasRegion {
 /// What an atlas's pixel values mean, which decides how shaders read them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ColorSpace {
-    /// Colours encoded in sRGB, as PNG files store them: shaders read them converted to linear
+    /// Colours encoded in sRGB, as PNG and JPEG files store them: shaders read them converted to linear
     /// values (a stored 128 reads as about 0.22). For colour textures.
     #[default]
     Srgb,
@@ -68,11 +69,16 @@ impl Object for Atlas {
 }
 
 impl Atlas {
-    /// Loads an atlas from the PNG asset `bitmap` (e.g. `"textures/wall.png"`) and, when given,
-    /// the metadata asset `metadata` (e.g. `"textures/wall.atlas"`, see `parse_metadata`). Any
-    /// PNG color type and bit depth is converted to 8-bit RGBA. When `name` is `None` or empty,
-    /// the bitmap's file name (e.g. `wall.png`) is used.
-    pub fn new_from_png(
+    /// Loads an atlas from the image asset `bitmap` (e.g. `"textures/wall.jpg"`): a PNG or a
+    /// JPEG, told apart by its content, converted to 8-bit RGBA (see
+    /// `imagedecoder::decode_rgba`). When given, `metadata` is the metadata asset (e.g.
+    /// `"textures/wall.atlas"`, see `parse_metadata`). When `name` is `None` or empty, the
+    /// bitmap's file name (e.g. `wall.jpg`) is used.
+    ///
+    /// JPEG suits photo-like images used whole. Images packed into an atlas should be PNG: JPEG
+    /// has no transparency and smears colours across their borders. So should normal maps, where
+    /// its losses show in the lighting.
+    pub fn new_from_image(
         assets: &dyn AssetsProvider,
         bitmap: &str,
         metadata: Option<&str>,
@@ -85,8 +91,8 @@ impl Atlas {
         };
 
         let bytes = assets.get_asset(bitmap)?;
-        let mut atlas = Self::new_from_png_bytes(&bytes, Some(name), color_space)
-            .with_context(|| format!("Cannot read PNG asset {bitmap}"))?;
+        let mut atlas = Self::new_from_image_bytes(&bytes, Some(name), color_space)
+            .with_context(|| format!("Cannot read image asset {bitmap}"))?;
         if let Some(metadata) = metadata {
             (|| {
                 let bytes = assets.get_asset(metadata)?;
@@ -98,15 +104,41 @@ impl Atlas {
         Ok(atlas)
     }
 
-    /// Decodes an atlas from PNG data in memory. Any PNG color type and bit depth is converted
-    /// to 8-bit RGBA. The atlas has no metadata; see `set_metadata`.
+    /// Decodes an atlas from a PNG or a JPEG in memory, as `new_from_image` does. The atlas has
+    /// no metadata; see `set_metadata`.
+    pub fn new_from_image_bytes(
+        image: &[u8],
+        name: Option<String>,
+        color_space: ColorSpace,
+    ) -> Result<Self> {
+        let image = decode_rgba(image)?;
+        Ok(Self::from_rgba(
+            name,
+            image.width,
+            image.height,
+            image.pixels,
+            color_space,
+        ))
+    }
+
+    /// Deprecated: the old name of `new_from_image`, which it calls.
+    pub fn new_from_png(
+        assets: &dyn AssetsProvider,
+        bitmap: &str,
+        metadata: Option<&str>,
+        name: Option<String>,
+        color_space: ColorSpace,
+    ) -> Result<Self> {
+        Self::new_from_image(assets, bitmap, metadata, name, color_space)
+    }
+
+    /// Deprecated: the old name of `new_from_image_bytes`, which it calls.
     pub fn new_from_png_bytes(
         png: &[u8],
         name: Option<String>,
         color_space: ColorSpace,
     ) -> Result<Self> {
-        let (width, height, pixels) = read_png_rgba(png)?;
-        Ok(Self::from_rgba(name, width, height, pixels, color_space))
+        Self::new_from_image_bytes(png, name, color_space)
     }
 
     /// Creates an atlas from 8-bit RGBA pixels (`width * height * 4` bytes, row by row from
@@ -286,34 +318,6 @@ fn parse_metadata_line(line: &str) -> Result<(&str, AtlasRegion)> {
     ))
 }
 
-/// Decodes a PNG into 8-bit RGBA pixels. Returns `(width, height, pixels)`.
-fn read_png_rgba(png: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
-    let mut decoder = png::Decoder::new(png);
-    // Palette and low bit depths expand to 8 bits, 16-bit channels are cut down to 8.
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info()?;
-
-    let mut buffer = vec![0; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut buffer)?;
-    buffer.truncate(info.buffer_size());
-
-    let pixels = match info.color_type {
-        png::ColorType::Rgba => buffer,
-        png::ColorType::Rgb => buffer
-            .chunks_exact(3)
-            .flat_map(|p| [p[0], p[1], p[2], 255])
-            .collect(),
-        png::ColorType::Grayscale => buffer.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buffer
-            .chunks_exact(2)
-            .flat_map(|p| [p[0], p[0], p[0], p[1]])
-            .collect(),
-        png::ColorType::Indexed => bail!("Indexed PNG was not expanded"),
-    };
-
-    Ok((info.width, info.height, pixels))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,13 +391,13 @@ mod tests {
     }
 
     fn load(asset: &str, name: Option<String>) -> Result<Atlas> {
-        Atlas::new_from_png(&*test_resources(), asset, None, name, ColorSpace::Srgb)
+        Atlas::new_from_image(&*test_resources(), asset, None, name, ColorSpace::Srgb)
     }
 
     // --- loading ---
 
     #[test]
-    fn new_from_png_loads_resource() {
+    fn new_from_image_loads_resource() {
         let atlas = load(TEST_PNG, None).unwrap();
         assert_eq!(atlas.get_width(), 512);
         assert_eq!(atlas.get_height(), 512);
@@ -431,7 +435,7 @@ mod tests {
             &data,
             None,
         );
-        let atlas = Atlas::new_from_png_bytes(&png, None, ColorSpace::Srgb).unwrap();
+        let atlas = Atlas::new_from_image_bytes(&png, None, ColorSpace::Srgb).unwrap();
         assert_eq!((atlas.get_width(), atlas.get_height()), (2, 1));
         assert_eq!(atlas.get_pixels(), &data);
     }
@@ -446,7 +450,7 @@ mod tests {
             &[10, 20, 30, 40, 50, 60],
             None,
         );
-        let atlas = Atlas::new_from_png_bytes(&png, None, ColorSpace::Srgb).unwrap();
+        let atlas = Atlas::new_from_image_bytes(&png, None, ColorSpace::Srgb).unwrap();
         assert_eq!(atlas.get_pixels(), &[10, 20, 30, 255, 40, 50, 60, 255]);
     }
 
@@ -460,7 +464,7 @@ mod tests {
             &[0, 200],
             None,
         );
-        let atlas = Atlas::new_from_png_bytes(&png, None, ColorSpace::Srgb).unwrap();
+        let atlas = Atlas::new_from_image_bytes(&png, None, ColorSpace::Srgb).unwrap();
         assert_eq!(atlas.get_pixels(), &[0, 0, 0, 255, 200, 200, 200, 255]);
     }
 
@@ -474,7 +478,7 @@ mod tests {
             &[100, 50],
             None,
         );
-        let atlas = Atlas::new_from_png_bytes(&png, None, ColorSpace::Srgb).unwrap();
+        let atlas = Atlas::new_from_image_bytes(&png, None, ColorSpace::Srgb).unwrap();
         assert_eq!(atlas.get_pixels(), &[100, 100, 100, 50]);
     }
 
@@ -489,7 +493,7 @@ mod tests {
             &[0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xFF, 0xFF],
             None,
         );
-        let atlas = Atlas::new_from_png_bytes(&png, None, ColorSpace::Srgb).unwrap();
+        let atlas = Atlas::new_from_image_bytes(&png, None, ColorSpace::Srgb).unwrap();
         assert_eq!(atlas.get_pixels(), &[0x12, 0x56, 0x9A, 0xFF]);
     }
 
@@ -504,7 +508,7 @@ mod tests {
             &[1, 0],
             Some(palette),
         );
-        let atlas = Atlas::new_from_png_bytes(&png, None, ColorSpace::Srgb).unwrap();
+        let atlas = Atlas::new_from_image_bytes(&png, None, ColorSpace::Srgb).unwrap();
         assert_eq!(atlas.get_pixels(), &[0, 0, 255, 255, 255, 0, 0, 255]);
     }
 
@@ -514,9 +518,44 @@ mod tests {
     }
 
     #[test]
-    fn non_png_asset_fails() {
+    fn jpeg_is_loaded_whatever_its_name() {
+        let jpeg = include_bytes!("../testdata/jpeg/baseline_420.jpg");
+        let mut assets = MemoryAssetsProvider::default();
+        for asset in ["photo.jpg", "photo.png"] {
+            assets.assets.insert(asset.to_string(), jpeg.to_vec());
+            let atlas =
+                Atlas::new_from_image(&assets, asset, None, None, ColorSpace::Srgb).unwrap();
+            assert_eq!((atlas.get_width(), atlas.get_height()), (50, 34));
+            assert_eq!(atlas.get_name(), Some(asset.to_string()));
+        }
+    }
+
+    #[test]
+    fn damaged_image_error_names_the_asset_and_the_format() {
+        let mut assets = MemoryAssetsProvider::default();
+        assets
+            .assets
+            .insert("photo.jpg".to_string(), b"\xff\xd8\xff\xe0".to_vec());
+        let err = Atlas::new_from_image(&assets, "photo.jpg", None, None, ColorSpace::Srgb)
+            .err()
+            .unwrap();
+        let err = format!("{err:#}");
+        assert!(err.contains("photo.jpg") && err.contains("JPEG"), "{err}");
+    }
+
+    #[test]
+    fn old_names_still_load() {
+        let assets = test_resources();
+        let atlas = Atlas::new_from_png(&*assets, TEST_PNG, None, None, ColorSpace::Srgb).unwrap();
+        let bytes = assets.get_asset(TEST_PNG).unwrap();
+        let from_bytes = Atlas::new_from_png_bytes(&bytes, None, ColorSpace::Srgb).unwrap();
+        assert_eq!(atlas.get_pixels(), from_bytes.get_pixels());
+    }
+
+    #[test]
+    fn non_image_asset_fails() {
         assert!(load("quad.obj", None).is_err());
-        assert!(Atlas::new_from_png_bytes(b"not a png", None, ColorSpace::Srgb).is_err());
+        assert!(Atlas::new_from_image_bytes(b"not an image", None, ColorSpace::Srgb).is_err());
     }
 
     #[test]
@@ -533,7 +572,8 @@ mod tests {
         assets.assets.insert("sub/dir/tiny.png".to_string(), png);
 
         let atlas =
-            Atlas::new_from_png(&assets, "sub/dir/tiny.png", None, None, ColorSpace::Srgb).unwrap();
+            Atlas::new_from_image(&assets, "sub/dir/tiny.png", None, None, ColorSpace::Srgb)
+                .unwrap();
         assert_eq!(atlas.get_name(), Some("tiny.png".to_string()));
     }
 
@@ -544,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn new_from_png_bytes_keeps_name() {
+    fn new_from_image_bytes_keeps_name() {
         let png = write_png(
             1,
             1,
@@ -554,10 +594,10 @@ mod tests {
             None,
         );
         let atlas =
-            Atlas::new_from_png_bytes(&png, Some("tiny".to_string()), ColorSpace::Srgb).unwrap();
+            Atlas::new_from_image_bytes(&png, Some("tiny".to_string()), ColorSpace::Srgb).unwrap();
         assert_eq!(atlas.get_name(), Some("tiny".to_string()));
         assert_eq!(
-            Atlas::new_from_png_bytes(&png, None, ColorSpace::Srgb)
+            Atlas::new_from_image_bytes(&png, None, ColorSpace::Srgb)
                 .unwrap()
                 .get_name(),
             None
@@ -665,7 +705,7 @@ mod tests {
     }
 
     #[test]
-    fn new_from_png_reads_metadata() {
+    fn new_from_image_reads_metadata() {
         let png = write_png(
             4,
             2,
@@ -685,14 +725,16 @@ mod tests {
             .insert("bad.atlas".to_string(), b"one 0 0 5 1".to_vec());
 
         let atlas =
-            Atlas::new_from_png(&assets, "a.png", Some("a.atlas"), None, ColorSpace::Srgb).unwrap();
+            Atlas::new_from_image(&assets, "a.png", Some("a.atlas"), None, ColorSpace::Srgb)
+                .unwrap();
         assert_eq!(atlas.get_texture_names(), ["one", "two"]);
 
-        let err = Atlas::new_from_png(&assets, "a.png", Some("bad.atlas"), None, ColorSpace::Srgb)
-            .err()
-            .unwrap();
+        let err =
+            Atlas::new_from_image(&assets, "a.png", Some("bad.atlas"), None, ColorSpace::Srgb)
+                .err()
+                .unwrap();
         assert!(format!("{err:#}").contains("bad.atlas"), "{err:#}");
-        assert!(Atlas::new_from_png(
+        assert!(Atlas::new_from_image(
             &assets,
             "a.png",
             Some("missing.atlas"),

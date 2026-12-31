@@ -1,12 +1,12 @@
 //! Loading a scene from a JSON file.
 //!
 //! The file lists the scene's atlases, meshes, shaders, materials and cameras, and describes the
-//! node tree starting from the root. Objects refer to each other by name; files (PNG, `.atlas`, OBJ,
-//! SPIR-V) are asset names read through an `AssetsProvider`. Example:
+//! node tree starting from the root. Objects refer to each other by name; files (PNG, JPEG,
+//! `.atlas`, OBJ, SPIR-V) are asset names read through an `AssetsProvider`. Example:
 //!
 //! ```json
 //! {
-//!   "atlases":  [{ "name": "Room", "bitmap": "viking_room.png" },
+//!   "atlases":  [{ "name": "Room", "bitmap": "viking_room.jpg" },
 //!                { "name": "Reflection", "scene_texture": { "width": 768, "height": 1024 } },
 //!                { "name": "Icons", "bitmap": "icons.png", "metadata": "icons.atlas" },
 //!                { "name": "Bumps", "bitmap": "bumps.png", "color_space": "linear" }],
@@ -50,9 +50,9 @@
 //!
 //! - Every list item needs a name, unique within its list (cameras: if they have one). All
 //!   lists are optional.
-//! - An atlas is a PNG `bitmap` with optional `metadata` (a `.atlas` file naming rectangles of
-//!   the bitmap, see `atlas::parse_metadata`) and an optional `color_space`: `"srgb"` (default,
-//!   colours) or `"linear"` (data such as normal maps, see `atlas::ColorSpace`). Instead of a
+//! - An atlas is a `bitmap` (PNG or JPEG) with optional `metadata` (a `.atlas` file naming
+//!   rectangles of the bitmap, see `atlas::parse_metadata`) and an optional `color_space`:
+//!   `"srgb"` (default, colours) or `"linear"` (data such as normal maps, see `atlas::ColorSpace`). Instead of a
 //!   `bitmap`, an atlas can be a `scene_texture` with a `width`, a `height` and an optional
 //!   `msaa` (default `true`): a texture another scene is drawn into (`Atlas::scene_texture`).
 //! - A shader's `texture_samplers` lists the samplers that sample the material's texture
@@ -204,7 +204,7 @@ struct ShadowLightEntry {
 #[serde(deny_unknown_fields)]
 struct AtlasEntry {
     name: String,
-    /// PNG asset. Exactly one of `bitmap` and `scene_texture` must be given.
+    /// PNG or JPEG asset. Exactly one of `bitmap` and `scene_texture` must be given.
     bitmap: Option<String>,
     /// A texture a scene is drawn into (`Atlas::scene_texture`).
     scene_texture: Option<SceneTextureEntry>,
@@ -480,7 +480,7 @@ impl Scene {
         let mut atlases = HashMap::new();
         for entry in &file.atlases {
             let handle = (|| match (&entry.bitmap, &entry.scene_texture) {
-                (Some(bitmap), None) => scene.create_atlas_from_png(
+                (Some(bitmap), None) => scene.create_atlas_from_image(
                     assets,
                     bitmap,
                     entry.metadata.as_deref(),
@@ -981,6 +981,22 @@ mod tests {
             ]
         }
     }"#;
+
+    #[test]
+    fn bitmap_can_be_a_jpeg() {
+        let mut assets = assets();
+        assets.assets.insert(
+            "photo.jpg".to_string(),
+            include_bytes!("../testdata/jpeg/progressive.jpg").to_vec(),
+        );
+        let scene = Scene::from_json(
+            &assets,
+            r#"{ "atlases": [{ "name": "Photo", "bitmap": "photo.jpg" }], "root": {} }"#,
+        )
+        .unwrap();
+        let atlas = scene.atlases.get_by_name("Photo").unwrap();
+        assert_eq!((atlas.get_width(), atlas.get_height()), (50, 34));
+    }
 
     #[test]
     fn loads_every_kind_of_object() {

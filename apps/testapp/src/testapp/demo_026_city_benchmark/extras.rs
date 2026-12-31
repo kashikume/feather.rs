@@ -510,7 +510,7 @@ impl Extras {
 /// Demo 9's regular font and text shader, added to the scene, and a material drawing with
 /// them: the material and the font atlas.
 fn text_material(scene: &mut Scene, assets: &dyn AssetsProvider) -> Result<(usize, usize)> {
-    let font = scene.create_atlas_from_png(
+    let font = scene.create_atlas_from_image(
         assets,
         "demo_009_text_regular_atlas.png",
         Some("demo_009_text_regular_atlas.atlas"),

@@ -111,3 +111,11 @@ order they were added.
 
 - **Ordered children** (`Node::getChildAt`, `getChildrenCount`): children are kept in insertion
   order and can be accessed by index; in Rust they are a `HashSet`.
+
+### JPEG loading (see [done-jpeg-plan.md](done-jpeg-plan.md))
+
+Removed on 2026-12-31. The engine loads a JPEG wherever it loads a PNG (`Atlas::new_from_image`,
+`Scene::create_atlas_from_image`, `"bitmap"` in scene files), and `imagedecoder::decode_rgba`
+decodes one from memory. The atlas creator still packs only PNGs.
+
+- **JPEG loading** (`feather-jpeg`): decode JPEG images into atlases/textures.

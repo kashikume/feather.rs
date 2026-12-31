@@ -13,7 +13,7 @@ use super::images::{
 use super::other::{begin_single_time_commands, end_single_time_commands};
 use super::physicaldevice::DeviceFeatures;
 
-/// Format of a sampled image: 8-bit RGBA, with sRGB-encoded colours (as PNG files store them)
+/// Format of a sampled image: 8-bit RGBA, with sRGB-encoded colours (as image files store them)
 /// or plain values (e.g. a normal map).
 pub fn image_format(color_space: ColorSpace) -> vk::Format {
     match color_space {

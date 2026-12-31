@@ -5,7 +5,7 @@
       "bitmap": "demo_011_overlay_atlas.png",
       "metadata": "demo_011_overlay_atlas.atlas"
     },
-    { "name": "Room texture", "bitmap": "viking_room.png" }
+    { "name": "Room texture", "bitmap": "viking_room.jpg" }
   ],
   "meshes": [
     { "name": "Square", "plane": { "x": [0, 1], "y": [-1, 0] } }

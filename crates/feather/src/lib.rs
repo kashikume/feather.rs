@@ -26,6 +26,7 @@ pub mod framebuffers;
 pub mod gpuimage;
 pub mod gpumeshbuffer;
 pub mod gputimer;
+pub mod imagedecoder;
 pub mod images;
 pub mod instance;
 pub mod lod;

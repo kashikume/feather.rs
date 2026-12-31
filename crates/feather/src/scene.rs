@@ -717,10 +717,23 @@ impl Scene {
         self.atlases.add(atlas)
     }
 
-    /// Loads an atlas from the PNG asset `bitmap` and, when given, its metadata asset
-    /// `metadata` (a `.atlas` file), and adds it to the scene. When `name` is `None` or empty,
-    /// the bitmap's file name is used. `color_space` says what the pixels mean (sRGB colours,
-    /// or linear data such as a normal map). See `Atlas::new_from_png`.
+    /// Loads an atlas from the image asset `bitmap` (a PNG or a JPEG) and, when given, its
+    /// metadata asset `metadata` (a `.atlas` file), and adds it to the scene. When `name` is
+    /// `None` or empty, the bitmap's file name is used. `color_space` says what the pixels mean
+    /// (sRGB colours, or linear data such as a normal map). See `Atlas::new_from_image`.
+    pub fn create_atlas_from_image(
+        &mut self,
+        assets: &dyn AssetsProvider,
+        bitmap: &str,
+        metadata: Option<&str>,
+        name: Option<String>,
+        color_space: ColorSpace,
+    ) -> Result<usize> {
+        let atlas = Atlas::new_from_image(assets, bitmap, metadata, name, color_space)?;
+        Ok(self.add_atlas(atlas))
+    }
+
+    /// Deprecated: the old name of `create_atlas_from_image`, which it calls.
     pub fn create_atlas_from_png(
         &mut self,
         assets: &dyn AssetsProvider,
@@ -729,8 +742,7 @@ impl Scene {
         name: Option<String>,
         color_space: ColorSpace,
     ) -> Result<usize> {
-        let atlas = Atlas::new_from_png(assets, bitmap, metadata, name, color_space)?;
-        Ok(self.add_atlas(atlas))
+        self.create_atlas_from_image(assets, bitmap, metadata, name, color_space)
     }
 
     pub fn get_atlas(&self, handle: usize) -> Option<&Atlas> {
@@ -1730,10 +1742,10 @@ mod tests {
     }
 
     #[test]
-    fn create_atlas_from_png_adds_atlas() {
+    fn create_atlas_from_image_adds_atlas() {
         let mut scene = Scene::new();
         let atlas = scene
-            .create_atlas_from_png(&*test_resources(), TEST_PNG, None, None, ColorSpace::Srgb)
+            .create_atlas_from_image(&*test_resources(), TEST_PNG, None, None, ColorSpace::Srgb)
             .unwrap();
 
         let atlas_obj = scene.get_atlas(atlas).unwrap();
@@ -1747,10 +1759,10 @@ mod tests {
     }
 
     #[test]
-    fn create_atlas_from_png_with_name() {
+    fn create_atlas_from_image_with_name() {
         let mut scene = Scene::new();
         let atlas = scene
-            .create_atlas_from_png(
+            .create_atlas_from_image(
                 &*test_resources(),
                 TEST_PNG,
                 None,
@@ -1769,10 +1781,10 @@ mod tests {
     }
 
     #[test]
-    fn create_atlas_from_png_with_missing_file_fails() {
+    fn create_atlas_from_image_with_missing_file_fails() {
         let mut scene = Scene::new();
         assert!(scene
-            .create_atlas_from_png(
+            .create_atlas_from_image(
                 &*test_resources(),
                 "does_not_exist.png",
                 None,

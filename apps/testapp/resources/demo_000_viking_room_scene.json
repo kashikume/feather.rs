@@ -1,6 +1,6 @@
 {
   "atlases": [
-    { "name": "Room atlas", "bitmap": "viking_room.png" }
+    { "name": "Room atlas", "bitmap": "viking_room.jpg" }
   ],
   "meshes": [
     { "name": "Room", "file": "viking_room.fmesh" }

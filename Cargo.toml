@@ -38,6 +38,8 @@ winit = { version = "0.30", features = ["android-game-activity"] }
 spirq = "1.3.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+zune-core = "0.5.6"
+zune-jpeg = "0.5.19"
 
 # The mesh converter runs in build scripts on 30 MB of OBJ: optimized, it takes a fraction of a
 # second instead of seconds, even in debug builds.
@@ -46,6 +48,11 @@ opt-level = 3
 [profile.dev.package.feather-fmesh]
 opt-level = 3
 [profile.dev.package.miniz_oxide]
+opt-level = 3
+# Decoding JPEG images: millions of pixels, also in debug builds.
+[profile.dev.package.zune-core]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
 opt-level = 3
 # Mixing has to keep up with the speakers and decoding goes through millions of samples, also in
 # debug builds.

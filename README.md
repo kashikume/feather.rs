@@ -21,8 +21,8 @@ What works today:
   every number kept exactly; about ten times faster to load than the OBJ and a tenth or less of
   its size, see [doc/fmesh-format.md](doc/fmesh-format.md)), Wavefront `.obj` loading (via
   `tobj`), procedural cuboids, subdivided planes and balls (UV spheres)
-- Atlases loaded from PNG (any color type, converted to 8-bit RGBA) with optional `.atlas`
-  metadata naming their textures, or made from pixels generated in code (`Atlas::from_rgba`);
+- Atlases loaded from PNG (any color type, converted to 8-bit RGBA) or JPEG, with optional
+  `.atlas` metadata naming their textures, or made from pixels generated in code (`Atlas::from_rgba`);
   sRGB colours or linear data (e.g. normal maps); textures are plain values taken from an atlas
 - Shaders (SPIR-V) and materials (a shader, up to four textures and uniform values); each shader's uniform
   blocks, push constants and samplers are read from its SPIR-V, and each shader gets its own
@@ -175,7 +175,7 @@ Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
 are shared: they are named after what they show, not after a demo, so any demo can use them:
 meshes `apps/testapp/resources/<name>.obj` (e.g. `viking_room.obj`, `walker_thigh.obj`,
-`city_bus.obj`), images used whole as atlases `resources/<name>.png` (e.g. `earth.png`), and the
+`city_bus.obj`), images used whole as atlases `resources/<name>.png` or `.jpg` (e.g. `earth.png`), and the
 images packed into atlases `atlases/images/<subject>/<name>.png`. Demos are listed in `DEMOS` in
 `apps/testapp/src/testapp/testapp.rs`.
 
@@ -441,8 +441,8 @@ let assets = create_assets_provider("assets")?;
 let bytes = assets.get_asset("demo_000_viking_room_shader.vert.spv")?;
 let mesh = MeshBuilderFmeshFile::new(&*assets, "viking_room.fmesh")?
     .build(&mut scene, Some("Room".to_string()))?;
-let atlas = scene.create_atlas_from_png(&*assets, "viking_room.png", None, None, ColorSpace::Srgb)?;
-let plates = scene.create_atlas_from_png(
+let atlas = scene.create_atlas_from_image(&*assets, "viking_room.jpg", None, None, ColorSpace::Srgb)?;
+let plates = scene.create_atlas_from_image(
     &*assets,
     "demo_002_atlas_atlas.png",
     Some("demo_002_atlas_atlas.atlas"),
@@ -451,10 +451,18 @@ let plates = scene.create_atlas_from_png(
 )?;
 ```
 
-Every atlas says what its pixels are (`ColorSpace`): `Srgb` for colours, as PNG files store
+Every atlas says what its pixels are (`ColorSpace`): `Srgb` for colours, as image files store
 them, or `Linear` for data such as normal maps, which shaders must read as stored.
+
+An image is a PNG or a JPEG, told apart by its content, not by its name. JPEG suits photo-like
+images used whole: the viking room's texture is a fifth of its PNG. Images packed into an atlas
+are PNG (the atlas creator reads nothing else), and normal maps should be: JPEG has no
+transparency, smears colours across the borders of packed images, and its losses show in the
+lighting. A JPEG's orientation and colour profile are ignored. `imagedecoder::decode_rgba` gives
+the pixels of an image in memory, for an app that wants to change them first.
+
 `MeshBuilderObjFile` reads an OBJ the same way. Atlases and meshes can also be built from bytes
-already in memory (`Atlas::new_from_png_bytes`, `MeshBuilderFmeshFile::from_bytes`,
+already in memory (`Atlas::new_from_image_bytes`, `MeshBuilderFmeshFile::from_bytes`,
 `MeshBuilderObjFile::from_bytes`).
 
 ## Storage
@@ -569,7 +577,8 @@ crates/
     node.rs          scene graph node (mesh, material, uniforms)
     mesh*.rs         meshes and mesh builders (.fmesh file, .obj file, cuboid, plane, sphere)
     atlas.rs, texture.rs
-                     images loaded from PNG with their .atlas metadata, and textures cut from them
+                     images with their .atlas metadata, and textures cut from them
+    imagedecoder.rs  PNG and JPEG files decoded into pixels
     text.rs          text laid out with a font atlas into meshes, and nodes showing it
     gpuimage.rs      atlases uploaded to the GPU, and the texture sampler
     shader.rs, material.rs
@@ -721,7 +730,7 @@ let room_node = scene.find_node("Room").unwrap();
 ```
 
 Scenes can also be built in code, with `create_root_node`, `create_node`, `MeshBuilderCuboid`,
-`MeshBuilderPlane`, `MeshBuilderSphere`, `MeshBuilderFmeshFile`, `MeshBuilderObjFile`, `create_shader`, `create_atlas_from_png`,
+`MeshBuilderPlane`, `MeshBuilderSphere`, `MeshBuilderFmeshFile`, `MeshBuilderObjFile`, `create_shader`, `create_atlas_from_image`,
 `create_material`, `material_set_texture`, `material_set_texture_at` and the other `Scene` methods. Demos 2 and 3
 (`demo_002_atlas.rs`, `demo_003_waving_atlas.rs`) load their atlas, mesh and shader from a scene
 file and create a material and a node for every texture of the atlas in code.
@@ -1287,7 +1296,7 @@ so the scene file holds no binary data. The viking room:
 
 ```json
 {
-  "atlases":  [{ "name": "Room atlas", "bitmap": "viking_room.png" }],
+  "atlases":  [{ "name": "Room atlas", "bitmap": "viking_room.jpg" }],
   "meshes":   [{ "name": "Room", "file": "viking_room.obj" }],
   "shaders":  [{
     "name": "Basic",
@@ -1305,7 +1314,7 @@ so the scene file holds no binary data. The viking room:
 
 | Item | Fields |
 | ---- | ------ |
-| atlas | `name`, `bitmap` (PNG), optional `metadata` (`.atlas`), optional `color_space` (`"srgb"`, the default, or `"linear"`) |
+| atlas | `name`, `bitmap` (PNG or JPEG), optional `metadata` (`.atlas`), optional `color_space` (`"srgb"`, the default, or `"linear"`) |
 | mesh | `name`, and one of `file` (OBJ), `cuboid` (optional `x`, `y`, `z` as `[min, max]`; `{}` is a 1×1×1 cube), `plane` (optional `x`, `y` as `[min, max]` and `segments` `[columns, rows]`) or `sphere` (optional `radius`, `segments`, `rings`; `{}` is a ball of diameter 1) |
 | shader | `name`, `vertex`, `fragment` (SPIR-V), optional `model_uniform`, `view_uniform`, `projection_uniform`, `texture_samplers` (required when the shader samples textures: sampler names in slot order, or `{ "sampler", "umin", "umax", "vmin", "vmax" }` objects) |
 | material | `name`, `shader`, optional `texture` (`{ "atlas": ..., "name": ... }`; without `name` the whole atlas) or `textures` (up to four, slot by slot, `null` for an empty slot), optional `uniforms` |

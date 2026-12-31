@@ -27,9 +27,9 @@ static LOOP_PROXY: Mutex<Option<EventLoopProxy<()>>> = Mutex::new(None);
 
 /// A window icon (`WindowAttributes::with_window_icon`) from PNG data, e.g. built into the
 /// program with `include_bytes!`. Any PNG colour type and bit depth is accepted (see
-/// `Atlas::new_from_png_bytes`).
+/// `imagedecoder::decode_rgba`).
 pub fn window_icon_from_png(png: &[u8]) -> Result<Icon> {
-    let image = Atlas::new_from_png_bytes(png, None, ColorSpace::Srgb)?;
+    let image = Atlas::new_from_image_bytes(png, None, ColorSpace::Srgb)?;
     let (width, height) = (image.get_width(), image.get_height());
     Ok(Icon::from_rgba(image.get_pixels().to_vec(), width, height)?)
 }
