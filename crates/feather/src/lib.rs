@@ -23,6 +23,7 @@ pub mod easing;
 pub mod fasthash;
 pub mod featherapp;
 pub mod framebuffers;
+pub mod frameclock;
 pub mod gpuimage;
 pub mod gpumeshbuffer;
 pub mod gputimer;

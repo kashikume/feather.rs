@@ -12,6 +12,8 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
 - **Back** still ends the app: `request_exit` wakes the event loop since 99c28fe.
 - **The display's rate**: a run of demo 26 stays at 60 fps though the display can do 120, probably
   because the engine doesn't ask for a rate.
+- **Frame pacing**: the engine waits for the display before `on_update` now, not after it (`FIFO` as
+  before): that the time between updates is steady, and background and back, and rotating.
 - **The mouse**: steps 4 and 5 of [android-mouse-plan.md](android-mouse-plan.md).
 - **The pinch**: on demo 25's map, starting on a HUD button (no click) and on demo 21's scrollbar (the
   knob stays) ([done-zoom-plan.md](../archive/done-zoom-plan.md)).

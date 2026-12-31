@@ -214,7 +214,8 @@ forward and back. It flies through buildings, but stays between 1.6 m and 300 m 
 100 m of the city's edge. Runs don't use it. Plan:
 [doc/archive/done-free-camera-plan.md](doc/archive/done-free-camera-plan.md). A run creates the demo again,
 so that every run starts from the same state, then advances the demo's clock 1/60 s per frame
-whatever the wall clock does (so every run draws the same frames): 2 s of warm-up, then 10 s on
+whatever the wall clock does (so every run draws the same frames), on Windows with the frame rate
+not capped at the display's (`FramePacing::Uncapped`; the rest of the time it is): 2 s of warm-up, then 10 s on
 each camera. For each camera it measures the frame time (mean, p50, p95, p99, worst), the frame
 rate, the engine's collect time, the demo's own update time, the draws, culled nodes and
 shadow draws, their triangles (`triangles`, `shadow_triangles`), what the command buffers bound, and the split of the frame's CPU time
@@ -651,6 +652,7 @@ drawn through its active camera:
 pub trait FeatherApp {
     fn on_create(&mut self) -> Result<()>;
     fn on_render(&mut self) -> Result<()>;
+    /// Before every frame: `time` is in seconds since the start (see "Frame pacing" below).
     fn on_update(&mut self, time: f32) -> Result<()>;
     fn on_destroy(&mut self);
 
@@ -691,8 +693,33 @@ pub trait FeatherApp {
     /// Optional: whether nodes of instanced shaders are drawn together, as instances of one
     /// draw call (on by default; read every frame).
     fn instancing(&self) -> bool { true }
+
+    /// Optional: one frame per display refresh (the default), or as many as the GPU can.
+    fn frame_pacing(&self) -> FramePacing { FramePacing::Display }
 }
 ```
+
+### Frame pacing
+
+By default (`FramePacing::Display`) the engine draws one frame per refresh of the display the
+window is on. For every frame it first waits until it can draw, and only then calls `on_update`, so
+the calls come one refresh apart. Not all of them: a driver may hold a frame up for a moment (the
+Adreno X1-85's does, by 20 to 40 ms, up to twice a second at 60 Hz) and let the next follow at once.
+The display still shows both in turn, so the `time` passed to `on_update` leaves that out: it goes on
+as evenly as the display (`frameclock.rs`), and stays close to the real time. Move things by `time`:
+at a constant speed they look smooth, as long as a frame takes less than a refresh. A clock read in
+`on_update`, and so `Voice::position`, still has those jerks.
+
+The picture is seen a little after its `on_update`: the frame waits for its turn on the display. On
+Windows that is about two or three refreshes (33 to 50 ms at 60 Hz, worked out from the three
+images the engine draws in turn, not measured), a refresh or two more than uncapped. Something that
+follows a sound therefore trails what is heard by that much; to line them up, draw where the sound
+will be then: `voice.position()` plus that time (times the speed it is played at).
+
+`FramePacing::Uncapped` draws as many frames as the GPU can, for benchmarks: demo 26 asks for it
+during its runs on Windows. The updates then come unevenly, and what moves judders. The driver may
+still have a limit: the Adreno X1-85's stops at two frames per refresh. `frame_pacing` is read
+every frame, so an app can change it at any time.
 
 ### Zoom
 

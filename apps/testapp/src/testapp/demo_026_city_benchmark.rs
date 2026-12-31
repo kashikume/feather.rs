@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
-use feather::featherapp::{FrameStats, Zoom, ZoomPhase};
+use feather::featherapp::{FramePacing, FrameStats, Zoom, ZoomPhase};
 use feather::scene::Scene;
 
 use super::demo_015_city::{CityAssetsDemo, CityOptions, View, PITCH, SHADOW_MAP_SIZE};
@@ -746,6 +746,16 @@ impl Demo for CityBenchmarkDemo {
 
     fn instancing(&self) -> bool {
         self.instancing
+    }
+
+    /// A run on Windows measures what frames cost, not the display's refresh rate. On a phone
+    /// it would mostly measure how hot the phone gets.
+    fn frame_pacing(&self) -> FramePacing {
+        if self.run.is_some() && !cfg!(target_os = "android") {
+            FramePacing::Uncapped
+        } else {
+            FramePacing::Display
+        }
     }
 
     fn on_frame_stats(&mut self, stats: &FrameStats) {

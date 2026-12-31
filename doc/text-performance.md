@@ -26,7 +26,8 @@ coloured one by one (demo 9's wave: about 40 nodes, roughly 0.3 ms per frame).
 - Release build (`cargo build --release`) of the test app, at commit `a0b0168` plus the then
   uncommitted text work.
 - Snapdragon X Elite (X1E78100) with an Adreno X1-85 GPU, Windows 11; 1024×768 window, MSAA.
-  The swapchain uses MAILBOX, so frames are not capped by vsync.
+  The swapchain used MAILBOX then, so frames were not capped by vsync (now an app has to ask for
+  that: `FramePacing::Uncapped`).
 - A temporary demo (not in the repository) with demo 9's scene, shader and regular font:
   40 lines × 50 characters, 2,000 glyphs, filling the window. "Changing" runs replace every
   line's text every frame with a string of the same length (all characters change).

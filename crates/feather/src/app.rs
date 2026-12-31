@@ -68,9 +68,10 @@ use super::commandbuffers::{create_command_buffers, record_command_buffer, GpuDr
 use super::commandpool::create_command_pool;
 use super::dephobjects::{create_depth_objects, get_depth_format};
 use super::featherapp::{
-    FeatherApp, FrameStats, FrameTimings, PointerKind, SceneStats, PIXELS_PER_WHEEL_LINE,
+    FeatherApp, FramePacing, FrameStats, FrameTimings, PointerKind, SceneStats, PIXELS_PER_WHEEL_LINE,
 };
 use super::framebuffers::create_framebuffers;
+use super::frameclock::FrameClock;
 use super::gpuimage::{create_texture_sampler, GpuImage, UploadContext};
 use super::gpumeshbuffer::GpuMeshBuffer;
 use super::gputimer::GpuTimer;
@@ -253,6 +254,8 @@ pub struct App {
     /// nothing until it can (`recreate_swapchain`).
     swapchain_outdated: bool,
     start: Instant,
+    /// Gives the frames their times (`FeatherApp::on_update`).
+    clock: FrameClock,
     /// The queue families the device was created with, for the surface it was created for.
     queue_families: QueueFamilyIndices,
     /// Whether the window's surface is gone (`suspend`): nothing is drawn until `resume`.
@@ -393,6 +396,7 @@ impl App {
             resized: false,
             swapchain_outdated: false,
             start: Instant::now(),
+            clock: FrameClock::default(),
             queue_families,
             suspended: false,
             stats_logged: Instant::now(),
@@ -506,15 +510,15 @@ impl App {
             let t = &stats.timings;
             let ms = |s: f32| s * 1000.0;
             log::debug!(
-                "Frame: {} scenes collected in {:.2} ms; update {:.2}, prepare {:.2}, sync {:.2}, \
-                 wait {:.2}, draw items {:.2}, sort {:.2}, pack {:.2}, upload {:.2}, record {:.2}, \
+                "Frame: {} scenes collected in {:.2} ms; wait {:.2}, update {:.2}, prepare {:.2}, \
+                 sync {:.2}, draw items {:.2}, sort {:.2}, pack {:.2}, upload {:.2}, record {:.2}, \
                  present {:.2} ms",
                 stats.scenes.len(),
                 ms(stats.collect_time),
+                ms(t.wait),
                 ms(t.update),
                 ms(t.prepare),
                 ms(t.sync),
-                ms(t.wait),
                 ms(t.draw_items),
                 ms(t.sort),
                 ms(t.pack),
@@ -1449,33 +1453,21 @@ impl App {
     }
 
     /// Renders a frame for our Vulkan app.
+    ///
+    /// First come the waits: for the GPU to be done with an earlier frame and for a swapchain
+    /// image. Only then is the app asked what to show (`make_frame`). With
+    /// `FramePacing::Display` frames so follow the display's rhythm, whether the driver waits for
+    /// it here or in presenting the frame before (as the Adreno X1-85's does), and `FrameClock`
+    /// gives them times as even. When there is no image to draw to, the app isn't updated.
     pub unsafe fn render(&mut self, window: &Window) -> Result<()> {
-        if self.swapchain_outdated {
+        // The present mode belongs to the swapchain: another pacing needs a new one.
+        if self.swapchain_outdated || self.data.app.frame_pacing() != self.data.swapchain.pacing {
             self.recreate_swapchain(window)?;
             if self.swapchain_outdated {
                 return Ok(());
             }
         }
-        let mut timings = FrameTimings {
-            present: self.last_present,
-            ..FrameTimings::default()
-        };
-        let mut started = Instant::now();
-        // Time since `started`, which restarts.
-        let mut lap = || {
-            let now = Instant::now();
-            let seconds = (now - started).as_secs_f32();
-            started = now;
-            seconds
-        };
-        let time = self.start.elapsed().as_secs_f32();
-        self.data.app.on_update(time)?;
-        timings.update = lap();
-        self.prepare_scenes(time)?;
-        timings.prepare = lap();
-        self.sync_gpu_state()?;
-        self.data.app.on_render()?;
-        timings.sync = lap();
+        let started = Instant::now();
         let slot = frame_slot(self.frame);
         let in_flight_fence = self.data.in_flight_fences[slot];
 
@@ -1504,40 +1496,11 @@ impl App {
         }
 
         self.data.image_frames[image_index] = Some(self.frame);
-        timings.wait = lap();
 
-        // The last frame drawn to this image is done (its fence, above).
-        let gpu = match &self.data.gpu_timer {
-            Some(timer) => timer.read(&self.device, image_index)?,
-            None => None,
-        };
-        let mut stats = FrameStats {
-            timings,
-            gpu,
-            ..FrameStats::default()
-        };
-        let mut frame = self.collect_draws(&mut stats)?;
-        stats.collect_time = lap();
-        stats.timings.pack =
-            (stats.collect_time - stats.timings.draw_items - stats.timings.sort).max(0.0);
-        self.upload_uniforms(
-            image_index,
-            &frame.arena,
-            &mut frame.draws,
-            &mut frame.shadow_passes,
-        )?;
-        stats.timings.upload = lap();
-        stats.binds = record_command_buffer(
-            &self.device,
-            &self.data,
-            image_index,
-            &frame.shadow_passes,
-            &frame.texture_passes,
-            &frame.draws,
-            frame.window_draws.clone(),
-        )?;
-        stats.timings.record = lap();
-        self.report_frame_stats(&stats);
+        if let Err(e) = self.make_frame(image_index, started) {
+            self.give_up_image(slot);
+            return Err(e);
+        }
         let present_started = Instant::now();
 
         let wait_semaphores = &[self.data.image_available_semaphores[slot]];
@@ -1584,6 +1547,89 @@ impl App {
         self.frame += 1;
 
         Ok(())
+    }
+
+    /// Updates the app and records the frame it shows, into swapchain image `image_index`,
+    /// which no other frame uses any more. The waits for it began at `started`.
+    unsafe fn make_frame(&mut self, image_index: usize, mut started: Instant) -> Result<()> {
+        // Time since `started`, which restarts.
+        let mut lap = || {
+            let now = Instant::now();
+            let seconds = (now - started).as_secs_f32();
+            started = now;
+            seconds
+        };
+        let mut timings = FrameTimings {
+            wait: lap(),
+            present: self.last_present,
+            ..FrameTimings::default()
+        };
+        let now = self.start.elapsed().as_secs_f64();
+        let time = match self.data.swapchain.pacing {
+            FramePacing::Display => self.clock.tick(now),
+            FramePacing::Uncapped => self.clock.real_time(now),
+        } as f32;
+        self.data.app.on_update(time)?;
+        timings.update = lap();
+        self.prepare_scenes(time)?;
+        timings.prepare = lap();
+        self.sync_gpu_state()?;
+        self.data.app.on_render()?;
+        timings.sync = lap();
+
+        // The last frame drawn to this image is done (`render` waited for its fence).
+        let gpu = match &self.data.gpu_timer {
+            Some(timer) => timer.read(&self.device, image_index)?,
+            None => None,
+        };
+        let mut stats = FrameStats {
+            timings,
+            gpu,
+            ..FrameStats::default()
+        };
+        let mut frame = self.collect_draws(&mut stats)?;
+        stats.collect_time = lap();
+        stats.timings.pack =
+            (stats.collect_time - stats.timings.draw_items - stats.timings.sort).max(0.0);
+        self.upload_uniforms(
+            image_index,
+            &frame.arena,
+            &mut frame.draws,
+            &mut frame.shadow_passes,
+        )?;
+        stats.timings.upload = lap();
+        stats.binds = record_command_buffer(
+            &self.device,
+            &self.data,
+            image_index,
+            &frame.shadow_passes,
+            &frame.texture_passes,
+            &frame.draws,
+            frame.window_draws.clone(),
+        )?;
+        stats.timings.record = lap();
+        self.report_frame_stats(&stats);
+        Ok(())
+    }
+
+    /// Leaves the acquired swapchain image undrawn, after an error making the frame of `slot`.
+    /// Acquiring it signals the slot's semaphore: an empty submission waits for that, so that
+    /// the semaphore can be used again, or destroyed once the GPU is idle. The image can only be
+    /// given back with its swapchain: the next frame, if there is one, makes a new one. The
+    /// slot's fence stays signalled.
+    unsafe fn give_up_image(&mut self, slot: usize) {
+        self.swapchain_outdated = true;
+        let semaphores = &[self.data.image_available_semaphores[slot]];
+        let stages = &[vk::PipelineStageFlags::TOP_OF_PIPE];
+        let submit_info = vk::SubmitInfo::builder()
+            .wait_semaphores(semaphores)
+            .wait_dst_stage_mask(stages);
+        if let Err(e) =
+            self.device
+                .queue_submit(self.data.graphics_queue, &[submit_info], vk::Fence::null())
+        {
+            log::error!("Giving up a swapchain image failed: {e}");
+        }
     }
 
     /// Recreates the swapchain for our Vulkan app. While the surface has no area, there can't be

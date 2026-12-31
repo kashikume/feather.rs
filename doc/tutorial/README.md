@@ -451,7 +451,8 @@ impl FeatherApp for FeatherDemo {
   engine's README, *Storage*.)
 - **`Scene::load`** reads the scene file, and **`find_node`** gives the handle of a node by
   name. Nodes, meshes and the rest are kept in the scene and referred to by handles (`usize`).
-- **`on_update`** is called before every frame with the time since the start. Here it sets the
+- **`on_update`** is called before every frame, once per display refresh, with the time since the
+  start in seconds. Here it sets the
   `Feather` node's transform: a turn around Z (40° a second), tilted back and forth around Y by
   up to 15°. The vane and the shaft, its children, follow.
 - **`get_num_scenes_to_render`** and **`get_scene_to_render`**: the scenes drawn, in order, each

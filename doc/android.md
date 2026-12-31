@@ -572,7 +572,7 @@ chose (`feather::swapchain`). On this Windows machine:
 ```
 Surface: current extent 1280x960, image extent 1x1 to 16384x16384, window 1280x960, current transform IDENTITY, supported transforms IDENTITY, composite alpha OPAQUE, 2 to 8 images
 Surface formats: [(R8G8B8A8_UNORM, SRGB_NONLINEAR), (R8G8B8A8_SRGB, SRGB_NONLINEAR), (B8G8R8A8_UNORM, SRGB_NONLINEAR), (B8G8R8A8_SRGB, SRGB_NONLINEAR), (R16G16B16A16_SFLOAT, SRGB_NONLINEAR)]; present modes: [IMMEDIATE, MAILBOX, FIFO, FIFO_RELAXED]
-Swapchain: B8G8R8A8_SRGB SRGB_NONLINEAR, 1280x960, MAILBOX, transform IDENTITY, composite alpha OPAQUE
+Swapchain: B8G8R8A8_SRGB SRGB_NONLINEAR, 1280x960, FIFO, transform IDENTITY, composite alpha OPAQUE
 ```
 
 These are the first lines to read when the image on a device looks wrong. What the engine
@@ -581,17 +581,19 @@ chooses, and what typically differs on Android:
 | Choice          | Rule                                                        | Typical on Android |
 |-----------------|-------------------------------------------------------------|--------------------|
 | Format          | `B8G8R8A8_SRGB`, else `R8G8B8A8_SRGB`, else the first one    | `R8G8B8A8_SRGB` |
-| Present mode    | Windows: `MAILBOX`, else `FIFO` (always there); Android: `FIFO` | `FIFO` (vsync) |
+| Present mode    | `FIFO` (always there); `MAILBOX`, else `IMMEDIATE`, when the app asks for uncapped frames | `FIFO` (vsync) |
 | Composite alpha | `OPAQUE`, else `INHERIT`, ...                                | often only `INHERIT` |
 | Transform       | `IDENTITY` when supported, else the surface's current one    | `IDENTITY`, with current `ROTATE_90` or `ROTATE_270` on a phone in landscape |
 | Extent          | the surface's current extent; the window's size when the display is rotated and the image isn't | the window's (landscape) size |
 
 - **Format.** If the chosen format isn't an `_SRGB` one, colors come out too dark: the shaders
   write linear colors and expect the format to encode them.
-- **Present mode.** `MAILBOX` draws as many frames as the GPU can, showing the newest at each
-  display refresh; the Galaxy S25 offers it, and the test app ran at 650 frames a second, nearly
-  all of them never shown, costing battery and heat. On Android the engine takes `FIFO`: one
-  frame per display refresh.
+- **Present mode.** `FIFO`: one frame per display refresh, with evenly spaced updates, on both
+  platforms. An app can ask for as many frames as the GPU can draw
+  (`FeatherApp::frame_pacing`, `FramePacing::Uncapped`): then it is `MAILBOX`, which shows the
+  newest at each refresh. The Galaxy S25 offers it, and the test app ran at 650 frames a second,
+  nearly all of them never shown, costing battery and heat; so the test app never asks for it on
+  Android, not even for demo 26's runs.
 - **Transform.** A phone's natural orientation is portrait, and the test app is landscape, so
   the display is rotated. The engine draws the image unrotated and lets Android's compositor
   rotate it, which costs the compositor a little work (drawing pre-rotated is in the plan's

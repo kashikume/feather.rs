@@ -6,6 +6,7 @@ use winit::window::Window;
 use vulkanalia::vk::KhrSwapchainExtension;
 
 use super::appdata::AppData;
+use super::featherapp::FramePacing;
 use super::images::create_image_view;
 use super::queuefamilyindices::QueueFamilyIndices;
 use super::swapchainsupport::SwapchainSupport;
@@ -21,6 +22,8 @@ pub struct Swapchain {
     /// on a rotated display (see `choose_pre_transform`), and the display system rotates it. That
     /// is a choice, so recreating the swapchain wouldn't help.
     pub suboptimal_expected: bool,
+    /// The app's `FeatherApp::frame_pacing` the present mode was chosen for.
+    pub pacing: FramePacing,
 }
 
 /// The surface format to draw in: 8-bit sRGB, so that the shaders' linear colors are encoded to
@@ -38,18 +41,25 @@ fn choose_surface_format(formats: &[vk::SurfaceFormatKHR]) -> vk::SurfaceFormatK
         .unwrap_or_else(|| formats[0])
 }
 
-/// How frames are shown: `MAILBOX` (as many frames as the GPU can draw, the newest shown at
-/// each refresh) when `uncapped` and available, else `FIFO` (one frame per display refresh;
-/// always available).
+/// The present mode for the app's `pacing` (`FeatherApp::frame_pacing`).
 ///
-/// Uncapped on desktops. Not on Android: drawing hundreds of frames a second that are never
-/// shown costs battery and heats the phone.
-fn choose_present_mode(present_modes: &[vk::PresentModeKHR], uncapped: bool) -> vk::PresentModeKHR {
-    if uncapped && present_modes.contains(&vk::PresentModeKHR::MAILBOX) {
-        vk::PresentModeKHR::MAILBOX
-    } else {
-        vk::PresentModeKHR::FIFO
-    }
+/// `Display`: `FIFO`, one frame per display refresh; every device has it.
+///
+/// `Uncapped`: `MAILBOX` (as many frames as the GPU can draw, the newest shown at each refresh),
+/// else `IMMEDIATE` (shown at once, possibly torn), else `FIFO`.
+fn choose_present_mode(
+    present_modes: &[vk::PresentModeKHR],
+    pacing: FramePacing,
+) -> vk::PresentModeKHR {
+    let wanted: &[vk::PresentModeKHR] = match pacing {
+        FramePacing::Display => &[],
+        FramePacing::Uncapped => &[vk::PresentModeKHR::MAILBOX, vk::PresentModeKHR::IMMEDIATE],
+    };
+    wanted
+        .iter()
+        .copied()
+        .find(|mode| present_modes.contains(mode))
+        .unwrap_or(vk::PresentModeKHR::FIFO)
 }
 
 /// How the image is combined with what is behind the window: `OPAQUE` (alpha ignored) if the
@@ -175,8 +185,8 @@ impl Swapchain {
 
         let window_size = (window.inner_size().width, window.inner_size().height);
         let surface_format = choose_surface_format(&support.formats);
-        let present_mode =
-            choose_present_mode(&support.present_modes, !cfg!(target_os = "android"));
+        let pacing = data.app.frame_pacing();
+        let present_mode = choose_present_mode(&support.present_modes, pacing);
         let composite_alpha =
             choose_composite_alpha(support.capabilities.supported_composite_alpha);
         let pre_transform = choose_pre_transform(&support.capabilities);
@@ -246,6 +256,7 @@ impl Swapchain {
             swapchain_images,
             swapchain_image_views: vec![],
             suboptimal_expected: pre_transform != support.capabilities.current_transform,
+            pacing,
         })
     }
 
@@ -351,23 +362,30 @@ mod tests {
     }
 
     #[test]
-    fn mailbox_when_uncapped_and_available() {
-        let modes = [vk::PresentModeKHR::FIFO, vk::PresentModeKHR::MAILBOX];
+    fn display_pacing_is_fifo_whatever_the_device_offers() {
+        let modes = [
+            vk::PresentModeKHR::IMMEDIATE,
+            vk::PresentModeKHR::MAILBOX,
+            vk::PresentModeKHR::FIFO,
+            vk::PresentModeKHR::FIFO_RELAXED,
+        ];
         assert_eq!(
-            choose_present_mode(&modes, true),
-            vk::PresentModeKHR::MAILBOX
-        );
-        assert_eq!(
-            choose_present_mode(&modes[..1], true),
+            choose_present_mode(&modes, FramePacing::Display),
             vk::PresentModeKHR::FIFO
         );
     }
 
     #[test]
-    fn fifo_when_capped() {
-        // Android: one frame per display refresh even when the device offers MAILBOX.
-        let modes = [vk::PresentModeKHR::MAILBOX, vk::PresentModeKHR::FIFO];
-        assert_eq!(choose_present_mode(&modes, false), vk::PresentModeKHR::FIFO);
+    fn uncapped_pacing_takes_mailbox_then_immediate() {
+        let (immediate, mailbox, fifo) = (
+            vk::PresentModeKHR::IMMEDIATE,
+            vk::PresentModeKHR::MAILBOX,
+            vk::PresentModeKHR::FIFO,
+        );
+        let choose = |modes: &[_]| choose_present_mode(modes, FramePacing::Uncapped);
+        assert_eq!(choose(&[immediate, fifo, mailbox]), mailbox);
+        assert_eq!(choose(&[fifo, immediate]), immediate);
+        assert_eq!(choose(&[fifo]), fifo);
     }
 
     #[test]

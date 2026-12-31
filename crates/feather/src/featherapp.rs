@@ -41,7 +41,23 @@ impl PointerKind {
 /// rendered image), from its top left corner, with Y going down.
 pub trait FeatherApp {
     fn on_create(&mut self) -> Result<()>;
+    /// Called for every frame after `on_update`, once the GPU has what the scenes need.
     fn on_render(&mut self) -> Result<()>;
+    /// Called for every frame, before it is drawn: puts the scenes in the state to show at
+    /// `time`, in seconds since the engine started.
+    ///
+    /// Move things by `time`, not by a clock read here. With `FramePacing::Display` (the default)
+    /// the calls come one display refresh apart, but now and then one is late and the next
+    /// early, though the display shows both in turn. `time` leaves that out: it goes on as evenly
+    /// as the display, so what moves at a constant speed looks smooth. It stays within a
+    /// few milliseconds of the real time (up to 0.1 s for a moment, when the frame rate drops
+    /// suddenly) and never goes back. With `Uncapped` it is the real time.
+    ///
+    /// What is set here is seen a little later, as the frame waits for its turn on the display:
+    /// on Windows about two or three refreshes (33 to 50 ms at 60 Hz). To follow something the
+    /// user hears, show where it will be then.
+    ///
+    /// An error ends the app.
     fn on_update(&mut self, time: f32) -> Result<()>;
     fn on_destroy(&mut self);
 
@@ -174,6 +190,12 @@ pub trait FeatherApp {
         true
     }
 
+    /// How often frames are drawn: one per display refresh (the default), or as many as the
+    /// GPU can. Read every frame; a change makes a new swapchain, which takes a moment.
+    fn frame_pacing(&self) -> FramePacing {
+        FramePacing::default()
+    }
+
     /// How the engine renders: multisampling and sample-rate shading. Read once, when the
     /// engine starts.
     fn render_settings(&self) -> RenderSettings {
@@ -254,9 +276,15 @@ impl GpuTimings {
 
 /// Where a frame's time went on the CPU (`FrameStats::timings`), in seconds, in the order the
 /// engine spends it. Together they make up nearly the whole frame; what is left out (handling
-/// window events, the app's `on_frame_stats`) is small.
+/// window events, the app's `on_frame_stats`) is small. With `FramePacing::Display` that is a
+/// display refresh, however little the engine does.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameTimings {
+    /// Before anything else, waiting for an earlier frame to finish on the GPU and for a
+    /// swapchain image: time spent waiting for the GPU or the display. With
+    /// `FramePacing::Display` it is most of what the frame leaves of the refresh; with
+    /// `Uncapped`, large when the GPU, not the CPU, sets the frame rate.
+    pub wait: f32,
     /// The app's `on_update`.
     pub update: f32,
     /// Getting the scenes ready: animations, new meshes placed in mesh buffers, node transforms
@@ -265,9 +293,6 @@ pub struct FrameTimings {
     /// Bringing the GPU in line with the scenes (uploading new meshes and atlases, releasing
     /// removed ones), then the app's `on_render`.
     pub sync: f32,
-    /// Waiting for an earlier frame to finish on the GPU and for a swapchain image: time spent
-    /// waiting for the GPU or the display. Large when the GPU, not the CPU, sets the frame rate.
-    pub wait: f32,
     /// Walking the scenes' nodes and culling them (`Scene::draw_items`).
     pub draw_items: f32,
     /// Sorting the draws (`sort_for_rendering`).
@@ -280,7 +305,7 @@ pub struct FrameTimings {
     /// Recording the command buffer.
     pub record: f32,
     /// Submitting and presenting the *previous* frame (this frame's isn't done when its stats
-    /// are reported). With vsync it includes waiting for the display.
+    /// are reported). Some drivers wait for the display here.
     pub present: f32,
 }
 
@@ -425,6 +450,21 @@ impl SceneStats {
                 atlases: a.atlases + b.atlases,
             })
     }
+}
+
+/// How often frames are drawn (`FeatherApp::frame_pacing`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FramePacing {
+    /// One frame per display refresh (Vulkan's `FIFO`), each shown for one refresh, with
+    /// times as even (`FeatherApp::on_update`). For everything a user looks at.
+    #[default]
+    Display,
+    /// As many frames as the GPU can draw (`MAILBOX`, else `IMMEDIATE`; `FIFO` when the device
+    /// has neither), for benchmarks: frame times then show what a frame costs. The updates come
+    /// unevenly, so what moves smoothly judders. Most frames are never shown; they cost power
+    /// and heat all the same, which matters most on a phone. The driver may still have a limit
+    /// (the Adreno X1-85's: two frames per refresh).
+    Uncapped,
 }
 
 /// How the engine renders (`FeatherApp::render_settings`).

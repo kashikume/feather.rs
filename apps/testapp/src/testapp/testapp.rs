@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use feather::assetsprovider::AssetsProvider;
 use feather::featherapp::{
-    FeatherApp, FrameStats, PointerKind, RenderSettings, SceneTextureTarget, Zoom,
+    FeatherApp, FramePacing, FrameStats, PointerKind, RenderSettings, SceneTextureTarget, Zoom,
 };
 use feather::scene::Scene;
 use feather::storageprovider::{read_json, write_json, StorageProvider};
@@ -133,6 +133,10 @@ pub trait Demo {
     /// Whether the engine draws nodes of instanced shaders together (`FeatherApp::instancing`).
     fn instancing(&self) -> bool {
         true
+    }
+    /// How often frames are drawn (`FeatherApp::frame_pacing`).
+    fn frame_pacing(&self) -> FramePacing {
+        FramePacing::default()
     }
 
     /// The demo's settings, kept by the app between runs and given back to the demo when it
@@ -543,6 +547,10 @@ impl FeatherApp for TestApp {
 
     fn instancing(&self) -> bool {
         self.demo.instancing()
+    }
+
+    fn frame_pacing(&self) -> FramePacing {
+        self.demo.frame_pacing()
     }
 
     fn on_frame_stats(&mut self, stats: &FrameStats) {
@@ -2223,6 +2231,18 @@ mod tests {
     fn children(scene: &Scene, name: &str) -> usize {
         let group = scene.find_node(name).unwrap();
         scene.get_node(group).unwrap().get_children().len()
+    }
+
+    /// Only a run is uncapped, and not on a phone.
+    #[test]
+    fn city_benchmark_is_uncapped_during_a_run() {
+        let watched = city_benchmark(serde_json::json!({ "level": "light" }));
+        assert_eq!(watched.frame_pacing(), FramePacing::Display);
+        let mut run =
+            city_benchmark(serde_json::json!({ "level": "light", "start_run": true }));
+        assert_eq!(run.frame_pacing(), FramePacing::Uncapped);
+        run.on_key_pressed(KeyCode::KeyB).unwrap();
+        assert_eq!(run.frame_pacing(), FramePacing::Display);
     }
 
     #[test]
