@@ -20,7 +20,8 @@ What works today:
 - Mesh builders: binary `.fmesh` meshes (made from OBJ files at build time by the mesh converter,
   every number kept exactly; about ten times faster to load than the OBJ and a tenth or less of
   its size, see [doc/fmesh-format.md](doc/fmesh-format.md)), Wavefront `.obj` loading (via
-  `tobj`), procedural cuboids, subdivided planes and balls (UV spheres)
+  `tobj`), procedural cuboids, subdivided planes, balls (UV spheres) and ribbons
+  (strips through pairs of points, with computed normals)
 - Atlases loaded from PNG (any color type, converted to 8-bit RGBA) or JPEG, with optional
   `.atlas` metadata naming their textures, or made from pixels generated in code (`Atlas::from_rgba`);
   sRGB colours or linear data (e.g. normal maps); textures are plain values taken from an atlas
@@ -170,6 +171,7 @@ goes to the demo alone.
 | 28   | Mirror      | Demo 18's person walking, with shadows, in front of a mirror: the glass shows the room from wherever the camera is, with a sign on the wall behind the camera reading backwards in it, and under the sign a second mirror, facing the first, so that they reflect each other again and again. The camera sways round the mirror and looks past its edge once on each side. The HUD has a `Texture` line for each mirror drawn. See [Mirrors](#mirrors) |
 | 29   | Picking     | Vases, solid and glass, two boxes and a grille on a floor: a click or a tap turns the object under the pointer lighter and stands a red pin on the place that was hit, along the surface's normal; the HUD names the object and how far it is. The grille can be clicked between its bars, the floor can't be. Drag to turn the camera, `O` switches between perspective and a flat view. See [Picking](#picking) |
 | 30   | Sound       | A guitar phrase playing over and over, with a line moving over its waveform where it is heard; a click on the waveform goes there. `-` and `+` slow it down to 20 % without changing its pitch, `L` turns a low pass on, `Space` pauses it. `1`–`4` play short sounds over it and over each other. Every key has a button too. Below, the mixer's numbers: voices, clipped samples, the longest mix and how much of its time it took, underruns. The sounds are made by `tools/make_sounds.py`. See [Sound](#sound) |
+| 31   | Ribbons     | Strips built from pairs of points (`MeshBuilderRibbon`), textured and lit: on a board five like the tails Guitar Prompter gives to long notes (straight, a bend, a vibrato, a tremolo and a slide), and above them a waving pennant that ends in a point, its mesh built again for every frame. The arrow heads of the texture (made by `tools/scripts/make_ribbon_texture.py`) point from the first pair to the last |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -575,7 +577,8 @@ crates/
     scenefile.rs     loading a scene from a JSON file
     objdb.rs         handle-based object storage used by the scene
     node.rs          scene graph node (mesh, material, uniforms)
-    mesh*.rs         meshes and mesh builders (.fmesh file, .obj file, cuboid, plane, sphere)
+    mesh*.rs         meshes and mesh builders (.fmesh file, .obj file, cuboid, plane, sphere,
+                     ribbon)
     atlas.rs, texture.rs
                      images with their .atlas metadata, and textures cut from them
     imagedecoder.rs  PNG and JPEG files decoded into pixels
@@ -730,7 +733,7 @@ let room_node = scene.find_node("Room").unwrap();
 ```
 
 Scenes can also be built in code, with `create_root_node`, `create_node`, `MeshBuilderCuboid`,
-`MeshBuilderPlane`, `MeshBuilderSphere`, `MeshBuilderFmeshFile`, `MeshBuilderObjFile`, `create_shader`, `create_atlas_from_image`,
+`MeshBuilderPlane`, `MeshBuilderSphere`, `MeshBuilderRibbon`, `MeshBuilderFmeshFile`, `MeshBuilderObjFile`, `create_shader`, `create_atlas_from_image`,
 `create_material`, `material_set_texture`, `material_set_texture_at` and the other `Scene` methods. Demos 2 and 3
 (`demo_002_atlas.rs`, `demo_003_waving_atlas.rs`) load their atlas, mesh and shader from a scene
 file and create a material and a node for every texture of the atlas in code.
@@ -1315,7 +1318,7 @@ so the scene file holds no binary data. The viking room:
 | Item | Fields |
 | ---- | ------ |
 | atlas | `name`, `bitmap` (PNG or JPEG), optional `metadata` (`.atlas`), optional `color_space` (`"srgb"`, the default, or `"linear"`) |
-| mesh | `name`, and one of `file` (OBJ), `cuboid` (optional `x`, `y`, `z` as `[min, max]`; `{}` is a 1×1×1 cube), `plane` (optional `x`, `y` as `[min, max]` and `segments` `[columns, rows]`) or `sphere` (optional `radius`, `segments`, `rings`; `{}` is a ball of diameter 1) |
+| mesh | `name`, and one of `file` (OBJ), `cuboid` (optional `x`, `y`, `z` as `[min, max]`; `{}` is a 1×1×1 cube), `plane` (optional `x`, `y` as `[min, max]` and `segments` `[columns, rows]`), `sphere` (optional `radius`, `segments`, `rings`; `{}` is a ball of diameter 1) or `ribbon` (an array of pairs of points, each with `left`, `right`, `left_uv`, `right_uv`) |
 | shader | `name`, `vertex`, `fragment` (SPIR-V), optional `model_uniform`, `view_uniform`, `projection_uniform`, `texture_samplers` (required when the shader samples textures: sampler names in slot order, or `{ "sampler", "umin", "umax", "vmin", "vmax" }` objects) |
 | material | `name`, `shader`, optional `texture` (`{ "atlas": ..., "name": ... }`; without `name` the whole atlas) or `textures` (up to four, slot by slot, `null` for an empty slot), optional `uniforms` |
 | node | all optional: `name`, `mesh`, `material`, `transform`, `visible`, `transparent`, `uniforms`, `children` |

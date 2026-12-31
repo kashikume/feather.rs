@@ -40,6 +40,7 @@ pub mod meshbuildercuboid;
 pub mod meshbuilderfmeshfile;
 pub mod meshbuilderobjfile;
 pub mod meshbuilderplane;
+pub mod meshbuilderribbon;
 pub mod meshbuildersphere;
 pub mod meshuploads;
 pub mod mirror;

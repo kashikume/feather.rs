@@ -14,7 +14,10 @@
 //!                { "name": "Box", "cuboid": { "x": [-1, 1], "y": [-1, 1], "z": [0, 2] } },
 //!                { "name": "Flag", "plane": { "x": [0, 2], "y": [-1, 0], "segments": [8, 4] } },
 //!                { "name": "Pane", "plane": { "x": [0, 1.5], "y": [0, 2] } },
-//!                { "name": "Ball", "sphere": { "radius": 1, "segments": 64, "rings": 32 } }],
+//!                { "name": "Ball", "sphere": { "radius": 1, "segments": 64, "rings": 32 } },
+//!                { "name": "Pennant", "ribbon": [
+//!                  { "left": [0, 1, 0], "right": [0, 0, 0], "left_uv": [0, 0], "right_uv": [0, 1] },
+//!                  { "left": [3, 0.5, 0], "right": [3, 0.5, 0], "left_uv": [1, 0], "right_uv": [1, 1] }] }],
 //!   "shaders":  [{ "name": "Basic",
 //!                  "vertex": "demo_000_viking_room_shader.vert.spv",
 //!                  "fragment": "demo_000_viking_room_shader.frag.spv",
@@ -67,9 +70,11 @@
 //!   extension; or a `cuboid` with optional `x`, `y`, `z` ranges (default
 //!   `[-0.5, 0.5]`, so `"cuboid": {}` is a 1x1x1 cube centred on the origin) and optional
 //!   per-wall `u`, `v` texture ranges, a `plane` (`MeshBuilderPlane`) with optional `x`,
-//!   `y` ranges (default `[-0.5, 0.5]`) and `segments` (default `[1, 1]`), or a `sphere`
+//!   `y` ranges (default `[-0.5, 0.5]`) and `segments` (default `[1, 1]`), a `sphere`
 //!   (`MeshBuilderSphere`) with optional `radius` (default 0.5), `segments` (default 48) and
-//!   `rings` (default 24).
+//!   `rings` (default 24), or a `ribbon` (`MeshBuilderRibbon`), an array of pairs of points,
+//!   each with its `left` and `right` point and their texture coordinates, `left_uv` and
+//!   `right_uv`.
 //! - A mesh's `lods` (optional) are its levels of detail: other meshes of the file, each a
 //!   `mesh` drawn instead from a `distance` away; `hidden_from` (optional) is the distance from
 //!   which the mesh isn't drawn (see `lod`).
@@ -110,6 +115,7 @@ use super::meshbuildercuboid::MeshBuilderCuboid;
 use super::meshbuilderfmeshfile::MeshBuilderFmeshFile;
 use super::meshbuilderobjfile::MeshBuilderObjFile;
 use super::meshbuilderplane::MeshBuilderPlane;
+use super::meshbuilderribbon::MeshBuilderRibbon;
 use super::meshbuildersphere::{self, MeshBuilderSphere};
 use super::mirror::Mirror;
 use super::object::Object;
@@ -245,12 +251,13 @@ impl From<ColorSpaceEntry> for ColorSpace {
 #[serde(deny_unknown_fields)]
 struct MeshEntry {
     name: String,
-    /// An `.fmesh` or `.obj` asset. Exactly one of `file`, `cuboid`, `plane` and `sphere` must
-    /// be given.
+    /// An `.fmesh` or `.obj` asset. Exactly one of `file`, `cuboid`, `plane`, `sphere`
+    /// and `ribbon` must be given.
     file: Option<String>,
     cuboid: Option<CuboidEntry>,
     plane: Option<PlaneEntry>,
     sphere: Option<SphereEntry>,
+    ribbon: Option<Vec<RibbonPairEntry>>,
     /// Simpler meshes drawn instead from a distance (`Scene::mesh_add_lod`).
     #[serde(default)]
     lods: Vec<LodEntry>,
@@ -304,6 +311,17 @@ struct SphereEntry {
     segments: Option<u32>,
     /// Bands from pole to pole.
     rings: Option<u32>,
+}
+
+/// A pair of points of a strip (`MeshBuilderRibbon`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RibbonPairEntry {
+    left: [f32; 3],
+    right: [f32; 3],
+    /// Texture coordinates of `left` and `right`.
+    left_uv: [f32; 2],
+    right_uv: [f32; 2],
 }
 
 #[derive(Deserialize)]
@@ -659,8 +677,14 @@ fn build_mesh(scene: &mut Scene, assets: &dyn AssetsProvider, entry: &MeshEntry)
         let [min, max] = r.unwrap_or([-0.5, 0.5]);
         (min, max)
     };
-    match (&entry.file, &entry.cuboid, &entry.plane, &entry.sphere) {
-        (Some(file), None, None, None) => {
+    match (
+        &entry.file,
+        &entry.cuboid,
+        &entry.plane,
+        &entry.sphere,
+        &entry.ribbon,
+    ) {
+        (Some(file), None, None, None, None) => {
             let extension = std::path::Path::new(file)
                 .extension()
                 .and_then(|e| e.to_str());
@@ -673,7 +697,7 @@ fn build_mesh(scene: &mut Scene, assets: &dyn AssetsProvider, entry: &MeshEntry)
                 ),
             }
         }
-        (None, Some(c), None, None) => {
+        (None, Some(c), None, None, None) => {
             let is_default =
                 c.x.is_none() && c.y.is_none() && c.z.is_none() && c.u.is_empty() && c.v.is_empty();
             let builder = if is_default {
@@ -690,11 +714,11 @@ fn build_mesh(scene: &mut Scene, assets: &dyn AssetsProvider, entry: &MeshEntry)
             };
             builder.build(scene, name)
         }
-        (None, None, Some(p), None) => {
+        (None, None, Some(p), None, None) => {
             let [columns, rows] = p.segments.unwrap_or([1, 1]);
             MeshBuilderPlane::new(range(p.x), range(p.y), (columns, rows)).build(scene, name)
         }
-        (None, None, None, Some(sphere)) => MeshBuilderSphere::new(
+        (None, None, None, Some(sphere), None) => MeshBuilderSphere::new(
             sphere.radius.unwrap_or(meshbuildersphere::DEFAULT_RADIUS),
             sphere
                 .segments
@@ -702,7 +726,19 @@ fn build_mesh(scene: &mut Scene, assets: &dyn AssetsProvider, entry: &MeshEntry)
             sphere.rings.unwrap_or(meshbuildersphere::DEFAULT_RINGS),
         )
         .build(scene, name),
-        _ => bail!("a mesh needs exactly one of `file`, `cuboid`, `plane` and `sphere`"),
+        (None, None, None, None, Some(pairs)) => {
+            let mut builder = MeshBuilderRibbon::with_capacity(pairs.len());
+            for pair in pairs {
+                builder.add_points(
+                    pair.left.into(),
+                    pair.left_uv.into(),
+                    pair.right.into(),
+                    pair.right_uv.into(),
+                );
+            }
+            builder.build(scene, name)
+        }
+        _ => bail!("a mesh needs exactly one of `file`, `cuboid`, `plane`, `sphere` and `ribbon`"),
     }
 }
 
@@ -1880,6 +1916,34 @@ mod tests {
     }
 
     #[test]
+    fn ribbon_mesh() {
+        let json = r#"{
+            "meshes": [{ "name": "Pennant", "ribbon": [
+                { "left": [-1, 0, 0], "right": [1, 0, 0], "left_uv": [0, 0.5], "right_uv": [1, 0] },
+                { "left": [0, 3, 0], "right": [0, 3, 0], "left_uv": [0, 1], "right_uv": [1, 1] }
+            ] }],
+            "root": {}
+        }"#;
+        let scene = Scene::from_json(&assets(), json).unwrap();
+        let mesh = scene.meshes.get_by_name("Pennant").unwrap();
+        assert_eq!((mesh.gen_num_vertexes(), mesh.gen_num_indexes()), (4, 6));
+        assert_eq!(mesh.vertices[0].pos, Vec3::new(-1.0, 0.0, 0.0));
+        assert_eq!(mesh.vertices[0].tex_coord, Vec2::new(0.0, 0.5));
+        assert_eq!(mesh.vertices[1].pos, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(mesh.vertices[1].tex_coord, Vec2::new(1.0, 0.0));
+        assert_eq!(mesh.vertices[3].pos, Vec3::new(0.0, 3.0, 0.0));
+        for v in &mesh.vertices {
+            assert_eq!(v.normal, Vec3::new(0.0, 0.0, 1.0));
+        }
+
+        let error = load_error(r#"{ "meshes": [{ "name": "R", "ribbon": [] }], "root": {} }"#);
+        assert!(
+            error.contains("mesh `R`: a ribbon needs at least 2 pairs"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn mesh_needs_exactly_one_source() {
         let both = r#"{ "meshes": [{ "name": "M", "file": "triangle.obj",
                           "cuboid": { "x": [0, 1], "y": [0, 1], "z": [0, 1] } }], "root": {} }"#;
@@ -1887,8 +1951,16 @@ mod tests {
             r#"{ "meshes": [{ "name": "M", "cuboid": {}, "plane": {} }], "root": {} }"#;
         let plane_and_sphere =
             r#"{ "meshes": [{ "name": "M", "plane": {}, "sphere": {} }], "root": {} }"#;
+        let sphere_and_ribbon =
+            r#"{ "meshes": [{ "name": "M", "sphere": {}, "ribbon": [] }], "root": {} }"#;
         let neither = r#"{ "meshes": [{ "name": "M" }], "root": {} }"#;
-        for json in [both, cuboid_and_plane, plane_and_sphere, neither] {
+        for json in [
+            both,
+            cuboid_and_plane,
+            plane_and_sphere,
+            sphere_and_ribbon,
+            neither,
+        ] {
             let error = load_error(json);
             assert!(
                 error.contains("mesh `M`: a mesh needs exactly one of"),

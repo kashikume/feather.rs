@@ -119,3 +119,12 @@ Removed on 2026-12-31. The engine loads a JPEG wherever it loads a PNG (`Atlas::
 decodes one from memory. The atlas creator still packs only PNGs.
 
 - **JPEG loading** (`feather-jpeg`): decode JPEG images into atlases/textures.
+
+### Ribbon mesh builder (see [done-ribbon-mesh-builder-plan.md](done-ribbon-mesh-builder-plan.md))
+
+Removed on 2026-12-31. `MeshBuilderRibbon`, also `"ribbon"` in scene files. Unlike in C++, the
+normals point to the side that is seen, have length 1 and are never NaN, so a strip can end in a
+point.
+
+- **Ribbon mesh builder** (`feather-MeshBuilderRibbon`): a strip built from pairs of points with
+  UVs, with normals generated automatically.

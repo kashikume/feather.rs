@@ -26,6 +26,8 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
   and underruns with the phrase slowed down; silence in the background and going on after it;
   headphones plugged in and out, also Bluetooth
   ([done-audio-plan.md](../archive/done-audio-plan.md)).
+- **Demo 31** (ribbons): runs, with the pennant's mesh built again every frame
+  ([done-ribbon-mesh-builder-plan.md](../archive/done-ribbon-mesh-builder-plan.md)).
 - **Measurements** in demo 26, the builds or switches in turn: levels of detail, reusing the last
   node's packing (6601a6e), and the GPU's time part by part. Frustum culling and the pipeline cache:
   *Still to measure* in [engine-performance-improvements.md](engine-performance-improvements.md).

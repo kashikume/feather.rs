@@ -64,23 +64,21 @@ Features feather.rs already covers are listed in
 
 ## Meshes
 
-20. **Ribbon mesh builder** (`feather-MeshBuilderRibbon`): a strip built from pairs of points with
-    UVs, with normals generated automatically.
-21. **Custom mesh builder** (`feather-MeshBuilderCustom`): add points (position, normal, UV) and
+20. **Custom mesh builder** (`feather-MeshBuilderCustom`): add points (position, normal, UV) and
     faces (polygons, optionally inverted) one by one.
-22. **Mesh merger** (`feather-MeshMerger`): combine two meshes into one.
-23. **Plane builder variants** (`feather-MeshBuilderPlane`): planes in the XZ plane, centered unit
+21. **Mesh merger** (`feather-MeshMerger`): combine two meshes into one.
+22. **Plane builder variants** (`feather-MeshBuilderPlane`): planes in the XZ plane, centered unit
     planes (`unitCXY`, `unitCXZ`), planes with custom UV ranges, and the **9-patch plane**
     (`build9pInXY`) for scalable UI panels.
-24. **Coordinate system preview** (`CreateCoordinateSystemPreview`): a helper that adds X/Y/Z axes
+23. **Coordinate system preview** (`CreateCoordinateSystemPreview`): a helper that adds X/Y/Z axes
     gizmo nodes under a parent, for debugging.
 
 ## Input and application
 
-25. **Thread-safe scene objects** (`ThreadsafeObject`, `FEATHER_THREADSAFE`): optional locking so
+24. **Thread-safe scene objects** (`ThreadsafeObject`, `FEATHER_THREADSAFE`): optional locking so
     the scene can be modified from a thread other than the render thread, and a debug check that
     catches access from the wrong thread.
-26. **Profiler integration** (Tracy `ZoneScoped` in `types.h`).
+25. **Profiler integration** (Tracy `ZoneScoped` in `types.h`).
 
 ## Animation ideas (not in C++ either)
 
@@ -96,7 +94,7 @@ Features feather.rs already covers are listed in
 
 ## UI ideas (not in C++ either)
 
-- **9-patch track and knob** (item 23): rounded knobs and buttons that don't stretch their
+- **9-patch track and knob** (item 22): rounded knobs and buttons that don't stretch their
   corners.
 - **Clipping**: a scissor rectangle per scene or per node, so a scrolled list is cut at the
   view's edges. Today widgets must stay in their rectangle themselves (demo 21's list hides the

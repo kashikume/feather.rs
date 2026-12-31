@@ -44,6 +44,7 @@ use super::demo_027_instancing::InstancingDemo;
 use super::demo_028_mirror::MirrorDemo;
 use super::demo_029_picking::PickingDemo;
 use super::demo_030_sound::SoundDemo;
+use super::demo_031_ribbons::RibbonsDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -316,6 +317,10 @@ pub const DEMOS: &[DemoInfo] = &[
     DemoInfo {
         name: "Sound",
         create: |cx| Ok(Box::new(SoundDemo::new(cx.assets)?)),
+    },
+    DemoInfo {
+        name: "Ribbons",
+        create: |cx| Ok(Box::new(RibbonsDemo::new(cx.assets)?)),
     },
 ];
 
@@ -969,6 +974,29 @@ mod tests {
         demo.update(3.0).unwrap();
         assert_ne!(room(&mut demo), room1, "the room doesn't turn");
         assert_ne!(eye(&mut demo), eye1, "the camera doesn't sway");
+    }
+
+    #[test]
+    fn ribbons_demo_replaces_the_pennant_and_leaves_no_meshes() {
+        let mut demo = RibbonsDemo::new(&SourceAssets).unwrap();
+        demo.update(0.0).unwrap();
+        let scene = demo.scene();
+        for name in ["Straight", "Bend", "Vibrato", "Tremolo", "Slide"] {
+            let node = scene.get_node(scene.find_node(name).unwrap()).unwrap();
+            assert!(node.get_mesh().is_some(), "{name}");
+        }
+        let pennant = scene.find_node("Pennant").unwrap();
+        let shape = |demo: &mut RibbonsDemo| {
+            let scene = demo.scene();
+            let mesh = scene.get_node(pennant).unwrap().get_mesh().unwrap();
+            scene.get_mesh(mesh).unwrap().get_vertices().to_vec()
+        };
+        let (count, before) = (scene.meshes.len(), shape(&mut demo));
+        for frame in 1..=10 {
+            demo.update(frame as f32 * 0.1).unwrap();
+        }
+        assert_ne!(shape(&mut demo), before, "the pennant doesn't wave");
+        assert_eq!(demo.scene().meshes.len(), count);
     }
 
     /// Where `point` is in an image of 1000 by 800 pixels, drawn by the scene's camera.
