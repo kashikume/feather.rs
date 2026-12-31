@@ -7,6 +7,7 @@ use feather::app::{window_icon_from_png, App};
 use feather::assetsprovider::create_assets_provider;
 use feather::featherapp::FeatherApp;
 use feather::storageprovider::create_storage_provider;
+use feather_files::Dialogs;
 
 use feather_testapp::testapp::testapp::{TestApp, DEMOS};
 
@@ -20,7 +21,7 @@ fn main() -> Result<()> {
     let demo = demo_from_args(std::env::args().skip(1))?;
     let assets = create_assets_provider("assets")?;
     let storage = create_storage_provider("FeatherTestApp")?;
-    let app = TestApp::new(assets, storage, demo)?;
+    let app = TestApp::new(assets, storage, Dialogs::new(), demo)?;
 
     let event_loop = EventLoop::new()?;
     // The feather in the title bar and the taskbar (the .exe's own icon, compiled in by

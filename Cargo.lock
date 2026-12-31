@@ -606,6 +606,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "feather-files"
+version = "0.0.1"
+dependencies = [
+ "android-activity",
+ "jni",
+ "log",
+ "ndk-context",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "windows",
+]
+
+[[package]]
 name = "feather-fmesh"
 version = "0.0.1"
 dependencies = [
@@ -1969,6 +1983,7 @@ dependencies = [
  "feather",
  "feather-audio",
  "feather-build",
+ "feather-files",
  "feather-ui",
  "log",
  "pretty_env_logger",

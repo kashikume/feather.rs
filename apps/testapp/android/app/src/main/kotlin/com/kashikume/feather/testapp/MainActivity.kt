@@ -1,5 +1,6 @@
 package com.kashikume.feather.testapp
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -76,6 +77,18 @@ class MainActivity : GameActivity() {
         scrollX: Float,
         scrollY: Float,
     )
+
+    // The file picker's answer. Deprecated for `registerForActivityResult`, but that needs a
+    // contract for every kind of dialog here, in every app.
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        nativeActivityResult(requestCode, resultCode, data)
+    }
+
+    /** In the Rust library (`android.rs`): what another activity answered, for the dialogs. */
+    private external fun nativeActivityResult(requestCode: Int, resultCode: Int, data: Intent?)
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)

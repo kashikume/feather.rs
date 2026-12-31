@@ -720,7 +720,7 @@ fn run(app: AndroidApp) -> Result<()> {
     let assets = Box::new(AndroidAssetsProvider::new(&app));
     // The app's internal storage: the demo shown last is kept there.
     let storage = Box::new(DirStorageProvider::android(&app)?);
-    let test_app = TestApp::new(assets, storage, None)?;
+    let test_app = TestApp::new(assets, storage, Dialogs::android(&app), None)?;
     let window = Window::default_attributes().with_title(test_app.window_title().unwrap_or_default());
     App::run(event_loop, window, Box::new(test_app))
 }
@@ -733,7 +733,8 @@ fn run(app: AndroidApp) -> Result<()> {
   `resumed`, as winit 0.30 requires; on Android the native window (and so the Vulkan surface)
   exists only from then on (see *Lifecycle*).
 - Assets come from the APK (`AndroidAssetsProvider`), the app's files from its internal storage
-  (`DirStorageProvider::android`); see *Assets* and *Storage*.
+  (`DirStorageProvider::android`); see *Assets* and *Storage*. Its file
+  dialogs need the `AndroidApp` too (see *File dialogs*).
 - There is no command line on Android: the app starts with the demo shown last (`None`), or
   demo 0 the first time.
 - The process ends at the end: Android may call `android_main` again in the same process for a
@@ -840,7 +841,8 @@ decides what to rebuild.
 - back, through `onBackPressedDispatcher` (see *Leaving the app*). Apps targeting Android 16 or
   later get back only through these callbacks (predictive back), not as `KEYCODE_BACK` or
   `onBackPressed()`; without a callback, Android would move the app to the background;
-- a mouse's events passed to the engine as a mouse's (see *Mouse*).
+- a mouse's events passed to the engine as a mouse's (see *Mouse*);
+- the file picker's answers passed on (see *File dialogs*).
 
 **The theme** (`themes.xml`) is `Theme.AppCompat.NoActionBar` (GameActivity needs an AppCompat
 theme), with a black window background (before the first frame) and
@@ -849,7 +851,7 @@ theme), with a black window background (before the first frame) and
 To make another app's Android project from this one, change: the package and application id
 (`namespace`, `applicationId`, the Kotlin file's package and folder), the library's name (in the
 manifest's `lib_name`, and `-p testapp` in the cargo task), the JNI names of
-`nativeRequestExit` and `nativeMouseEvent` on the Rust side, and the app's name in `strings.xml`.
+`nativeRequestExit`, `nativeMouseEvent` and `nativeActivityResult` on the Rust side, and the app's name in `strings.xml`.
 
 ### The launcher icon
 
@@ -952,6 +954,81 @@ adb exec-out run-as com.kashikume.feather.testapp cat files/bench/<name>.json > 
 is the one to measure: its Rust code is optimized (see *A release APK*), and `run-as` works for
 it. The summary is in the log too: `adb logcat -s feather:V` shows it after
 `Benchmark run done`.
+
+### File dialogs
+
+The dialogs of `feather-files` (see the README's
+[Files the user chooses](../README.md#files-the-user-chooses)) are Android's own file picker, the
+Storage Access Framework. Android gives the picker's answer to the activity, so each app adds this;
+the rest is in the crate. **The manifest needs nothing**, no storage permission either.
+
+1. `Cargo.toml`, beside `feather`:
+
+   ```toml
+   feather-files = { git = "https://github.com/kashikume/feather.rs" }
+   ```
+
+2. `android.rs`, where the app is made: `feather_files::Dialogs::android(&app)`, with the
+   `AndroidApp`, in place of `Dialogs::new()`.
+
+3. `android.rs`, the native method. Its name has the package and the class of the app's activity:
+
+   ```rust
+   #[no_mangle]
+   unsafe extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeActivityResult(
+       env: *mut std::ffi::c_void,
+       _this: *mut std::ffi::c_void,
+       request_code: i32,
+       result_code: i32,
+       data: *mut std::ffi::c_void,
+   ) {
+       feather_files::android::activity_result(env, request_code, result_code, data);
+   }
+   ```
+
+   In a crate of edition 2024 it is `#[unsafe(no_mangle)]`, and the call goes in `unsafe { }`.
+
+4. `MainActivity.kt`, an import and two members of the class:
+
+   ```kotlin
+   import android.content.Intent
+   ```
+
+   ```kotlin
+   @Deprecated("Deprecated in Java")
+   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+       @Suppress("DEPRECATION")
+       super.onActivityResult(requestCode, resultCode, data)
+       nativeActivityResult(requestCode, resultCode, data)
+   }
+
+   private external fun nativeActivityResult(requestCode: Int, resultCode: Int, data: Intent?)
+   ```
+
+> **Not tried on a device yet.** Checked so far: the unit tests, that the APK builds, and that its
+> library exports the native method. What to try is in
+> [todo/android-plan.md](todo/android-plan.md).
+
+How it behaves here:
+
+- **The app is in the background** while the picker is open (`on_suspended`). The answer can come
+  before `on_resumed`; it waits in `Dialogs` until the app asks for it in a frame.
+- **Killed meanwhile**: the app starts as always, and the answer to the process that is gone is
+  dropped. The user chooses again.
+- **Any file can be picked**: Android filters by MIME type, and has none for `.gpd` or `.gp5`. The
+  extension is checked afterwards; another is `Answer::WrongKind`.
+- **Access that lasts**: the app takes the grant for reading and writing that the picker offers, so a
+  handle kept as text should open after the app ended and after the phone restarted. A provider may
+  offer only reading, or only until the restart. Android keeps at most 512 grants for an app and
+  drops the oldest silently: `give_up_access` frees one.
+- **Deleted, or no access**: Android drops a file's grant with the file, so a deleted file can be
+  `NoAccess` instead of `Gone`. Files in a chosen folder have the folder's grant.
+- **Writing** empties the file, then writes it: Android has no safe replacing. A crash in between
+  leaves it empty or cut short. A cloud's app uploads it later.
+- **Folders in the cloud**: whether a provider's folders can be chosen is up to its app. A list still
+  being fetched is waited for, up to 10 seconds; then `FolderListing::complete` is false.
+- **Slow**: a provider may have to download a file. Read, write and list on a worker thread; the
+  crate attaches it to the JVM.
 
 ### Touch
 

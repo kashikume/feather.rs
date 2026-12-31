@@ -13,6 +13,7 @@ edition = "2021"
 feather = { path = "crates/feather" }
 feather-audio = { path = "crates/feather-audio" }
 feather-build = { path = "crates/feather-build" }
+feather-files = { path = "crates/feather-files" }
 feather-fmesh = { path = "crates/feather-fmesh" }
 feather-ui = { path = "crates/feather-ui" }
 atlas-creator = { path = "tools/atlas-creator" }

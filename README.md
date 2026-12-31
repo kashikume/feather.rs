@@ -82,6 +82,9 @@ What works today:
 - Sound, `feather-audio`: several sounds (WAV, MP3) mixed at once, each through its own effects
   first, built in (slowing down without changing the pitch, a low pass) or the app's; on Windows
   and Android, see [Sound](#sound)
+- File dialogs, `feather-files`: open, save and choose a folder with the system's own dialogs, on
+  Windows and Android, and access to what was chosen that outlasts a restart, see
+  [Files the user chooses](#files-the-user-chooses)
 - MSAA (4× by default; the app can choose the sample count and turn on sample-rate shading
   with `FeatherApp::render_settings`; with 1 sample the window is drawn straight into the
   swapchain image, with no resolve)
@@ -172,6 +175,7 @@ goes to the demo alone.
 | 29   | Picking     | Vases, solid and glass, two boxes and a grille on a floor: a click or a tap turns the object under the pointer lighter and stands a red pin on the place that was hit, along the surface's normal; the HUD names the object and how far it is. The grille can be clicked between its bars, the floor can't be. Drag to turn the camera, `O` switches between perspective and a flat view. See [Picking](#picking) |
 | 30   | Sound       | A guitar phrase playing over and over, with a line moving over its waveform where it is heard; a click on the waveform goes there. `-` and `+` slow it down to 20 % without changing its pitch, `L` turns a low pass on, `Space` pauses it. `1`–`4` play short sounds over it and over each other. Every key has a button too. Below, the mixer's numbers: voices, clipped samples, the longest mix and how much of its time it took, underruns. The sounds are made by `tools/make_sounds.py`. See [Sound](#sound) |
 | 31   | Ribbons     | Strips built from pairs of points (`MeshBuilderRibbon`), textured and lit: on a board five like the tails Guitar Prompter gives to long notes (straight, a bend, a vibrato, a tremolo and a slide), and above them a waving pennant that ends in a point, its mesh built again for every frame. The arrow heads of the texture (made by `tools/scripts/make_ribbon_texture.py`) point from the first pair to the last |
+| 32   | Files       | The system's file dialogs and the files they give. Buttons, or `1`–`8`: open a file, choose where to save one, choose a folder; play a sound, read again, write the saved file (in turn longer and shorter), make a file in the folder, forget everything. The text shows each file's name, size and beginning, and the folder's files, subfolders included, with the time it took. What was chosen is opened again at the next start. The marker on top moves on, and the sound plays, while a dialog is open on Windows. See [Files the user chooses](#files-the-user-chooses) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -481,7 +485,8 @@ entry point and given to the app like the assets:
 
 Both are a `DirStorageProvider` (`dirstorageprovider.rs`), which keeps plain files in a
 directory; `DirStorageProvider::from_path(dir)` uses any directory. `MemoryStorageProvider` keeps
-them in memory, for tests.
+them in memory, for tests. Files the user chooses are another matter: see
+[Files the user chooses](#files-the-user-chooses).
 
 ```rust
 pub trait StorageProvider {
@@ -607,6 +612,8 @@ crates/
                      scrollbars); testdata/ holds the shaders its unit tests use
   feather-audio/     sound (crate `feather_audio`, doesn't depend on `feather`): decoding, voices,
                      effects, the mixer and its output
+  feather-files/     file dialogs, and the files and folders the user chooses (crate
+                     `feather_files`, doesn't depend on `feather`)
   feather-build/     build script helpers: compiling shaders with glslc, creating atlases,
                      converting meshes, copying assets
   feather-fmesh/     reading and writing .fmesh files (no Vulkan: used by the engine and the
@@ -1250,6 +1257,71 @@ impl Effect for Tremolo {
 locks. An effect that changes the time also tells its `rate` and what is `pending`, so that
 `Voice::position` stays right; one that remembers samples forgets them in `reset`, called when the
 voice moves. How it all works: [doc/archive/done-audio-plan.md](doc/archive/done-audio-plan.md).
+
+### Files the user chooses
+
+`feather-files` (crate `feather_files`) shows the system's file dialogs, on Windows and Android, and
+gives lasting access to the files and folders chosen in them. It doesn't depend on the engine, nor
+the engine on it. The app's own files don't need it: see [Storage](#storage).
+
+```rust
+let mut dialogs = Dialogs::new();               // on Android: Dialogs::android(&app)
+
+let question = dialogs.open_file(&[
+    FileFilter::new("Songs", &["gpd"]),
+    FileFilter::new("Tabs", &["gp3", "gp4", "gp5", "gpx", "gp"]),
+]);
+dialogs.save_file("My song", &FileFilter::new("Songs", &["gpd"]));   // suggests "My song.gpd"
+dialogs.choose_folder();
+
+// on_update, every frame:
+while let Some((id, answer)) = dialogs.take_answer() {
+    match answer {
+        Answer::File(file) => ...,              // opened or saved: `id` tells which
+        Answer::Folder(folder) => ...,
+        Answer::WrongKind { name } => ...,      // a file, but none of the filters matches
+        Answer::Cancelled => ...,
+        Answer::Failed(error) => ...,
+    }
+}
+
+// On a worker thread:
+let bytes = file.read()?;
+file.write(&bytes)?;                            // replaces the contents
+let listing = folder.list()?;                   // files (name, size, time) and folders
+let new = folder.create_file("My song.gpd")?;   // never replaces one: ask it for its name
+
+// In the app's settings:
+let text = file.to_string();                    // or with serde
+let file: UserFile = text.parse()?;             // opens, reads and writes after a restart too
+```
+
+- **Asking returns at once** and the app goes on. On Windows the dialog is on a thread of its own:
+  frames and sound go on, while the window it belongs to, in full screen too, takes no input. On
+  Android the picker is another activity, and the app is in the background meanwhile; the answer
+  waits until it draws again.
+- **One dialog at a time.** A question asked while one is open is answered
+  `Failed(DialogError::AlreadyOpen)`; the open dialog isn't disturbed. `is_open` tells.
+- **The wrong kind.** Android's picker shows every file, and on Windows any name can be typed. The app
+  gets `WrongKind` with the file's name, to say so and ask again, and no access to the file.
+- **Saving** gives a file that is there: a new, empty one, or the one the user agreed to replace, still
+  with its contents. The user may have changed the name: ask the file.
+- **`UserFile` and `UserFolder`** are the same types on both systems, and can be sent to other threads.
+  Reading, writing and listing wait for the disk or the cloud, so call them on a worker thread. A
+  folder is listed with one question to the system; its `folders` are listed one by one.
+- **Errors** (`FileError`): `Gone`, the file was deleted, moved or its drive isn't connected: show it
+  as missing. `NoAccess`, the app may not use it: ask the user to choose it again. `Other`, the rest.
+  Writing a file that is gone doesn't make it again.
+- **Writing** on Windows leaves the old contents or the new ones, whatever happens. **On Android a
+  crash in the middle leaves the file empty or cut short.** Keep a copy in the app's own storage until
+  `write` returns, if that matters.
+- **`give_up_access`**, for what the app forgets: Android keeps at most 512 lasting accesses for an
+  app, and drops the oldest without a word. A folder is one, whatever is in it.
+- **From a path**: `UserFile::from_path`, e.g. for a file given on the command line.
+
+On Android the activity has to pass the picker's answer on: a few lines in each app, in
+[doc/android.md](doc/android.md#file-dialogs). How it all works:
+[doc/archive/done-file-dialogs-plan.md](doc/archive/done-file-dialogs-plan.md).
 
 ### Uniforms
 

@@ -2,7 +2,9 @@ use anyhow::{anyhow, Result};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -13,6 +15,7 @@ use feather::featherapp::{
 };
 use feather::scene::Scene;
 use feather::storageprovider::{read_json, write_json, StorageProvider};
+use feather_files::Dialogs;
 
 use super::demo_000_viking_room::VikingRoomDemo;
 use super::demo_001_cuboid::CuboidDemo;
@@ -46,6 +49,7 @@ use super::demo_028_mirror::MirrorDemo;
 use super::demo_029_picking::PickingDemo;
 use super::demo_030_sound::SoundDemo;
 use super::demo_031_ribbons::RibbonsDemo;
+use super::demo_032_files::FilesDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -178,10 +182,13 @@ pub struct DemoContext<'a> {
     /// started with next time (`DemoAction::SetMsaa`).
     pub msaa: u32,
     pub next_msaa: u32,
+    /// The app's file dialogs.
+    pub dialogs: Rc<RefCell<Dialogs>>,
 }
 
 impl<'a> DemoContext<'a> {
-    /// A context with only the assets: no settings, the default MSAA.
+    /// A context with only the assets, for tests: no settings, the default MSAA.
+    #[cfg(test)]
     pub fn new(assets: &'a dyn AssetsProvider) -> Self {
         let msaa = RenderSettings::default().max_msaa_samples;
         Self {
@@ -189,6 +196,7 @@ impl<'a> DemoContext<'a> {
             settings: None,
             msaa,
             next_msaa: msaa,
+            dialogs: Rc::new(RefCell::new(Dialogs::new())),
         }
     }
 }
@@ -329,6 +337,10 @@ pub const DEMOS: &[DemoInfo] = &[
         name: "Ribbons",
         create: |cx| Ok(Box::new(RibbonsDemo::new(cx.assets)?)),
     },
+    DemoInfo {
+        name: "Files",
+        create: |cx| Ok(Box::new(FilesDemo::new(cx)?)),
+    },
 ];
 
 /// The development app: shows one demo at a time. The left and right arrow keys, and the
@@ -358,6 +370,8 @@ pub struct TestApp {
     assets: Box<dyn AssetsProvider>,
     /// Where `TestAppState` is kept.
     storage: Box<dyn StorageProvider>,
+    /// The file dialogs, for the demos.
+    dialogs: Rc<RefCell<Dialogs>>,
     demo_index: usize,
     demo: Box<dyn Demo>,
     hud: TestHud,
@@ -578,11 +592,13 @@ pub fn demo_label(index: usize) -> String {
 }
 
 impl TestApp {
-    /// Creates the app with its `assets`, keeping its state in `storage`. It shows demo
+    /// Creates the app with its `assets`, keeping its state in `storage` and
+    /// asking for files with `dialogs`. It shows demo
     /// `demo_index` (see `DEMOS`) when given, else the demo shown last time, else demo 0.
     pub fn new(
         assets: Box<dyn AssetsProvider>,
         storage: Box<dyn StorageProvider>,
+        dialogs: Dialogs,
         demo_index: Option<usize>,
     ) -> Result<Self> {
         if let Some(dir) = storage.get_base_dir() {
@@ -593,11 +609,13 @@ impl TestApp {
         let msaa = state
             .max_msaa_samples
             .unwrap_or(RenderSettings::default().max_msaa_samples);
-        let demo = create_demo(&*assets, demo_index, &state, msaa)?;
+        let dialogs = Rc::new(RefCell::new(dialogs));
+        let demo = create_demo(&*assets, demo_index, &state, msaa, &dialogs)?;
         let hud = TestHud::new(&*assets)?;
         let mut app = Self {
             assets,
             storage,
+            dialogs,
             demo_index,
             demo,
             hud,
@@ -629,7 +647,13 @@ impl TestApp {
     /// stays and the error is returned.
     fn show_demo(&mut self, index: usize) -> Result<()> {
         self.keep_demo_settings();
-        let mut demo = create_demo(&*self.assets, index, &self.state, self.msaa)?;
+        let mut demo = create_demo(
+            &*self.assets,
+            index,
+            &self.state,
+            self.msaa,
+            &self.dialogs,
+        )?;
         if let Some((width, height)) = self.window {
             demo.on_resized(width, height)?;
         }
@@ -726,6 +750,7 @@ fn create_demo(
     index: usize,
     state: &TestAppState,
     msaa: u32,
+    dialogs: &Rc<RefCell<Dialogs>>,
 ) -> Result<Box<dyn Demo>> {
     let info = DEMOS
         .get(index)
@@ -736,6 +761,7 @@ fn create_demo(
         settings: state.demo_settings.get(&index),
         msaa,
         next_msaa: state.max_msaa_samples.unwrap_or(msaa),
+        dialogs: dialogs.clone(),
     };
     (info.create)(&context)
         .map_err(|e| e.context(format!("Cannot create demo {index} ({})", info.name)))
@@ -768,6 +794,7 @@ mod tests {
         TestApp::new(
             Box::new(SourceAssets),
             Box::new(MemoryStorageProvider::default()),
+            Dialogs::new(),
             demo_index,
         )
     }
@@ -1068,6 +1095,55 @@ mod tests {
         heard(&mut demo);
         demo.update(0.0).unwrap();
         assert!(demo.parts().1.is_paused());
+    }
+
+    /// Without dialogs: what the settings of an earlier run make it do.
+    #[test]
+    fn files_demo_opens_what_was_chosen_before() {
+        use feather_files::{UserFile, UserFolder};
+        let dir = std::env::temp_dir().join(format!("feather-demo-32-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Rock")).unwrap();
+        std::fs::write(dir.join("saved.txt"), [b'x'; 5000]).unwrap();
+        std::fs::write(dir.join("Rock").join("żółw 東.gpd"), b"song").unwrap();
+        let settings = serde_json::json!({
+            "opened": UserFile::from_path(dir.join("none.gpd")).unwrap(),
+            "saved": UserFile::from_path(dir.join("saved.txt")).unwrap(),
+            "folder": UserFolder::from_path(&dir).unwrap(),
+        });
+        let mut context = DemoContext::new(&SourceAssets);
+        context.settings = Some(&settings);
+        let mut demo = FilesDemo::new(&context).unwrap();
+        assert_eq!(demo.settings(), Some(settings.clone()));
+        demo.on_resized(1024, 768).unwrap();
+        let mut time = 0.0;
+        let mut wait_for = |demo: &mut FilesDemo, texts: &[&str]| {
+            let start = Instant::now();
+            loop {
+                time += 1.0;
+                demo.update(time).unwrap();
+                let shown = demo.text();
+                if texts.iter().all(|text| shown.contains(text)) {
+                    break;
+                }
+                assert!(start.elapsed().as_secs() < 20, "{shown}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let listed = "2 files in 2 folders, 5004 bytes";
+        wait_for(&mut demo, &["MISSING: none.gpd", "5000 bytes in", listed]);
+
+        // Shorter contents, then longer ones.
+        demo.on_key_pressed(KeyCode::Digit6).unwrap();
+        wait_for(&mut demo, &["Written, \"saved.txt\", 41 bytes"]);
+        assert_eq!(std::fs::read(dir.join("saved.txt")).unwrap().len(), 41);
+        demo.on_key_pressed(KeyCode::Digit6).unwrap();
+        wait_for(&mut demo, &["Written, \"saved.txt\", 2200 bytes"]);
+        demo.on_key_pressed(KeyCode::Digit7).unwrap();
+        wait_for(&mut demo, &["Made \"Feather_ new.txt\"", "3 files in 2 folders"]);
+        demo.on_key_pressed(KeyCode::Digit8).unwrap();
+        wait_for(&mut demo, &["Opened: nothing yet", "Folder: none yet"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2507,7 +2583,7 @@ mod tests {
     #[test]
     fn the_app_keeps_demo_settings_and_msaa() {
         let (dir, storage) = temp_storage("demo-settings");
-        let mut app = TestApp::new(Box::new(SourceAssets), storage(), Some(26)).unwrap();
+        let mut app = TestApp::new(Box::new(SourceAssets), storage(), Dialogs::new(), Some(26)).unwrap();
         assert_eq!(app.render_settings().max_msaa_samples, 4);
         // X: no extras, the demo created again.
         app.on_key_pressed(KeyCode::KeyX).unwrap();
@@ -2517,7 +2593,7 @@ mod tests {
         app.on_key_pressed(KeyCode::KeyM).unwrap();
         assert_eq!(app.render_settings().max_msaa_samples, 4);
         drop(app);
-        let mut app = TestApp::new(Box::new(SourceAssets), storage(), None).unwrap();
+        let mut app = TestApp::new(Box::new(SourceAssets), storage(), Dialogs::new(), None).unwrap();
         assert_eq!(app.demo_index, 26);
         assert_eq!(app.render_settings().max_msaa_samples, 1);
         assert!(app.demo.scene().find_node("Extras").is_none());
@@ -2575,6 +2651,7 @@ mod tests {
         let mut app = TestApp::new(
             Box::new(SourceAssets),
             Box::new(SharedStorage(storage.clone())),
+            Dialogs::new(),
             None,
         )
         .unwrap();
@@ -3353,23 +3430,23 @@ mod tests {
     fn the_demo_is_remembered() {
         let (dir, storage) = temp_storage("remembered");
         // First run: demo 0, then 1, 2.
-        let mut app = TestApp::new(Box::new(SourceAssets), storage(), None).unwrap();
+        let mut app = TestApp::new(Box::new(SourceAssets), storage(), Dialogs::new(), None).unwrap();
         assert_eq!(app.demo_index, 0);
         app.on_key_pressed(KeyCode::ArrowRight).unwrap();
         app.on_key_pressed(KeyCode::ArrowRight).unwrap();
         // Killed in the background: no `on_destroy`, the change was saved already.
         drop(app);
-        let mut app = TestApp::new(Box::new(SourceAssets), storage(), None).unwrap();
+        let mut app = TestApp::new(Box::new(SourceAssets), storage(), Dialogs::new(), None).unwrap();
         assert_eq!(app.demo_index, 2);
         // A demo given on the command line wins, and is saved on suspend.
-        let mut app2 = TestApp::new(Box::new(SourceAssets), storage(), Some(5)).unwrap();
+        let mut app2 = TestApp::new(Box::new(SourceAssets), storage(), Dialogs::new(), Some(5)).unwrap();
         assert_eq!(app2.demo_index, 5);
         app2.on_suspended().unwrap();
-        let app3 = TestApp::new(Box::new(SourceAssets), storage(), None).unwrap();
+        let app3 = TestApp::new(Box::new(SourceAssets), storage(), Dialogs::new(), None).unwrap();
         assert_eq!(app3.demo_index, 5);
         // And on destroy.
         app.on_destroy();
-        let app4 = TestApp::new(Box::new(SourceAssets), storage(), None).unwrap();
+        let app4 = TestApp::new(Box::new(SourceAssets), storage(), Dialogs::new(), None).unwrap();
         assert_eq!(app4.demo_index, 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -3379,7 +3456,7 @@ mod tests {
         let (dir, storage) = temp_storage("bad-state");
         storage().write(STATE_FILE, b"{ broken").unwrap();
         assert_eq!(
-            TestApp::new(Box::new(SourceAssets), storage(), None)
+            TestApp::new(Box::new(SourceAssets), storage(), Dialogs::new(), None)
                 .unwrap()
                 .demo_index,
             0
@@ -3394,7 +3471,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            TestApp::new(Box::new(SourceAssets), storage(), None)
+            TestApp::new(Box::new(SourceAssets), storage(), Dialogs::new(), None)
                 .unwrap()
                 .demo_index,
             0
@@ -3404,7 +3481,7 @@ mod tests {
             .write(STATE_FILE, br#"{ "demo": 3, "zoom": 2.0 }"#)
             .unwrap();
         assert_eq!(
-            TestApp::new(Box::new(SourceAssets), storage(), None)
+            TestApp::new(Box::new(SourceAssets), storage(), Dialogs::new(), None)
                 .unwrap()
                 .demo_index,
             3

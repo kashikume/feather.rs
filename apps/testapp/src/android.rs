@@ -12,6 +12,7 @@ use feather::dirstorageprovider::DirStorageProvider;
 use feather::AndroidApp;
 
 use feather::featherapp::FeatherApp;
+use feather_files::Dialogs;
 
 use crate::testapp::testapp::TestApp;
 
@@ -51,7 +52,7 @@ fn run(app: AndroidApp) -> Result<()> {
     let assets = Box::new(AndroidAssetsProvider::new(&app));
     // The app's internal storage: the demo shown last is kept there.
     let storage = Box::new(DirStorageProvider::android(&app)?);
-    let test_app = TestApp::new(assets, storage, None)?;
+    let test_app = TestApp::new(assets, storage, Dialogs::android(&app), None)?;
     let window =
         Window::default_attributes().with_title(test_app.window_title().unwrap_or_default());
     App::run(event_loop, window, Box::new(test_app))
@@ -82,4 +83,16 @@ extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeRequest
     _this: *mut std::ffi::c_void,
 ) {
     feather::app::request_exit();
+}
+
+/// `MainActivity.nativeActivityResult()`: another activity, the file picker, was closed.
+#[no_mangle]
+unsafe extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeActivityResult(
+    env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    request_code: i32,
+    result_code: i32,
+    data: *mut std::ffi::c_void,
+) {
+    feather_files::android::activity_result(env, request_code, result_code, data);
 }

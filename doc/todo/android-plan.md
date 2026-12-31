@@ -30,6 +30,13 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
   ([done-audio-plan.md](../archive/done-audio-plan.md)).
 - **Demo 31** (ribbons): runs, with the pennant's mesh built again every frame
   ([done-ribbon-mesh-builder-plan.md](../archive/done-ribbon-mesh-builder-plan.md)).
+- **Demo 32** (file dialogs), which hasn't been run on a phone at all. Open, save and folder, each
+  also cancelled; a file of the wrong kind; writing the saved file, longer and then shorter; a new file
+  in the folder; the names, with Polish letters. All of it on the phone's storage and in a cloud,
+  such as OneDrive (does it offer folders?). Then the three choices again after ending the app and
+  after restarting the phone; a file deleted meanwhile; the app killed while the picker is open
+  (`adb shell am kill`); rotating in the picker; how long a folder of 1000 files takes
+  ([done-file-dialogs-plan.md](../archive/done-file-dialogs-plan.md)).
 - **Measurements** in demo 26, the builds or switches in turn: levels of detail, reusing the last
   node's packing (6601a6e), and the GPU's time part by part. Frustum culling and the pipeline cache:
   *Still to measure* in [engine-performance-improvements.md](engine-performance-improvements.md).
