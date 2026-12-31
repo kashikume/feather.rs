@@ -43,6 +43,7 @@ use super::demo_026_city_benchmark::CityBenchmarkDemo;
 use super::demo_027_instancing::InstancingDemo;
 use super::demo_028_mirror::MirrorDemo;
 use super::demo_029_picking::PickingDemo;
+use super::demo_030_sound::SoundDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -117,6 +118,13 @@ pub trait Demo {
     }
     /// A key passed to `on_key_pressed` let go (`FeatherApp::on_key_released`).
     fn on_key_released(&mut self, _key: KeyCode) -> Result<()> {
+        Ok(())
+    }
+    /// The app goes to the background (`FeatherApp::on_suspended`), and is back.
+    fn on_suspended(&mut self) -> Result<()> {
+        Ok(())
+    }
+    fn on_resumed(&mut self) -> Result<()> {
         Ok(())
     }
     /// What the engine drew in the last frame (`FeatherApp::on_frame_stats`).
@@ -305,6 +313,10 @@ pub const DEMOS: &[DemoInfo] = &[
         name: "Picking",
         create: |cx| Ok(Box::new(PickingDemo::new(cx.assets)?)),
     },
+    DemoInfo {
+        name: "Sound",
+        create: |cx| Ok(Box::new(SoundDemo::new(cx.assets)?)),
+    },
 ];
 
 /// The development app: shows one demo at a time. The left and right arrow keys, and the
@@ -392,7 +404,11 @@ impl FeatherApp for TestApp {
     /// Android may end the process in the background without `on_destroy`.
     fn on_suspended(&mut self) -> Result<()> {
         self.save_state();
-        Ok(())
+        self.demo.on_suspended()
+    }
+
+    fn on_resumed(&mut self) -> Result<()> {
+        self.demo.on_resumed()
     }
 
     /// The demo's scenes, then the HUD (unless hidden).
@@ -961,6 +977,54 @@ mod tests {
         camera.set_screen_dimention(1000, 800);
         let p = camera.get_projection() * camera.get_view() * point.extend(1.0);
         ((p.x / p.w + 1.0) * 500.0, (p.y / p.w + 1.0) * 400.0)
+    }
+
+    #[test]
+    fn sound_demo_plays_slows_down_and_moves() {
+        use feather_audio::Frame;
+        let mut demo = SoundDemo::new(&SourceAssets).unwrap();
+        demo.on_resized(1024, 768).unwrap();
+        let heard = |demo: &mut SoundDemo| {
+            let mut out: Vec<Frame> = vec![[0.0; 2]; 24000];
+            demo.parts().0.render(&mut out);
+            out.iter().any(|f| f[0].abs() > 0.05)
+        };
+        assert!(heard(&mut demo));
+        for key in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit2] {
+            demo.on_key_pressed(key).unwrap();
+        }
+        assert!(heard(&mut demo));
+        assert_eq!(demo.parts().0.stats().voices, 4);
+        assert_eq!(demo.parts().0.stats().clipped, 0);
+
+        // The buttons: the first of the second row, below the waveform.
+        let click = |demo: &mut SoundDemo, x: f32, y: f32| {
+            demo.on_mouse_button(MouseButton::Left, true, x, y).unwrap();
+            demo.on_mouse_button(MouseButton::Left, false, x, y)
+                .unwrap();
+        };
+        for _ in 0..12 {
+            click(&mut demo, 120.0, 310.0);
+        }
+        assert_eq!(demo.parts().2.get(), 0.2);
+        assert_eq!(demo.caption(), Some("speed 20 %, low pass off"));
+        demo.on_key_pressed(KeyCode::KeyL).unwrap();
+        demo.on_key_pressed(KeyCode::Equal).unwrap();
+        assert_eq!(demo.caption(), Some("speed 30 %, low pass on"));
+
+        // The middle of the waveform is the middle of the phrase. What was mixed just now is
+        // only about to be heard, so the position may be a little before it.
+        click(&mut demo, 512.0, 100.0);
+        assert!(heard(&mut demo));
+        let (_, phrase, _) = demo.parts();
+        let middle = phrase.sound().duration() / 2.0;
+        let position = phrase.position();
+        assert!((middle - 0.05..middle + 0.25).contains(&position), "{position}");
+
+        demo.on_key_pressed(KeyCode::Space).unwrap();
+        heard(&mut demo);
+        demo.update(0.0).unwrap();
+        assert!(demo.parts().1.is_paused());
     }
 
     #[test]

@@ -14,6 +14,7 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 feather.workspace = true
+feather-audio.workspace = true
 feather-ui.workspace = true
 anyhow.workspace = true
 cgmath.workspace = true

@@ -146,6 +146,12 @@ pub trait FeatherApp {
         Ok(())
     }
 
+    /// The app is back from the background, after `on_suspended`: go on with what was stopped
+    /// there (e.g. sound). `on_resized` has been called with the window's size.
+    fn on_resumed(&mut self) -> Result<()> {
+        Ok(())
+    }
+
     /// Text for the window's title bar. `None` leaves the title the window was created with.
     /// The engine applies this at startup and after each key press or mouse click.
     fn window_title(&self) -> Option<String> {

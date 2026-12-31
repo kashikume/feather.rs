@@ -1,0 +1,12 @@
+[package]
+name = "feather-audio"
+version = "0.0.1"
+edition.workspace = true
+description = "Sound: a mixer of any number of sounds, each through its own effects, on Windows and Android."
+
+[dependencies]
+cpal.workspace = true
+log.workspace = true
+rtrb.workspace = true
+symphonia.workspace = true
+thiserror.workspace = true

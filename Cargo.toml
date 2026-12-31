@@ -11,6 +11,7 @@ edition = "2021"
 
 [workspace.dependencies]
 feather = { path = "crates/feather" }
+feather-audio = { path = "crates/feather-audio" }
 feather-build = { path = "crates/feather-build" }
 feather-fmesh = { path = "crates/feather-fmesh" }
 feather-ui = { path = "crates/feather-ui" }
@@ -22,10 +23,13 @@ ab_glyph = "0.2"
 anyhow = "1"
 log = "0.4"
 cgmath = "0.18"
+cpal = { version = "0.18.2", features = ["realtime"] }
 crc32fast = "1"
 miniz_oxide = "0.8"
 png = "0.17"
 pretty_env_logger = "0.5"
+rtrb = "0.4"
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "pcm", "wav", "id3v2", "opt-simd"] }
 thiserror = "1"
 ttf-parser = "0.25"
 tobj = { version = "3", features = ["log"] }
@@ -42,6 +46,16 @@ opt-level = 3
 [profile.dev.package.feather-fmesh]
 opt-level = 3
 [profile.dev.package.miniz_oxide]
+opt-level = 3
+# Mixing has to keep up with the speakers and decoding goes through millions of samples, also in
+# debug builds.
+[profile.dev.package.feather-audio]
+opt-level = 3
+[profile.dev.package.symphonia-core]
+opt-level = 3
+[profile.dev.package.symphonia-bundle-mp3]
+opt-level = 3
+[profile.dev.package.symphonia-codec-pcm]
 opt-level = 3
 
 # winit 0.30.13 makes the window grow while it is dragged between screens with different DPI

@@ -427,8 +427,8 @@ impl App {
     }
 
     /// Makes a new surface for `window` and a swapchain for it, after `suspend`, and tells the app
-    /// the window's size. For winit's `Resumed` after a `Suspended`. Does nothing when not
-    /// suspended.
+    /// the window's size and that it is back. For winit's `Resumed` after a `Suspended`. Does
+    /// nothing when not suspended.
     pub unsafe fn resume(&mut self, window: &Window) -> Result<()> {
         if !self.suspended {
             return Ok(());
@@ -452,6 +452,9 @@ impl App {
             if let Err(e) = self.data.app.on_resized(size.width, size.height) {
                 log::error!("Handling the window size after resuming failed: {e:#}");
             }
+        }
+        if let Err(e) = self.data.app.on_resumed() {
+            log::error!("The app's resume handler failed: {e:#}");
         }
         Ok(())
     }

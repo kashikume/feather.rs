@@ -78,6 +78,9 @@ What works today:
   background and back, and back to leave; see [doc/android.md](doc/android.md)
 - A UI library, `feather-ui` (after the C++ engine's `featherui`): a hud drawn in a scene of its
   own, with layouts, labels, buttons and scrollbars, laid out in the window and fed the mouse
+- Sound, `feather-audio`: several sounds (WAV, MP3) mixed at once, each through its own effects
+  first, built in (slowing down without changing the pitch, a low pass) or the app's; on Windows
+  and Android, see [Sound](#sound)
 - MSAA (4× by default; the app can choose the sample count and turn on sample-rate shading
   with `FeatherApp::render_settings`; with 1 sample the window is drawn straight into the
   swapchain image, with no resolve)
@@ -166,6 +169,7 @@ goes to the demo alone.
 | 27   | Instancing  | 64 × 64 cubes, each its own node with its own colour, rising and falling in a ripple, drawn in one call (up to 1,024 a call): the shortest example of an instanced shader (the model matrix and the colour in an instance block). `N` or a click turns instancing off and on; the picture stays the same, the HUD shows the draw calls. See [Instancing](#instancing) |
 | 28   | Mirror      | Demo 18's person walking, with shadows, in front of a mirror: the glass shows the room from wherever the camera is, with a sign on the wall behind the camera reading backwards in it, and under the sign a second mirror, facing the first, so that they reflect each other again and again. The camera sways round the mirror and looks past its edge once on each side. The HUD has a `Texture` line for each mirror drawn. See [Mirrors](#mirrors) |
 | 29   | Picking     | Vases, solid and glass, two boxes and a grille on a floor: a click or a tap turns the object under the pointer lighter and stands a red pin on the place that was hit, along the surface's normal; the HUD names the object and how far it is. The grille can be clicked between its bars, the floor can't be. Drag to turn the camera, `O` switches between perspective and a flat view. See [Picking](#picking) |
+| 30   | Sound       | A guitar phrase playing over and over, with a line moving over its waveform where it is heard; a click on the waveform goes there. `-` and `+` slow it down to 20 % without changing its pitch, `L` turns a low pass on, `Space` pauses it. `1`–`4` play short sounds over it and over each other. Every key has a button too. Below, the mixer's numbers: voices, clipped samples, the longest mix and how much of its time it took, underruns. The sounds are made by `tools/make_sounds.py`. See [Sound](#sound) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -588,6 +592,8 @@ crates/
                      Vulkan object wrappers
   feather-ui/        the UI library (crate `feather_ui`): Hud, widgets (layouts, labels, buttons,
                      scrollbars); testdata/ holds the shaders its unit tests use
+  feather-audio/     sound (crate `feather_audio`, doesn't depend on `feather`): decoding, voices,
+                     effects, the mixer and its output
   feather-build/     build script helpers: compiling shaders with glslc, creating atlases,
                      converting meshes, copying assets
   feather-fmesh/     reading and writing .fmesh files (no Vulkan: used by the engine and the
@@ -661,6 +667,8 @@ pub trait FeatherApp {
     /// Optional: the app goes to the background (Android; F9 in Windows debug builds). Save
     /// here what should survive: Android may end the process without `on_destroy`.
     fn on_suspended(&mut self) -> Result<()> { Ok(()) }
+    /// ... and is back: go on with what was stopped there, e.g. sound.
+    fn on_resumed(&mut self) -> Result<()> { Ok(()) }
 
     /// Optional: the window title. `None` leaves the title the window was created with.
     fn window_title(&self) -> Option<String> { None }
@@ -1127,6 +1135,77 @@ for event in hud.take_events() {
   then gets the drag and the release wherever the pointer goes. The hud's methods return whether
   the UI took the event.
 - There is no clipping yet: widgets must stay in their rectangle themselves.
+
+### Sound
+
+`feather-audio` (crate `feather_audio`) plays any number of sounds at once (64 by default) through
+a mixer. It doesn't depend on the engine: a sound is made of a file's bytes.
+
+```rust
+let mut audio = Audio::new(AudioSettings::default());
+let click = Sound::decode(&assets.get_asset("click.wav")?)?;   // WAV or MP3
+let song = Sound::decode(&assets.get_asset("song.mp3")?)?;
+
+audio.play(&click, PlayOptions::default())?;   // each `play` is another voice
+
+let speed = Param::new(0.5);
+let voice = audio.play(&song, PlayOptions {
+    region: Some(12.0..18.5),                  // seconds, played over and over
+    volume: 0.8,
+    effects: vec![Box::new(TimeStretch::new(speed.clone()))],
+    ..Default::default()
+})?;
+speed.set(0.7);                                // while it plays
+voice.seek(14.0);
+voice.position();                              // seconds in the sound, what is heard now
+
+// on_update: audio.update();   on_suspended: audio.suspend();   on_resumed: audio.resume();
+```
+
+- **`Sound`** is decoded whole, into 16-bit samples in memory (a stereo song of 4 minutes takes
+  about 42 MB), and shared: cloning it is free, and many voices can play it. Decoding a song takes a
+  while; it can be done on another thread.
+- **`Voice`** is the handle to one playing: volume, pan, pause, stop, seek, the region to loop.
+  Changes fade over a few milliseconds, so they don't click. Dropping it leaves the sound playing
+  to its end, so a click needs no bookkeeping; a looped or paused voice stops with it.
+- **Effects** belong to a voice and run in the order they are given, before the mixer.
+  `TimeStretch` (20 to 200 % of the speed, at the same pitch) and `LowPass` come with the crate.
+  A `Param` is a number the app changes while the effect uses it; one can drive several voices.
+- **The mixer** works at 48 kHz in stereo and converts every sound to that. What is louder than
+  the output can take is clipped, and counted in `Audio::stats`.
+- **`Audio::update`**, called every frame, frees finished voices and opens the output again when
+  it failed or went away. With no output at all everything works, silently.
+- **In the background** the app decides: without `suspend` the sound goes on on Android.
+- **Tests** should use `Audio::silent`, which never opens an output; `Audio::render` gives the
+  samples.
+
+An effect of the app's own implements `Effect`. It asks its input for as many samples as it needs,
+so it can take fewer or more than it gives. This one makes a tremolo:
+
+```rust
+struct Tremolo { rate: f32, time: f32 }
+
+impl Effect for Tremolo {
+    fn prepare(&mut self, sample_rate: u32) {
+        self.rate = 1.0 / sample_rate as f32;
+    }
+
+    fn process(&mut self, input: &mut dyn Input, out: &mut [Frame]) -> usize {
+        let frames = input.read(out);
+        for frame in &mut out[..frames] {
+            let volume = 0.7 + 0.3 * (self.time * 6.0 * std::f32::consts::TAU).sin();
+            self.time = (self.time + self.rate) % 1.0;
+            *frame = frame.map(|sample| sample * volume);
+        }
+        frames   // fewer than asked: the sound has ended
+    }
+}
+```
+
+`process` runs on the sound's thread, which must never wait: allocate in `prepare`, and take no
+locks. An effect that changes the time also tells its `rate` and what is `pending`, so that
+`Voice::position` stays right; one that remembers samples forgets them in `reset`, called when the
+voice moves. How it all works: [doc/archive/done-audio-plan.md](doc/archive/done-audio-plan.md).
 
 ### Uniforms
 

@@ -934,6 +934,8 @@ Errors, such as a missing asset or a panic, show here.
   lighting with a highlight; demo 6 loads OBJ meshes like this feather.
 - **Finding what was clicked or tapped**: `Scene::pick`, see the README's
   [Picking](../../README.md#picking); demo 29 shows it.
+- **Sound**: [A sound on a click](#a-sound-on-a-click), below; then the README's
+  [Sound](../../README.md#sound) and demo 30, for several sounds at once and effects.
 - **The scene file format**: [../scene-format.md](../scene-format.md).
 - **Many copies of a mesh** (trees, crowds, letters): put the values that differ between them,
   at least the model matrix, in an instance block, and the engine draws them with one call:
@@ -948,6 +950,79 @@ Errors, such as a missing asset or a panic, show here.
   `app/build.gradle.kts` (`namespace`, `applicationId`), in `MainActivity.kt` (its `package` line
   and its folder) and in the JNI name in `src/android.rs`; the library's name
   `hello_feather_app` in `Cargo.toml` and the manifest's `lib_name`.
+
+### A sound on a click
+
+Sound is in a crate of its own, `feather-audio`. Add it to `[dependencies]` in `Cargo.toml`:
+
+```toml
+feather-audio = { git = "https://github.com/kashikume/feather.rs" }
+```
+
+Put a short WAV or MP3 file in `resources/`, as `click.wav`; `build.rs` copies it to the assets
+with the rest. Any will do, e.g. feather.rs's `apps/testapp/resources/demo_030_string.wav`.
+
+In `src/lib.rs`, add the imports, two fields, and load the sound in `new`:
+
+```rust
+use feather_audio::{Audio, AudioSettings, PlayOptions, Sound};
+use winit::event::MouseButton;
+
+pub struct FeatherDemo {
+    scene: Scene,
+    /// The handle of the node `Feather` in the scene, which holds the vane and the shaft.
+    feather: usize,
+    audio: Audio,
+    click: Sound,
+}
+
+// in `new`, replacing `Ok(Self { scene, feather })`:
+        let audio = Audio::new(AudioSettings::default());
+        let click = Sound::decode(&assets.get_asset("click.wav")?)?;
+        Ok(Self { scene, feather, audio, click })
+```
+
+and these methods to `impl FeatherApp for FeatherDemo`:
+
+```rust
+    /// The mouse, or on Android a finger.
+    fn on_mouse_button(
+        &mut self,
+        _button: MouseButton,
+        pressed: bool,
+        _x: f32,
+        _y: f32,
+    ) -> Result<()> {
+        if pressed {
+            self.audio.play(&self.click, PlayOptions::default())?;
+        }
+        Ok(())
+    }
+
+    fn on_suspended(&mut self) -> Result<()> {
+        self.audio.suspend();
+        Ok(())
+    }
+
+    fn on_resumed(&mut self) -> Result<()> {
+        self.audio.resume();
+        Ok(())
+    }
+```
+
+Last, call `self.audio.update();` at the start of `on_update`.
+
+- Click quickly: each `play` is another voice, and they sound over each other.
+- `update` frees the voices that have ended, and opens the output again when it went away, e.g.
+  with headphones. On a computer without sound the app runs all the same, silently.
+- Without `suspend` and `resume`, sound would go on in the background on Android.
+- Nothing changes in the Android project: playing sound needs no permission.
+- In debug builds decoding a long file is slow, as Cargo doesn't optimize it. Add to `Cargo.toml`:
+
+  ```toml
+  [profile.dev.package."*"]
+  opt-level = 3
+  ```
 
 ### Updating the engine
 

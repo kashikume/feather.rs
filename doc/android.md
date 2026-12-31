@@ -47,7 +47,8 @@ start ──▶ Resumed (first) ──▶ engine created: Vulkan device, surface
                │                                        │
                ▼                                        │
           Resumed ────▶ surface and swapchain made      │
-                        again; app.on_resized() ────────┘
+                        again; app.on_resized(),        │
+                        app.on_resumed() ───────────────┘
 
 window closed (Windows) / back (Android: request_exit) ──▶ exiting ──▶ engine and app destroyed
 ```
@@ -58,8 +59,11 @@ What an app can count on across `Suspended` / `Resumed`:
   atlases (the Vulkan device stays). Nothing has to be reloaded.
 - **Rebuilt by the engine**: the surface, the swapchain and what depends on them (pipelines,
   framebuffers). This is the same work as when the window is resized.
-- **Told to the app**: `on_suspended` before each `Suspended`, and `on_resized` with the
-  window's size after each `Resumed`, since it may have changed meanwhile.
+- **Told to the app**: `on_suspended` before each `Suspended`; after each `Resumed`, `on_resized`
+  with the window's size, since it may have changed meanwhile, then `on_resumed`.
+- **Sound goes on by itself**: it has its own thread. An app that should be silent in the
+  background calls `Audio::suspend` in `on_suspended` and `Audio::resume` in `on_resumed`
+  ([Sound](../README.md#sound)). It needs no permission and no setup in Gradle.
 - **Maybe never coming back**: Android may kill a process in the background to free memory,
   without any further call (no `on_destroy`). What should survive is saved in `on_suspended`
   (see *Storage*).

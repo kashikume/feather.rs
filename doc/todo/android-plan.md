@@ -19,6 +19,11 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
   billboards, the vehicles' interiors, the rooms behind the windows and the people, up close.
 - **Demo 28** (mirrors): runs, and the pass's GPU and CPU time.
 - **Demo 29** (picking): by finger, and how long a click takes in a large scene.
+- **Demo 30** (sound), which hasn't been run on a phone at all: that it is heard; the time from a
+  touch to its sound; whether the line on the waveform agrees with what is heard; the longest mix
+  and underruns with the phrase slowed down; silence in the background and going on after it;
+  headphones plugged in and out, also Bluetooth
+  ([done-audio-plan.md](../archive/done-audio-plan.md)).
 - **Measurements** in demo 26, the builds or switches in turn: levels of detail, reusing the last
   node's packing (6601a6e), and the GPU's time part by part. Frustum culling and the pipeline cache:
   *Still to measure* in [engine-performance-improvements.md](engine-performance-improvements.md).
