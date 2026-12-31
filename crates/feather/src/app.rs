@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use vulkanalia::loader::{LibloadingLoader, LIBRARY};
@@ -1568,7 +1568,10 @@ impl App {
         let time = match self.data.swapchain.pacing {
             FramePacing::Display => self.clock.tick(now),
             FramePacing::Uncapped => self.clock.real_time(now),
-        } as f32;
+        };
+        let moment = self.start + Duration::from_secs_f64(time);
+        self.data.app.on_frame_moment(moment);
+        let time = time as f32;
         self.data.app.on_update(time)?;
         timings.update = lap();
         self.prepare_scenes(time)?;

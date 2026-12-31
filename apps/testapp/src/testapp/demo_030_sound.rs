@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use anyhow::{anyhow, Result};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
@@ -69,7 +71,8 @@ const BUTTONS: [(Action, &str); 8] = [
 ///
 /// A guitar phrase plays over and over, through two effects: `TimeStretch`, which slows it
 /// down without changing its pitch, and `LowPass`. The line over its waveform is where
-/// `Voice::position` says it is: what is seen there should be what is heard. A click on the
+/// `Voice::position_at` says it is at the frame's moment (`FeatherApp::on_frame_moment`), so it
+/// moves evenly: what is seen there should be what is heard. A click on the
 /// waveform goes there. The first row of buttons plays short sounds, over the phrase and over
 /// each other. Below are the mixer's numbers (`Audio::stats`).
 ///
@@ -87,6 +90,8 @@ pub struct SoundDemo {
     phrase: Voice,
     speed: Param,
     cutoff: Param,
+    /// The moment the frame is drawn for; `None` before the first (and in tests).
+    moment: Option<Instant>,
 }
 
 impl SoundDemo {
@@ -177,6 +182,7 @@ impl SoundDemo {
             phrase,
             speed,
             cutoff,
+            moment: None,
         };
         demo.update_caption();
         demo.hud.update()?;
@@ -262,6 +268,10 @@ impl Demo for SoundDemo {
         self.hud.scene_mut()
     }
 
+    fn on_frame_moment(&mut self, moment: Instant) {
+        self.moment = Some(moment);
+    }
+
     fn update(&mut self, time: f32) -> Result<()> {
         self.audio.update();
         if time - self.stats_shown >= STATS_PERIOD {
@@ -284,7 +294,11 @@ impl Demo for SoundDemo {
         self.hud.update()?;
         // Moved by itself: laying everything out every frame isn't needed.
         let waveform = self.hud.get(self.waveform).unwrap();
-        let cursor = waveform.cursor_at(self.phrase.position());
+        let position = match self.moment {
+            Some(moment) => self.phrase.position_at(moment),
+            None => self.phrase.position(),
+        };
+        let cursor = waveform.cursor_at(position);
         if let Some((node, rect)) = cursor {
             let node = self.hud.scene_mut().get_node_mut(node).unwrap();
             node.set_transform(quad_transform(rect, 0.2));

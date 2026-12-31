@@ -1,4 +1,5 @@
 use std::f64::consts::PI;
+use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -255,7 +256,7 @@ fn moving_and_stopping_fade() {
     let out = left(&render(&mut audio, 1000));
     assert!(largest_step(&out) < 0.01);
     assert!(out.iter().any(|&s| s < 0.01));
-    assert!((voice.position_at(audio_time(&voice)) - (0.5 + 760.0 / 48000.0)).abs() < 1e-3);
+    assert!((voice.position_since_epoch(audio_time(&voice)) - (0.5 + 760.0 / 48000.0)).abs() < 1e-3);
     voice.stop();
     let out = left(&render(&mut audio, 1000));
     assert!(largest_step(&out) < 0.01);
@@ -478,6 +479,112 @@ fn position_goes_through_the_chain() {
     assert_eq!(heard.rate, 0.25);
 }
 
+/// Plays 2 s in frames of a 60 Hz display, one of them begun 30 ms late, and gives the positions
+/// for the moments `asked` makes of each frame's even one and the one it is begun at.
+fn frame_positions(speed: f32, asked: impl Fn(f64, f64) -> f64) -> Vec<f64> {
+    let mut audio = audio();
+    let options = PlayOptions {
+        effects: vec![Box::new(TimeStretch::new(Param::new(speed)))],
+        ..Default::default()
+    };
+    let voice = audio.play(&constant(1, 48000 * 3), options).unwrap();
+    let mut out = [[0.0; 2]; 480];
+    audio.render(&mut out);
+    let first = audio_time(&voice);
+    // `render` takes the real time for the time of what it makes; here a block lasts 10 ms.
+    let mut heard = voice.heard();
+    let (start, step) = (heard.position, 0.01 * speed as f64);
+    let mut blocks = 0;
+    (0..120)
+        .map(|frame| {
+            let even = frame as f64 / 60.0;
+            let begun = even + if frame == 60 { 0.03 } else { 0.0 };
+            // The audio thread goes on by itself, about 30 ms ahead of what is heard.
+            while (blocks as f64) * 0.01 < begun + 0.03 {
+                blocks += 1;
+                heard.position = start + blocks as f64 * step;
+                heard.at = ((first + blocks as f64 * 0.01) * 1e9) as u64;
+            }
+            voice.set_heard(heard);
+            voice.position_since_epoch(first + asked(even, begun))
+        })
+        .collect()
+}
+
+/// The steps from one position to the next, in frames of 60 Hz at full speed.
+fn steps(positions: &[f64]) -> Vec<f64> {
+    positions.windows(2).map(|p| (p[1] - p[0]) * 60.0).collect()
+}
+
+#[test]
+fn a_frame_held_up_does_not_move_the_position_of_its_moment() {
+    for speed in [1.0, 0.5] {
+        let even = steps(&frame_positions(speed, |even, _| even));
+        for step in &even {
+            assert!((step / speed as f64 - 1.0).abs() < 0.01, "{even:?}");
+        }
+        // The moment it is begun at: a jump, and then nearly nothing.
+        let uneven = steps(&frame_positions(speed, |_, begun| begun));
+        assert!(uneven[59] / speed as f64 > 2.5, "{uneven:?}");
+        assert!(uneven[60] / speed as f64 <= 0.0, "{uneven:?}");
+    }
+}
+
+#[test]
+fn earlier_and_equal_moments_do_not_move_the_position() {
+    let mut audio = audio();
+    let voice = audio.play(&constant(1, 48000), Default::default()).unwrap();
+    render(&mut audio, 480);
+    let at = audio_time(&voice);
+    let first = voice.position_since_epoch(at);
+    assert_eq!(voice.position_since_epoch(at), first);
+    assert_eq!(voice.position_since_epoch(at - 0.004), first);
+    // Not counted twice.
+    let later = voice.position_since_epoch(at + 0.01);
+    assert!((later - first - 0.01).abs() < 1e-9, "{first} {later}");
+    // Moved elsewhere, it is there at once, also for an earlier moment.
+    voice.seek(0.5);
+    render(&mut audio, 4800);
+    let moved = voice.position_since_epoch(at + 0.005);
+    assert!(moved > 0.4, "{moved}");
+}
+
+#[test]
+fn an_earlier_moment_does_not_go_back_round_a_region() {
+    let mut audio = audio();
+    let options = PlayOptions {
+        region: Some(0.0..0.5),
+        ..Default::default()
+    };
+    let voice = audio.play(&constant(1, 48000), options).unwrap();
+    render(&mut audio, 480);
+    let at = audio_time(&voice);
+    let mut heard = voice.heard();
+    // Heard at `at`: 1 ms after the start, gone round.
+    heard.position = 0.001;
+    heard.looped = true;
+    voice.set_heard(heard);
+    let first = voice.position_since_epoch(at);
+    assert!((first - 0.001).abs() < 1e-6, "{first}");
+    // 4 ms earlier it was 3 ms before the end.
+    assert_eq!(voice.position_since_epoch(at - 0.004), first);
+    let later = voice.position_since_epoch(at + 0.01);
+    assert!((later - first - 0.01).abs() < 1e-9, "{first} {later}");
+}
+
+#[test]
+fn moments_are_those_of_the_system() {
+    let mut audio = audio();
+    let voice = audio.play(&constant(1, 48000), Default::default()).unwrap();
+    render(&mut audio, 480);
+    let now = Instant::now();
+    let first = voice.position_at(now);
+    let later = voice.position_at(now + Duration::from_millis(20));
+    assert!((later - first - 0.02).abs() < 1e-3, "{first} {later}");
+    // Before the sound was opened at all.
+    assert_eq!(voice.position_at(now - Duration::from_secs(1)), later);
+}
+
 #[test]
 fn position_moves_smoothly_and_wraps() {
     let mut audio = audio();
@@ -495,7 +602,7 @@ fn position_moves_smoothly_and_wraps() {
         let at = audio_time(&voice);
         // The block just rendered is being heard.
         for part in 0..4 {
-            let position = voice.position_at(at - 0.01 + part as f64 * 0.0025);
+            let position = voice.position_since_epoch(at - 0.01 + part as f64 * 0.0025);
             assert!((0.0..0.5).contains(&position), "{position}");
             wraps += usize::from(position < last - 0.25);
             last = position;

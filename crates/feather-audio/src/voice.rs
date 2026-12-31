@@ -238,9 +238,20 @@ impl Voice {
     }
 
     /// The place in the sound that is heard now, in seconds. It moves smoothly, by the clock, so
-    /// that a picture can follow it.
+    /// that a picture can follow it. A picture drawn in frames should ask for the frame's moment
+    /// instead (`position_at`): the moments its code runs at are less even.
     pub fn position(&self) -> f64 {
-        self.position_at(self.epoch.elapsed().as_secs_f64())
+        self.position_at(Instant::now())
+    }
+
+    /// The place in the sound that is heard at `moment`, in seconds: like `position`, for a
+    /// moment close to now (a few tens of milliseconds before or after). With feather, that of
+    /// `FeatherApp::on_frame_moment`.
+    ///
+    /// Moments are meant to go on. One not after the last asked for, here or by `position`, gets
+    /// the last answer again, unless the voice was moved since.
+    pub fn position_at(&self, moment: Instant) -> f64 {
+        self.position_since_epoch(moment.saturating_duration_since(self.epoch).as_secs_f64())
     }
 
     #[cfg(test)]
@@ -248,14 +259,21 @@ impl Voice {
         self.shared.heard.load()
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_heard(&self, heard: Heard) {
+        self.shared.heard.store(heard);
+    }
+
     /// `now` in seconds since the `Audio` was made.
-    pub(crate) fn position_at(&self, now: f64) -> f64 {
+    pub(crate) fn position_since_epoch(&self, now: f64) -> f64 {
         let heard = self.shared.heard.load();
         let ahead = (now - heard.at as f64 / 1e9).min(COAST);
         let mut target = heard.position + ahead * heard.rate;
+        let mut region = None;
         if let Some((start, end)) = self.shared.region() {
             let rate = self.sound.sample_rate() as f64;
             let (start, end) = (start as f64 / rate, end as f64 / rate);
+            region = Some(end - start);
             if target >= end || (heard.looped && target < start) {
                 target = start + (target - start).rem_euclid(end - start);
             }
@@ -269,7 +287,15 @@ impl Voice {
                 let passed = (now - last.at).max(0.0);
                 let expected = last.position + passed * last.rate;
                 let off = target - expected;
-                if off.abs() > SMOOTHED {
+                if now <= last.at {
+                    // Round the end of the region it may be on the other side, and still near.
+                    let round = region.map_or(f64::INFINITY, |length| (length - off.abs()).abs());
+                    if off.abs().min(round) <= SMOOTHED {
+                        // The clock stays where it is: set back, it would count this time twice.
+                        return last.position;
+                    }
+                    target
+                } else if off.abs() > SMOOTHED {
                     target
                 } else {
                     expected + off * (1.0 - (-passed / SMOOTHING).exp())

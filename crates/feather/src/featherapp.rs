@@ -1,6 +1,7 @@
 use crate::scene::Scene;
 use crate::storageprovider::StorageProvider;
 use anyhow::Result;
+use std::time::Instant;
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
@@ -46,7 +47,7 @@ pub trait FeatherApp {
     /// Called for every frame, before it is drawn: puts the scenes in the state to show at
     /// `time`, in seconds since the engine started.
     ///
-    /// Move things by `time`, not by a clock read here. With `FramePacing::Display` (the default)
+    /// Move things by `time`, not by a clock read here (`on_frame_moment` has it as an `Instant`). With `FramePacing::Display` (the default)
     /// the calls come one display refresh apart, but now and then one is late and the next
     /// early, though the display shows both in turn. `time` leaves that out: it goes on as evenly
     /// as the display, so what moves at a constant speed looks smooth. It stays within a
@@ -59,6 +60,12 @@ pub trait FeatherApp {
     ///
     /// An error ends the app.
     fn on_update(&mut self, time: f32) -> Result<()>;
+
+    /// Called right before every `on_update`: the same moment as its `time`, for what has a
+    /// clock of its own, e.g. `Voice::position_at` of feather-audio. It goes on as evenly as
+    /// `time`, never back, and can be a little before or after `Instant::now()`.
+    fn on_frame_moment(&mut self, _moment: Instant) {}
+
     fn on_destroy(&mut self);
 
     fn get_num_scenes_to_render(&self) -> usize;
@@ -285,7 +292,7 @@ pub struct FrameTimings {
     /// `FramePacing::Display` it is most of what the frame leaves of the refresh; with
     /// `Uncapped`, large when the GPU, not the CPU, sets the frame rate.
     pub wait: f32,
-    /// The app's `on_update`.
+    /// The app's `on_frame_moment` and `on_update`.
     pub update: f32,
     /// Getting the scenes ready: animations, new meshes placed in mesh buffers, node transforms
     /// and uniforms (`Scene::update_nodes`).

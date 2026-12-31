@@ -654,6 +654,9 @@ pub trait FeatherApp {
     fn on_render(&mut self) -> Result<()>;
     /// Before every frame: `time` is in seconds since the start (see "Frame pacing" below).
     fn on_update(&mut self, time: f32) -> Result<()>;
+    /// Optional: called right before it with the same moment as an `Instant`, for what has a
+    /// clock of its own, like a sound's position.
+    fn on_frame_moment(&mut self, moment: Instant) {}
     fn on_destroy(&mut self);
 
     fn get_num_scenes_to_render(&self) -> usize;
@@ -708,13 +711,14 @@ Adreno X1-85's does, by 20 to 40 ms, up to twice a second at 60 Hz) and let the 
 The display still shows both in turn, so the `time` passed to `on_update` leaves that out: it goes on
 as evenly as the display (`frameclock.rs`), and stays close to the real time. Move things by `time`:
 at a constant speed they look smooth, as long as a frame takes less than a refresh. A clock read in
-`on_update`, and so `Voice::position`, still has those jerks.
+`on_update`, and so `Voice::position`, still has those jerks. What follows a sound should ask for
+`Voice::position_at(moment)`, with the moment `on_frame_moment` gave for this frame.
 
 The picture is seen a little after its `on_update`: the frame waits for its turn on the display. On
 Windows that is about two or three refreshes (33 to 50 ms at 60 Hz, worked out from the three
 images the engine draws in turn, not measured), a refresh or two more than uncapped. Something that
 follows a sound therefore trails what is heard by that much; to line them up, draw where the sound
-will be then: `voice.position()` plus that time (times the speed it is played at).
+will be then: `voice.position_at(moment)` plus that time (times the speed it is played at).
 
 `FramePacing::Uncapped` draws as many frames as the GPU can, for benchmarks: demo 26 asks for it
 during its runs on Windows. The updates then come unevenly, and what moves judders. The driver may
@@ -1197,6 +1201,7 @@ let voice = audio.play(&song, PlayOptions {
 speed.set(0.7);                                // while it plays
 voice.seek(14.0);
 voice.position();                              // seconds in the sound, what is heard now
+voice.position_at(moment);                     // at a frame's moment: see "Frame pacing"
 
 // on_update: audio.update();   on_suspended: audio.suspend();   on_resumed: audio.resume();
 ```

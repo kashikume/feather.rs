@@ -3,6 +3,7 @@ use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -128,6 +129,8 @@ pub trait Demo {
     fn on_resumed(&mut self) -> Result<()> {
         Ok(())
     }
+    /// The moment the next update is for (`FeatherApp::on_frame_moment`).
+    fn on_frame_moment(&mut self, _moment: Instant) {}
     /// What the engine drew in the last frame (`FeatherApp::on_frame_stats`).
     fn on_frame_stats(&mut self, _stats: &FrameStats) {}
     /// Whether the engine draws nodes of instanced shaders together (`FeatherApp::instancing`).
@@ -383,6 +386,10 @@ impl FeatherApp for TestApp {
     fn on_render(&mut self) -> Result<()> {
         log::trace!("on_render called");
         Ok(())
+    }
+
+    fn on_frame_moment(&mut self, moment: Instant) {
+        self.demo.on_frame_moment(moment);
     }
 
     fn on_update(&mut self, time: f32) -> Result<()> {
@@ -1128,7 +1135,6 @@ mod tests {
     #[test]
     #[ignore = "a measurement"]
     fn picking_in_the_city() {
-        use std::time::Instant;
         let settings = serde_json::json!({ "level": "heavy" });
         let mut context = DemoContext::new(&SourceAssets);
         context.settings = Some(&settings);
