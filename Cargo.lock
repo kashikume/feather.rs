@@ -569,6 +569,7 @@ dependencies = [
  "cgmath",
  "feather-build",
  "feather-fmesh",
+ "jni",
  "log",
  "mesh-converter",
  "png",

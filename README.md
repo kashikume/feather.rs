@@ -73,6 +73,9 @@ What works today:
 - Mouse input (moves, buttons, wheel) and the window's size passed to the app; on Android,
   touches as the mouse (one finger at a time), and a connected mouse as on Windows (not tried on
   a device yet); the app can tell the two apart (`FeatherApp::on_pointer_kind`)
+- Typed text (`FeatherApp::on_text_input`, `textinput`): characters as the keyboard layout makes them, and, on Android,
+  the on-screen keyboard with its suggestions, see [Text input](#text-input); keys held down repeat
+  (`FeatherApp::on_key_repeated`)
 - Clicks told from drags, double clicks, and a finger held still as the right click
   (`FeatherApp::on_click`, `Click`)
 - Zoom, one call for both platforms (`FeatherApp::on_zoom`, `Zoom`): the mouse wheel on Windows,
@@ -185,6 +188,7 @@ goes to the demo alone.
 | 34   | Stacks      | Layouts that place any number of widgets (`Stack`), in each other: a row of buttons, a row of three parts that share its width as 1 : 2 : 3, a form, and cards as wide as their titles that wrap again when the window is resized, in an area that scrolls as far as they go. A card's button puts it first; the buttons at the top add and remove cards and hide every third. See [Stacks](#stacks) |
 | 35   | Buttons     | Every look of a `Button` side by side: normal, under the pointer, pressed, on and disabled. A toolbar of icons and a menu made from one table of commands, which says in every frame what each one's text and icon are, whether it is on and whether it can be clicked; the menu's texts start at the same place with and without an icon. `Enable the next` enables and disables the button beside it, and `Po polsku` changes the language, which the buttons' sizes follow. Below them contents at the left, in the middle, at the right, and a text too long for its button. See [Buttons](#buttons) |
 | 36   | Display     | What the engine tells of the screen: the scale factor and the safe area's insets in numbers, the safe area outlined (what is outside it is red), and a square of 48 dp in each of its corners. Its units are density-independent pixels. See [The screen](#the-screen) |
+| 37   | Text input  | A line of text typed with a physical or an on-screen keyboard: click or tap it. It shows the cursor, the selection and what the on-screen keyboard is composing (underlined), and stays above that keyboard; buttons start, stop, clear, replace and select; the latest events are listed. While it types, the arrows and `H` are its own. See [Text input](#text-input) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -612,6 +616,8 @@ crates/
     camera.rs        cameras: perspective or orthographic
     display.rs, androiddisplay.rs
                      the screen's scale factor and safe area, and where Android's values come in
+    textinput.rs, androidtext.rs
+                     typed text, and where Android's keys and on-screen keyboard come in
     clip.rs          clips: turning a node's rectangle into the pixels it is drawn in
     shadow.rs, shadowpass.rs
                      shadow lights, and the shadow pass drawing casters into shadow maps
@@ -685,6 +691,12 @@ pub trait FeatherApp {
     /// still down, when the window loses the focus).
     fn on_key_pressed(&mut self, key: KeyCode) -> Result<()> { Ok(()) }
     fn on_key_released(&mut self, key: KeyCode) -> Result<()> { Ok(()) }
+    /// Optional: a key passed to `on_key_pressed` is held down; comes as often as the system repeats it.
+    fn on_key_repeated(&mut self, key: KeyCode) -> Result<()> { Ok(()) }
+    /// Optional: what the user types, between `textinput::start` and `stop`; see "Text input" below.
+    fn on_text_input(&mut self, input: &TextInput) -> Result<()> { Ok(()) }
+    /// Optional: how many pixels of the window's bottom Android's on-screen keyboard covers.
+    fn on_keyboard_area_changed(&mut self, height: u32) -> Result<()> { Ok(()) }
 
     /// Optional: the window's size in pixels, at startup and when it changes.
     fn on_resized(&mut self, width: u32, height: u32) -> Result<()> { Ok(()) }
@@ -738,7 +750,8 @@ pub trait FeatherApp {
   (100 % scaling) and at 160 dpi on Android. A finger hits 48 dp well: `48.0 * scale_factor` pixels.
 - **`display.safe_area`**: how far the camera cutout, the screen's rounded corners and the system bars that are
   shown reach into the window from its `left`, `top`, `right` and `bottom`, in the pixels of `on_resized`.
-  All zero on Windows. The on-screen keyboard and the areas of the system's gestures aren't in it.
+  All zero on Windows. The on-screen keyboard (see [Text input](#text-input)) and the areas of the system's
+  gestures aren't in it.
 
 ```rust
 fn on_display_changed(&mut self, display: &Display) -> Result<()> {
@@ -828,7 +841,57 @@ with the environment variable `FEATHER_CHECK_REST` set: it draws on instead of r
 warning when the picture changes in a frame nobody asked for. `RUST_LOG=feather=debug` logs when the engine rests
 and for how long. The code is `crates/feather/src/rest.rs` and `App::run`.
 
-In the test app demos 2, 21, 29, 33, 34, 35 and 36 rest; the HUD then says *at rest* instead of the frame rate.
+In the test app demos 2, 21, 29, 33, 34, 35, 36 and 37 rest; the HUD then says *at rest* instead of the frame rate.
+
+### Text input
+
+`on_key_pressed` tells which key was pressed, not what it types: that depends on the keyboard layout (AltGr+A is ą on a
+Polish one), and an on-screen keyboard has no keys at all. An app that wants text switches text input on, keeps
+the text itself, and changes it as it is told:
+
+```rust
+use feather::textinput::{self, ActionKey, TextInput, TextState};
+
+// The user taps the search field. On Android this shows the on-screen keyboard.
+textinput::start(self.text.clone(), ActionKey::Search);
+
+fn on_text_input(&mut self, input: &TextInput) -> Result<()> {
+    match input {
+        TextInput::Typed(characters) => {
+            self.text.insert(characters);               // in place of the selection
+            textinput::set(self.text.clone());
+        }
+        TextInput::Edited(state) => self.text = (*state).clone(),
+        TextInput::Action => { self.search(); textinput::stop(); }
+        TextInput::Closed => {}                         // the user hid the on-screen keyboard
+    }
+    Ok(())
+}
+```
+
+- **`Typed`** comes from a physical keyboard: usually one character; two when a dead key doesn't combine with the
+  next letter. Never control characters, and nothing with Ctrl or Alt (AltGr isn't Alt).
+- **`Edited`** comes from Android's on-screen keyboard, which works on a copy of the text and may change any of it
+  (suggestions, autocorrection): all of the text, with its selection and what is being composed.
+- **After changing the text or the selection itself, for whatever reason, the app calls `textinput::set`**: also after
+  `Typed`, Backspace, or a click that moves the cursor. Edits the on-screen keyboard made before it knew are dropped,
+  so the old text doesn't come back. A `set` that changes nothing is ignored, so it may be called after every
+  event.
+- **Keys still come**, before the text they make. Backspace, Delete, Enter, Esc, the arrows, Home and End are handled
+  in `on_key_pressed` and `on_key_repeated`. Shortcuts that are letters, digits or Space have to be ignored meanwhile.
+  Enter on a physical keyboard is a key, not `Action`.
+- **Positions** in `TextState` are bytes of its `text`, always between characters.
+- **After `Closed`** text input stays on, as a physical keyboard may go on typing. `start` shows the keyboard again.
+- **`on_keyboard_area_changed`** says how much of the window's bottom the on-screen keyboard covers; the window keeps its
+  size, and the app moves what it hides. 0 when it is hidden or floats.
+
+`start`, `set` and `stop` can be called from any callback and any thread, and wake an app that rests. They are the
+input alone: a text field (drawing, selecting with the mouse, the clipboard) is not in `feather-ui` yet.
+
+Not supported: input methods on Windows, as for Chinese and Japanese (they are switched off), and Alt with digits on the
+number pad. On Android such keyboards work through composing like any other; not tried.
+
+On Android the activity has to have the code for it: see [doc/android.md](doc/android.md#text-input). Demo 37 shows all of it.
 
 ### Clicks
 

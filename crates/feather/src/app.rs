@@ -10,10 +10,12 @@ use vulkanalia::loader::{LibloadingLoader, LIBRARY};
 use vulkanalia::prelude::v1_0::*;
 use winit::application::ApplicationHandler;
 use winit::event::{
-    ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
+    ElementState, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+#[cfg(not(target_os = "android"))]
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 #[cfg(windows)]
 use winit::window::Fullscreen;
 use winit::window::{Icon, Window, WindowAttributes, WindowId};
@@ -77,6 +79,8 @@ use super::atlas::{Atlas, ColorSpace};
 use super::altenter;
 use super::androiddisplay;
 use super::androidmouse::{self, AndroidMouse, PointerCall};
+use super::androidtext::{self, AndroidKey};
+use super::textinput::{self, typed_text, KeyboardInput, TextInput, TextSession};
 use super::click::{ClickRules, Clicks};
 use super::display::{Display, DisplayWatch};
 use super::buffers::FrameUniformBuffer;
@@ -335,6 +339,8 @@ pub struct App {
     suspended: bool,
     /// What the app was last told of the screen (`tell_display`).
     display: DisplayWatch,
+    /// What the app was last told Android's on-screen keyboard covers.
+    keyboard_area: u32,
     /// When the frame stats were last logged (at `debug` level, about once a second).
     stats_logged: Instant,
     /// How long submitting and presenting the last frame took, in seconds
@@ -478,6 +484,7 @@ impl App {
             queue_families,
             suspended: false,
             display: DisplayWatch::default(),
+            keyboard_area: 0,
             stats_logged: Instant::now(),
             last_present: 0.0,
         })
@@ -548,7 +555,8 @@ impl App {
         self.suspended
     }
 
-    /// Tells the app of the screen `window` is on (`FeatherApp::on_display_changed`), if that
+    /// Tells the app of the screen `window` is on (`FeatherApp::on_display_changed`) and of what the
+    /// on-screen keyboard covers (`on_keyboard_area_changed`), if that
     /// changed since the last time; returns whether it did. Not while suspended: `resume` does.
     ///
     /// winit's `ScaleFactorChanged` isn't enough: on Android 0.30 sends it on every configuration
@@ -568,6 +576,14 @@ impl App {
             if let Err(e) = self.data.app.on_display_changed(&display) {
                 log::error!("Handling the display ({display:?}) failed: {e:#}");
             }
+        }
+        let area = androidtext::keyboard_area();
+        if std::mem::replace(&mut self.keyboard_area, area) != area {
+            log::debug!("The on-screen keyboard covers {area} pixels.");
+            if let Err(e) = self.data.app.on_keyboard_area_changed(area) {
+                log::error!("Handling the on-screen keyboard's area failed: {e:#}");
+            }
+            return true;
         }
         changed
     }
@@ -1918,6 +1934,11 @@ impl App {
         attributes: WindowAttributes,
         app: Box<dyn FeatherApp>,
     ) -> Result<()> {
+        #[cfg(target_os = "android")]
+        {
+            use winit::platform::android::EventLoopExtAndroid;
+            androidtext::set_app(event_loop.android_app().clone());
+        }
         let mut runner = Runner {
             attributes,
             window: None,
@@ -1926,6 +1947,8 @@ impl App {
             minimized: false,
             cursor: (0.0, 0.0),
             keys_down: Vec::new(),
+            modifiers: ModifiersState::empty(),
+            text: TextSession::default(),
             clicks: Clicks::default(),
             touch: TouchAsMouse::default(),
             android_mouse: AndroidMouse::default(),
@@ -1972,6 +1995,10 @@ struct Runner {
     wheel_zoom: WheelZoom,
     /// The keys the app was told are down (`on_key_pressed`) and not yet let go.
     keys_down: Vec<KeyCode>,
+    /// The modifier keys down (not Android's, see `androidtext`).
+    modifiers: ModifiersState,
+    /// Whether the app wants text, and what the on-screen keyboard knows of it.
+    text: TextSession,
     /// The mouse buttons down (not Android's, see `android_mouse`).
     buttons_down: Vec<MouseButton>,
     /// Whether to draw or to rest.
@@ -2018,6 +2045,7 @@ impl ApplicationHandler for Runner {
                 toggle_full_screen(window);
             }
             self.android_mouse_events();
+            self.android_text_events();
         }
     }
 
@@ -2045,6 +2073,7 @@ impl ApplicationHandler for Runner {
                 }
             }
         }
+        self.text_requests();
         event_loop.set_control_flow(self.draw_or_rest());
     }
 
@@ -2101,6 +2130,112 @@ impl Runner {
             event_loop.exit();
         }
         requested
+    }
+
+    /// Does what the app asked for (`textinput`).
+    fn text_requests(&mut self) {
+        for request in textinput::take_requests() {
+            self.rest.happened();
+            if let Some(message) = self.text.request(request) {
+                // The only on-screen keyboard is Android's.
+                #[cfg(target_os = "android")]
+                androidtext::send(message);
+                #[cfg(not(target_os = "android"))]
+                log::trace!("{message:?}");
+            }
+        }
+    }
+
+    /// Passes on what keyboards on Android did since the last time.
+    fn android_text_events(&mut self) {
+        for event in androidtext::take_events() {
+            match event {
+                androidtext::Event::Key(AndroidKey {
+                    key,
+                    pressed: true,
+                    repeat,
+                    text,
+                }) => self.key_down(Some(key), repeat, &typed_text(Some(&text), false, false)),
+                androidtext::Event::Key(AndroidKey { key, .. }) => self.key_up(key),
+                androidtext::Event::Keyboard(input) => {
+                    // What the app has set since comes first: it may make this one old.
+                    self.text_requests();
+                    if self.text.accept(&input) {
+                        self.text_input(match &input.what {
+                            KeyboardInput::Edited(state) => TextInput::Edited(state),
+                            KeyboardInput::Action => TextInput::Action,
+                            KeyboardInput::Closed => TextInput::Closed,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Passes on a key press (`key`, unless it is none the engine knows) or its repeat, and then the
+    /// text it types.
+    fn key_down(&mut self, key: Option<KeyCode>, repeat: bool, text: &str) {
+        let Some(engine) = &mut self.engine else {
+            return;
+        };
+        self.rest.happened();
+        let app = engine.data.app.as_mut();
+        if let Some(key) = key {
+            let down = self.keys_down.contains(&key);
+            let result = match repeat {
+                false => {
+                    if !down {
+                        self.keys_down.push(key);
+                    }
+                    app.on_key_pressed(key)
+                }
+                true if down => app.on_key_repeated(key),
+                // Not pressed for the app, or let go for it when the window lost the focus.
+                true => return,
+            };
+            if let Err(e) = result {
+                log::error!("Handling key {key:?} failed: {e:#}");
+            }
+        }
+        // The key may have switched text input on or off.
+        self.text_requests();
+        if self.text.is_on() && !text.is_empty() {
+            self.text.typed();
+            self.text_input(TextInput::Typed(text));
+        }
+        if let (Some(engine), Some(window)) = (&self.engine, &self.window) {
+            engine.apply_window_title(window);
+        }
+    }
+
+    /// Passes on that a key was let go, if the app was told it is down.
+    fn key_up(&mut self, key: KeyCode) {
+        let Some(engine) = &mut self.engine else {
+            return;
+        };
+        let Some(k) = self.keys_down.iter().position(|&down| down == key) else {
+            return;
+        };
+        self.rest.happened();
+        self.keys_down.remove(k);
+        if let Err(e) = engine.data.app.on_key_released(key) {
+            log::error!("Handling the release of key {key:?} failed: {e:#}");
+        }
+        if let Some(window) = &self.window {
+            engine.apply_window_title(window);
+        }
+    }
+
+    fn text_input(&mut self, input: TextInput) {
+        let Some(engine) = &mut self.engine else {
+            return;
+        };
+        self.rest.happened();
+        if let Err(e) = engine.data.app.on_text_input(&input) {
+            log::error!("Handling typed text failed: {e:#}");
+        }
+        // Before the next event: that one may belong to the text before.
+        self.text_requests();
     }
 
     /// Passes on what a mouse on Android did since the last time.
@@ -2292,55 +2427,46 @@ impl Runner {
                     send_touch_call(engine.data.app.as_mut(), call, &mut self.cursor);
                 }
             }
-            // F9 in debug builds: suspend and resume, as Android does (see `App::run`).
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(KeyCode::F9),
-                        state: ElementState::Pressed,
-                        repeat: false,
-                        ..
-                    },
-                ..
-            } if cfg!(debug_assertions) => unsafe {
-                engine.suspend()?;
-                engine.resume(window)?;
-            },
-            // Pass key presses to the app.
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(key),
-                        state: ElementState::Pressed,
-                        repeat: false,
-                        ..
-                    },
+                event,
+                is_synthetic,
                 ..
             } => {
-                if !self.keys_down.contains(&key) {
-                    self.keys_down.push(key);
-                }
-                if let Err(e) = engine.data.app.on_key_pressed(key) {
-                    log::error!("Handling key {key:?} failed: {e:#}");
-                }
-                engine.apply_window_title(window);
-            }
-            // And their releases, of the keys it was told are down.
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(key),
-                        state: ElementState::Released,
-                        ..
-                    },
-                ..
-            } => {
-                if let Some(k) = self.keys_down.iter().position(|&down| down == key) {
-                    self.keys_down.remove(k);
-                    if let Err(e) = engine.data.app.on_key_released(key) {
-                        log::error!("Handling the release of key {key:?} failed: {e:#}");
+                let key = match event.physical_key {
+                    PhysicalKey::Code(key) => Some(key),
+                    PhysicalKey::Unidentified(_) => None,
+                };
+                let pressed = event.state == ElementState::Pressed;
+                if let (false, Some(key)) = (pressed, key) {
+                    self.key_up(key);
+                } else if pressed
+                    && !event.repeat
+                    && key == Some(KeyCode::F9)
+                    && cfg!(debug_assertions)
+                {
+                    // F9 in debug builds: suspend and resume, as Android does (see `App::run`).
+                    unsafe {
+                        engine.suspend()?;
+                        engine.resume(window)?;
                     }
-                    engine.apply_window_title(window);
+                } else if pressed {
+                    // With Ctrl, unlike `event.text`: it makes control characters of letters. AltGr
+                    // isn't Alt here.
+                    #[cfg(not(target_os = "android"))]
+                    let text = event.text_with_all_modifiers();
+                    // Only if the activity leaves the keys to winit (`androidtext.rs`).
+                    #[cfg(target_os = "android")]
+                    let text = event.text.as_deref();
+                    #[allow(unused_mut)]
+                    let mut text = text.map(str::to_owned);
+                    #[cfg(windows)]
+                    if let Some(pair) = altenter::take_pair() {
+                        text.get_or_insert_with(|| pair.to_string());
+                    }
+                    let alt = self.modifiers.alt_key();
+                    let text = typed_text(text.as_deref(), alt, is_synthetic);
+                    self.key_down(key, event.repeat, &text);
                 }
             }
             // Keys let go in another window: released for the app when the focus goes.

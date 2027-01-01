@@ -845,6 +845,7 @@ decides what to rebuild.
   `onBackPressed()`; without a callback, Android would move the app to the background;
 - a mouse's events passed to the engine as a mouse's (see *Mouse*);
 - the window's insets and a new density passed to the engine (see *Scale factor and safe area*);
+- keys, and the text typed with the on-screen keyboard, passed to the engine (see *Text input*);
 - the file picker's answers passed on (see *File dialogs*).
 
 **The theme** (`themes.xml`) is `Theme.AppCompat.NoActionBar` (GameActivity needs an AppCompat
@@ -852,10 +853,10 @@ theme), with a black window background (before the first frame) and
 `windowLayoutInDisplayCutoutMode` `always`, so the image goes under the camera cut-out too.
 
 To make another app's Android project from this one, change: the package and application id
-(`namespace`, `applicationId`, the Kotlin file's package and folder), the library's name (in the
+(`namespace`, `applicationId`, the Kotlin files' package and folder), the library's name (in the
 manifest's `lib_name`, and `-p testapp` in the cargo task), the JNI names of
-`nativeRequestExit`, `nativeMouseEvent`, `nativeWindowInsets`, `nativeDensity` and `nativeActivityResult` on the
-Rust side, and the app's name in `strings.xml`.
+`nativeRequestExit`, `nativeMouseEvent`, `nativeWindowInsets`, `nativeDensity`, `nativeKeyEvent`, `nativeTextEdited`,
+`nativeTextAction`, `nativeKeyboardClosed`, `nativeKeyboardArea` and `nativeActivityResult` on the Rust side, and the app's name in `strings.xml`.
 
 ### The launcher icon
 
@@ -1163,7 +1164,65 @@ What counts:
   square. With a density other than the screen's own, the Galaxy S25 (Android 17) tells every window a
   radius of 0, so the corners aren't in the safe area then. Seen with `adb shell wm density 420`; the
   *Screen zoom* setting probably does the same (not tried).
-- **Not in it**: the on-screen keyboard, and the edges where the system takes swipes.
+- **Not in it**: the on-screen keyboard (see *Text input*), and the edges where the system takes swipes.
+
+### Text input
+
+`feather::textinput` and `FeatherApp::on_text_input` (README, *Text input*) on Android: the on-screen keyboard, and
+physical keyboards.
+
+> Checked on the Galaxy S25 (Android 17) with Samsung's keyboard, with taps and keys injected through `adb`. That keyboard composed
+> nothing and showed no suggestions there, so composing, autocorrection and swiping are not tried, nor a real keyboard, a
+> floating one, or another keyboard app. What was: [todo/text-input-plan.md](todo/text-input-plan.md).
+
+winit 0.30 drops what the on-screen keyboard enters, and when a dead key doesn't combine with the next letter it
+loses both. GameActivity has a text input of its own, which is left alone: it sends Enter twice, puts bare accents into
+the text and cuts it at 5000 characters. So the activity does it:
+
+1. **Keys**: `MainActivity` overrides `dispatchKeyEvent` and offers every key to its native method `nativeKeyEvent`, with
+   the characters it types (`DeadKeys` combines accents). The engine takes those it knows, always, not only while the
+   user types; back, volume and media keys go on to `super`. Android has offered the key to the on-screen keyboard
+   before.
+2. **The on-screen keyboard** talks to `TextInputView`, an invisible view of one pixel that has the focus between
+   `textinput::start` and `stop`. It keeps a copy of the text, lets Android's `BaseInputConnection` edit it, and passes the whole
+   text on after each batch of edits (`nativeTextEdited`), the action key (`nativeTextAction`), and that the user hid the
+   keyboard (`nativeKeyboardClosed`).
+3. **The engine** calls `startTextInput`, `setTextInput` and `stopTextInput` of the activity, on Android's main thread
+   (`androidtext.rs`). Each text has a number, which comes back with the edits: those of an older text are dropped.
+4. **The keyboard's height** comes from `onApplyWindowInsets` (`nativeKeyboardArea`). It is not in the safe area.
+
+Everything but the keyboard's height comes through one queue, in the order it happened.
+
+What counts:
+
+- **The window keeps its size** while the keyboard is there (594 of 1080 pixels on the S25, in landscape).
+- **The safe area changes with the keyboard**: Android shows the navigation bar beside it, on the S25 144 pixels at the
+  right, and the app gets `on_display_changed` for it.
+- **Back** hides the keyboard first (`Closed`); only the next one leaves the app.
+- **After the background** and the notifications the keyboard comes back if it was there. GameActivity's surface takes the
+  focus meanwhile, so `TextInputView` asks for it again. Turning the phone over also takes the keyboard away for a moment:
+  the app is told of an area of 0 and right after of the new one.
+
+**To add it to an app** made from an older copy of the test app's project, or from the tutorial's:
+
+- `TextInputView.kt`: copy it next to `MainActivity.kt`, and change its `package` line.
+- `MainActivity.kt`:
+  - `TextInputView.Listener` after `GameActivity()` in the class's header, and the property `textInput`;
+  - in `onCreate`, after `super.onCreate`: `textInput = TextInputView(this, this)` and
+    `addContentView(textInput, ViewGroup.LayoutParams(1, 1))`;
+  - `deadKeys`, `dispatchKeyEvent`, `startTextInput`, `setTextInput`, `stopTextInput`, `onTextEdited`, `onTextAction`,
+    `onKeyboardClosed`, and the native methods `nativeKeyEvent`, `nativeTextEdited`, `nativeTextAction`,
+    `nativeKeyboardClosed` and `nativeKeyboardArea`;
+  - in `onApplyWindowInsets` (see *Scale factor and safe area*), the two lines with `Type.ime()`, before `super`;
+  - the imports `android.view.KeyEvent` and `android.view.ViewGroup`.
+- `android.rs`: the five functions `Java_..._MainActivity_nativeKeyEvent`, `..._nativeTextEdited`, `..._nativeTextAction`,
+  `..._nativeKeyboardClosed` and `..._nativeKeyboardArea`, renamed after the app's own package.
+- `AndroidManifest.xml`: nothing, if `configChanges` has `keyboard|keyboardHidden`, as in both projects.
+- If the release build is shrunk (R8; the test app's isn't), keep `startTextInput`, `setTextInput` and `stopTextInput`: only
+  native code calls them.
+- The app: `on_text_input`, and the keys and `textinput::set` as the README says.
+
+An app without all this gets its keys from winit as before, and nothing from the on-screen keyboard; `textinput::start` then logs that the methods are missing.
 
 ## Troubleshooting
 

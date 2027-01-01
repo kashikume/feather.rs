@@ -45,6 +45,8 @@ hand: so this says what the app does with a gesture, not how it feels.
 - **The screen** (`on_display_changed`): an external screen and a DeX window (size, density, insets and the
   caption bar together); Android 11, without rounded corners; whether the squares of demo 36 look clear of the
   glass's corners, as screenshots don't show them.
+- **Text input** ([text-input-plan.md](text-input-plan.md)), demo 37, was checked with injected taps and keys. Left: suggestions,
+  autocorrection, swiping and composing; a real keyboard; a floating on-screen one.
 - **Resting** ([resting-plan.md](resting-plan.md)), demos 33 and 35 were checked with injected touches. Left: rotating
   while at rest; whether the first touch after a long rest feels late; the battery and the temperature over 10
   minutes, at rest and not, without the charger.

@@ -34,3 +34,5 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
 
 [target.'cfg(target_os = "android")'.dependencies]
 raw-window-handle = "0.6"
+# Calling the activity for text input (`androidtext.rs`); the version winit's `android-activity` has.
+jni = "0.22.4"

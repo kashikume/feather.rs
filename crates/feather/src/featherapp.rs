@@ -1,5 +1,6 @@
 use crate::scene::Scene;
 use crate::storageprovider::StorageProvider;
+use crate::textinput::TextInput;
 use anyhow::Result;
 use std::time::Instant;
 use winit::event::MouseButton;
@@ -97,9 +98,32 @@ pub trait FeatherApp {
         Ok(())
     }
 
+    /// Called when a key `on_key_pressed` was called for is held down and repeats, as often as the
+    /// user's system repeats keys: for Backspace and the arrows in a text, or a list to step through.
+    fn on_key_repeated(&mut self, _key: KeyCode) -> Result<()> {
+        Ok(())
+    }
+
     /// Called when a key `on_key_pressed` was called for is let go; also, for every key still
     /// down, when the window loses the focus (the key may be let go in another window).
     fn on_key_released(&mut self, _key: KeyCode) -> Result<()> {
+        Ok(())
+    }
+
+    /// Called with what the user types, between `textinput::start` and `textinput::stop`. The keys
+    /// still come too, each before the text it makes.
+    ///
+    /// After taking the text over the app calls `textinput::set`; see `textinput` for the rules. On
+    /// Android it needs the activity's help (`androidtext`).
+    fn on_text_input(&mut self, _input: &TextInput) -> Result<()> {
+        Ok(())
+    }
+
+    /// Called when Android's on-screen keyboard covers another part of the window: `height` pixels at
+    /// its bottom, 0 when it is hidden. A floating keyboard covers nothing in this sense, so 0
+    /// doesn't say that there is none. The window keeps its size: move what is typed into above it.
+    /// A frame is drawn after it. Not called while it is 0 from the start, and never on Windows.
+    fn on_keyboard_area_changed(&mut self, _height: u32) -> Result<()> {
         Ok(())
     }
 

@@ -865,7 +865,8 @@ mouse connected to the device on as a mouse; without that, as here, every button
 touch and the wheel does nothing. See [../android.md, Mouse](../android.md#mouse). And it tells the
 engine what the camera cutout, rounded corners and system bars cover; this app has nothing at the edges, so it
 does without. To keep controls clear of them, add it as
-[../android.md, Scale factor and safe area](../android.md#scale-factor-and-safe-area) says.
+[../android.md, Scale factor and safe area](../android.md#scale-factor-and-safe-area) says. An app the user types text
+into needs more of it: [../android.md, Text input](../android.md#text-input).
 
 **`local.properties`** tells Gradle where the Android SDK is. It differs per machine (keep it
 out of version control). From the `android` directory:

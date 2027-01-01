@@ -5,9 +5,11 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.RoundedCorner
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -20,14 +22,19 @@ import com.google.androidgamesdk.GameActivity
  * The test app's activity. GameActivity loads the Rust library named in the manifest
  * (`android.app.lib_name`) and runs its `android_main`; this class only sets up the window:
  * full screen, kept on, back leaving the app, and passes on what winit doesn't: a mouse as a
- * mouse, the window's insets, and a new density.
+ * mouse, keys and the text typed with them or the on-screen keyboard, the window's insets, and a
+ * new density.
  */
-class MainActivity : GameActivity() {
+class MainActivity : GameActivity(), TextInputView.Listener {
+    private lateinit var textInput: TextInputView
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
+        textInput = TextInputView(this, this)
+        addContentView(textInput, ViewGroup.LayoutParams(1, 1))
 
         // Back (button or gesture) ends the app: the Rust side ends its event loop (winit 0.30
         // doesn't on its own when the activity is destroyed), destroys the engine and ends the
@@ -83,12 +90,92 @@ class MainActivity : GameActivity() {
         scrollY: Float,
     )
 
+    private val deadKeys = DeadKeys()
+
+    // Keys go straight to the engine too: winit (0.30) loses what a dead key types when it doesn't
+    // combine with the next one. The on-screen keyboard has had its chance to take the key before.
+    // What the engine doesn't take (back, volume) goes on to Android.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val characters = deadKeys.characters(event)
+        val pressed = event.action == KeyEvent.ACTION_DOWN
+        val taken = nativeKeyEvent(
+            event.keyCode,
+            pressed,
+            event.repeatCount > 0,
+            event.metaState,
+            characters[0],
+            characters[1],
+        )
+        return taken || super.dispatchKeyEvent(event)
+    }
+
+    /** In the Rust library (`android.rs`): a key, for the engine; returns whether it takes it. */
+    private external fun nativeKeyEvent(
+        code: Int,
+        pressed: Boolean,
+        repeat: Boolean,
+        meta: Int,
+        character1: Int,
+        character2: Int,
+    ): Boolean
+
+    // Called by the engine, on the main thread: `feather::textinput`'s functions.
+    @Suppress("unused")
+    fun startTextInput(serial: Int, text: String, start: Int, end: Int, action: Int) =
+        textInput.start(serial, text, start, end, action)
+
+    @Suppress("unused")
+    fun setTextInput(serial: Int, text: String, start: Int, end: Int) =
+        textInput.set(serial, text, start, end)
+
+    @Suppress("unused")
+    fun stopTextInput() = textInput.stop()
+
+    // What the user does with the on-screen keyboard, in the Rust library (`android.rs`).
+    override fun onTextEdited(
+        serial: Int,
+        text: CharArray,
+        selectionStart: Int,
+        selectionEnd: Int,
+        composingStart: Int,
+        composingEnd: Int,
+    ) = nativeTextEdited(
+        serial,
+        text,
+        selectionStart,
+        selectionEnd,
+        composingStart,
+        composingEnd,
+    )
+
+    override fun onTextAction(serial: Int) = nativeTextAction(serial)
+
+    override fun onKeyboardClosed(serial: Int) = nativeKeyboardClosed(serial)
+
+    private external fun nativeTextEdited(
+        serial: Int,
+        text: CharArray,
+        selectionStart: Int,
+        selectionEnd: Int,
+        composingStart: Int,
+        composingEnd: Int,
+    )
+
+    private external fun nativeTextAction(serial: Int)
+
+    private external fun nativeKeyboardClosed(serial: Int)
+
+    /** In the Rust library (`android.rs`): how much of the window's bottom the keyboard covers. */
+    private external fun nativeKeyboardArea(height: Int)
+
     // GameActivity listens for the insets of its surface's view, and needs them too: they are only
     // looked at here, then go on to it. Called whenever they change, also when the phone is turned
     // from one landscape side to the other, which changes neither the window's size nor anything
     // winit tells of.
     override fun onApplyWindowInsets(view: View, insets: WindowInsetsCompat): WindowInsetsCompat {
         passInsets(insets)
+        nativeKeyboardArea(insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
+        textInput.keyboardVisible(insets.isVisible(WindowInsetsCompat.Type.ime()))
         return super.onApplyWindowInsets(view, insets)
     }
 

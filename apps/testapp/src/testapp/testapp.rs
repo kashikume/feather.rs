@@ -16,6 +16,7 @@ use feather::featherapp::{
 };
 use feather::scene::Scene;
 use feather::storageprovider::{read_json, write_json, StorageProvider};
+use feather::textinput::TextInput;
 use feather_files::Dialogs;
 
 use super::demo_000_viking_room::VikingRoomDemo;
@@ -55,6 +56,7 @@ use super::demo_033_cards::CardsDemo;
 use super::demo_034_stacks::StacksDemo;
 use super::demo_035_buttons::ButtonsDemo;
 use super::demo_036_display::DisplayDemo;
+use super::demo_037_text_input::TextInputDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -145,6 +147,22 @@ pub trait Demo {
     }
     /// A key passed to `on_key_pressed` let go (`FeatherApp::on_key_released`).
     fn on_key_released(&mut self, _key: KeyCode) -> Result<()> {
+        Ok(())
+    }
+    /// A key passed to `on_key_pressed` held down (`FeatherApp::on_key_repeated`).
+    fn on_key_repeated(&mut self, _key: KeyCode) -> Result<()> {
+        Ok(())
+    }
+    /// Whether the demo wants the app's own keys too, as the user types.
+    fn wants_keys(&self) -> bool {
+        false
+    }
+    /// What the user types (`FeatherApp::on_text_input`), and what the on-screen keyboard covers:
+    /// when the demo starts, and when it changes.
+    fn on_text_input(&mut self, _input: &TextInput) -> Result<()> {
+        Ok(())
+    }
+    fn on_keyboard_area_changed(&mut self, _height: u32) -> Result<()> {
         Ok(())
     }
     /// The app goes to the background (`FeatherApp::on_suspended`), and is back.
@@ -382,6 +400,10 @@ pub const DEMOS: &[DemoInfo] = &[
         name: "Display",
         create: |cx| Ok(Box::new(DisplayDemo::new(cx.assets)?)),
     },
+    DemoInfo {
+        name: "Text input",
+        create: |cx| Ok(Box::new(TextInputDemo::new(cx.assets)?)),
+    },
 ];
 
 /// The development app: shows one demo at a time. The left and right arrow keys, and the
@@ -425,6 +447,8 @@ pub struct TestApp {
     window: Option<(u32, u32)>,
     /// The screen's scale factor and safe area, once known (`on_display_changed`).
     display: Option<Display>,
+    /// What the on-screen keyboard covers (`on_keyboard_area_changed`).
+    keyboard_area: u32,
     /// What moves the pointer (`on_pointer_kind`).
     pointer_kind: PointerKind,
     /// App time (as passed to `on_update`) when the current demo started; `None` until its
@@ -515,6 +539,7 @@ impl FeatherApp for TestApp {
 
     fn on_key_pressed(&mut self, key: KeyCode) -> Result<()> {
         match key {
+            key if self.demo.wants_keys() => self.demo.on_key_pressed(key),
             KeyCode::ArrowRight => self.show_next_demo(),
             KeyCode::ArrowLeft => self.show_previous_demo(),
             KeyCode::KeyH => {
@@ -533,9 +558,25 @@ impl FeatherApp for TestApp {
         }
     }
 
+    fn on_key_repeated(&mut self, key: KeyCode) -> Result<()> {
+        if self.demo.wants_keys() || !is_app_key(key) {
+            self.demo.on_key_repeated(key)?;
+        }
+        Ok(())
+    }
+
+    fn on_text_input(&mut self, input: &TextInput) -> Result<()> {
+        self.demo.on_text_input(input)
+    }
+
+    fn on_keyboard_area_changed(&mut self, height: u32) -> Result<()> {
+        self.keyboard_area = height;
+        self.demo.on_keyboard_area_changed(height)
+    }
+
     fn on_key_released(&mut self, key: KeyCode) -> Result<()> {
         // The app's own keys aren't the demo's.
-        if matches!(key, KeyCode::ArrowRight | KeyCode::ArrowLeft | KeyCode::KeyH) {
+        if !self.demo.wants_keys() && is_app_key(key) {
             return Ok(());
         }
         self.demo.on_key_released(key)?;
@@ -661,6 +702,14 @@ impl FeatherApp for TestApp {
     }
 }
 
+/// Whether the app does something with the key itself (`TestApp::on_key_pressed`).
+fn is_app_key(key: KeyCode) -> bool {
+    matches!(
+        key,
+        KeyCode::ArrowRight | KeyCode::ArrowLeft | KeyCode::KeyH
+    )
+}
+
 /// The window title for demo `index`: the app name, then the demo's number and name.
 pub fn demo_window_title(index: usize) -> String {
     format!("Feather development app - {}", demo_label(index))
@@ -703,6 +752,7 @@ impl TestApp {
             hud_press: false,
             window: None,
             display: None,
+            keyboard_area: 0,
             pointer_kind: PointerKind::INITIAL,
             demo_start: None,
             title: String::new(),
@@ -749,6 +799,9 @@ impl TestApp {
         }
         if let Some((width, height)) = self.window {
             demo.on_resized(width, height)?;
+        }
+        if self.keyboard_area > 0 {
+            demo.on_keyboard_area_changed(self.keyboard_area)?;
         }
         demo.on_pointer_kind(self.pointer_kind)?;
         self.demo = demo;
@@ -4120,6 +4173,66 @@ mod tests {
         demo.on_display_changed(&display).unwrap();
         let (_, safe, _) = demo.shown();
         assert_eq!(safe, Rect::new(34.0, 33.0, 2250.0, 1045.0));
+    }
+
+    #[test]
+    fn text_input_demo_edits_its_line() {
+        use super::super::demo_037_text_input::TextInputDemo;
+        use feather::textinput::TextState;
+        let mut demo = TextInputDemo::new(&SourceAssets).unwrap();
+        demo.on_resized(2340, 1080).unwrap();
+        // A click in the field starts typing, with the cursor where it was clicked.
+        let (field, _) = demo.field();
+        let y = (field.top + field.bottom) / 2.0;
+        assert!(!demo.wants_keys());
+        demo.on_mouse_button(MouseButton::Left, true, field.right - 1.0, y)
+            .unwrap();
+        assert!(demo.wants_keys());
+        assert_eq!(demo.state().0.selection, 8..8);
+
+        demo.on_text_input(&TextInput::Typed("ł😀")).unwrap();
+        assert_eq!(demo.state().0.text, "Tap hereł😀");
+        demo.on_key_pressed(KeyCode::Backspace).unwrap();
+        demo.on_key_repeated(KeyCode::Backspace).unwrap();
+        demo.on_key_repeated(KeyCode::ArrowLeft).unwrap();
+        demo.on_key_pressed(KeyCode::Delete).unwrap();
+        assert_eq!(demo.state().0, &TextState::new("Tap her"));
+
+        // The on-screen keyboard's text; then its area, and a text wider than the field.
+        let edited = TextState {
+            text: "żó".repeat(200),
+            selection: 800..800,
+            composing: Some(796..800),
+        };
+        demo.on_text_input(&TextInput::Edited(&edited)).unwrap();
+        assert_eq!(demo.state().0, &edited);
+        demo.on_keyboard_area_changed(600).unwrap();
+        let (field, cursor) = demo.field();
+        assert!(field.bottom <= 480.0 && field.top > 0.0, "{field:?}");
+        assert!(cursor > field.left && cursor < field.right, "{cursor}");
+        demo.on_keyboard_area_changed(0).unwrap();
+        assert!(demo.field().0.bottom > 800.0);
+
+        demo.on_text_input(&TextInput::Action).unwrap();
+        assert!(!demo.wants_keys());
+        assert_eq!(demo.state().0.composing, None);
+    }
+
+    #[test]
+    fn the_apps_keys_are_the_demos_while_it_is_typing() {
+        let mut app = test_app(Some(37)).unwrap();
+        app.on_resized(1024, 768).unwrap();
+        app.demo.on_mouse_button(MouseButton::Left, true, 500.0, 630.0).unwrap();
+        assert!(app.demo.wants_keys(), "the click missed the field");
+        app.on_key_pressed(KeyCode::KeyH).unwrap();
+        app.on_key_pressed(KeyCode::ArrowLeft).unwrap();
+        assert!(!app.hud_hidden);
+        assert_eq!(app.demo_index, 37);
+        app.on_key_pressed(KeyCode::Escape).unwrap();
+        // Held down, the app's keys do nothing more.
+        app.on_key_pressed(KeyCode::ArrowLeft).unwrap();
+        app.on_key_repeated(KeyCode::ArrowLeft).unwrap();
+        assert_eq!(app.demo_index, 36);
     }
 
     #[test]

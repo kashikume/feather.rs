@@ -99,7 +99,8 @@ Features feather.rs already covers are listed in
 - **Buttons that fade in**: the test app's side buttons could show only while the pointer is
   near their edge, with a scene animation on their `alpha`.
 - **Widgets in scene files**: a `"ui"` section describing the layout, like cameras and nodes.
-- **Keyboard focus**.
+- **Keyboard focus**, and a text field on top of the engine's text input
+  ([text-input-plan.md](text-input-plan.md)).
 - **Removing a `Label`** leaves its one-mesh text's mesh in the scene (widgets are dropped
   without the scene); a widget teardown hook with the scene would fix it.
 

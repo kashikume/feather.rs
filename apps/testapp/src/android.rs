@@ -74,6 +74,71 @@ extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeMouseEv
     feather::androidmouse::event(action, buttons, x, y, scroll_x, scroll_y);
 }
 
+/// `MainActivity.nativeKeyEvent()`: a key was pressed, repeats or was let go. Returns whether the
+/// engine takes it (`feather::androidtext`).
+#[no_mangle]
+extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeKeyEvent(
+    _env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    code: i32,
+    pressed: u8,
+    repeat: u8,
+    meta: i32,
+    character1: i32,
+    character2: i32,
+) -> u8 {
+    let characters = [character1, character2];
+    feather::androidtext::key_event(code, pressed != 0, repeat != 0, meta, characters).into()
+}
+
+/// `MainActivity.nativeTextEdited()`: the on-screen keyboard changed the text.
+#[no_mangle]
+unsafe extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeTextEdited(
+    env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    serial: i32,
+    text: *mut std::ffi::c_void,
+    selection_start: i32,
+    selection_end: i32,
+    composing_start: i32,
+    composing_end: i32,
+) {
+    let selection = [selection_start, selection_end];
+    let composing = [composing_start, composing_end];
+    feather::androidtext::edited(env, serial, text, selection, composing);
+}
+
+/// `MainActivity.nativeTextAction()`: the on-screen keyboard's action key.
+#[no_mangle]
+extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeTextAction(
+    _env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    serial: i32,
+) {
+    feather::androidtext::action(serial);
+}
+
+/// `MainActivity.nativeKeyboardClosed()`: the user hid the on-screen keyboard.
+#[no_mangle]
+extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeKeyboardClosed(
+    _env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    serial: i32,
+) {
+    feather::androidtext::closed(serial);
+}
+
+/// `MainActivity.nativeKeyboardArea()`: how much of the window's bottom the on-screen keyboard covers,
+/// in pixels.
+#[no_mangle]
+extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeKeyboardArea(
+    _env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    height: i32,
+) {
+    feather::androidtext::set_keyboard_area(height);
+}
+
 /// `MainActivity.nativeWindowInsets()`: what covers the window's edges (the camera cutout, system
 /// bars) and the radii of its rounded corners, in pixels. The engine makes the safe area of them
 /// (`FeatherApp::on_display_changed`).
