@@ -83,6 +83,11 @@ impl WheelZoom {
         }
     }
 
+    /// When `tick` has something to do, if nothing comes before.
+    pub fn ends_at(&self) -> Option<Instant> {
+        self.last.map(|(_, _, at)| at + ZOOM_WHEEL_END_DELAY)
+    }
+
     /// Ends the gesture now (other input came), if one goes on.
     pub fn end(&mut self) -> Option<Zoom> {
         self.last

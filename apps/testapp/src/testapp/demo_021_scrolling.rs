@@ -2,7 +2,7 @@ use anyhow::{anyhow, Result};
 use winit::event::MouseButton;
 
 use feather::assetsprovider::AssetsProvider;
-use feather::featherapp::PointerKind;
+use feather::featherapp::{NextFrame, PointerKind};
 use feather::math::Vec4;
 use feather::scene::Scene;
 use feather::text::{create_text_material, Text, TextBuilder, TextMethod};
@@ -202,6 +202,14 @@ fn list_lines() -> Vec<String> {
 impl Demo for ScrollingDemo {
     fn scene(&mut self) -> &mut Scene {
         self.hud.scene_mut()
+    }
+
+    fn next_frame(&self) -> NextFrame {
+        if self.hud.needs_frame() {
+            NextFrame::Now
+        } else {
+            NextFrame::WhenNeeded
+        }
     }
 
     fn update(&mut self, time: f32) -> Result<()> {

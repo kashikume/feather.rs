@@ -300,6 +300,47 @@ fn a_fling_begins_as_fast_as_the_finger_was() {
 }
 
 #[test]
+fn a_fling_begins_as_fast_after_a_rest() {
+    // A short flick: its speed is measured from the press on.
+    let way = |rest: f32| {
+        let (mut f, area, _) = area_fixture();
+        let mut hand = Hand::at_rate(60.0);
+        hand.frame(&mut f);
+        // No frame for so long, then the press and the next frame a refresh later.
+        hand.time += rest;
+        hand.down(&mut f, 50.0, 250.0);
+        hand.drag(&mut f, (50.0, 250.0), (50.0, 190.0), 0.06);
+        hand.up(&mut f, 50.0, 190.0);
+        let before = y(&f, area);
+        hand.frame(&mut f);
+        y(&f, area) - before
+    };
+    let (without, with) = (way(0.0), way(10.0));
+    assert!(without > 5.0, "{without}");
+    assert!((with - without).abs() < 0.1, "{with} instead of {without}");
+}
+
+#[test]
+fn a_hud_needs_frames_while_it_flings_or_has_changed() {
+    let (mut f, area, _) = area_fixture();
+    let mut hand = Hand::at_rate(60.0);
+    hand.frame(&mut f);
+    assert!(!f.hud.needs_frame());
+    f.hud.get_mut(area).unwrap();
+    assert!(f.hud.needs_frame());
+    hand.frame(&mut f);
+    assert!(!f.hud.needs_frame());
+
+    hand.down(&mut f, 50.0, 250.0);
+    hand.drag(&mut f, (50.0, 250.0), (50.0, 150.0), 0.1);
+    hand.up(&mut f, 50.0, 150.0);
+    hand.frame(&mut f);
+    assert!(f.hud.needs_frame());
+    hand.wait(&mut f, 5.0);
+    assert!(!f.hud.needs_frame());
+}
+
+#[test]
 fn a_fling_stops_at_the_end() {
     let (mut f, area, buttons) = area_fixture();
     f.hud

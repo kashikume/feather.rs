@@ -8,6 +8,7 @@ use cgmath::{Deg, InnerSpace};
 use feather::animation::{PerpetualAnimation, SlideAnimation};
 use feather::assetsprovider::AssetsProvider;
 use feather::easing::Easing;
+use feather::featherapp::NextFrame;
 use feather::math::{Mat4, Vec3};
 use feather::scene::Scene;
 use feather::text::{create_text_material, HorizontalAlign, Text, TextBuilder, VerticalAlign};
@@ -368,6 +369,11 @@ fn hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> Vec3 {
 impl Demo for AnimationDemo {
     fn scene(&mut self) -> &mut Scene {
         &mut self.scene
+    }
+
+    /// The engine draws while the scene has animations.
+    fn next_frame(&self) -> NextFrame {
+        NextFrame::WhenNeeded
     }
 
     fn update(&mut self, _time: f32) -> Result<()> {

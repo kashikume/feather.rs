@@ -1,4 +1,6 @@
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -10,7 +12,7 @@ use winit::application::ApplicationHandler;
 use winit::event::{
     ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
 };
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 #[cfg(windows)]
 use winit::window::Fullscreen;
@@ -45,8 +47,20 @@ pub fn request_exit() {
     wake_loop();
 }
 
-/// Wakes `App::run`'s loop, if it runs: it sleeps while the window is minimized. Can be called
-/// from any thread.
+/// Set by `request_frame`, until the loop draws.
+static FRAME_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Asks for a frame: for what the app changes outside `on_update` and input, while it may be
+/// resting (`FeatherApp::next_frame`), such as a file another thread has loaded. Can be called from
+/// any thread, also when frames are drawn anyway. While the window is minimized or the app in the
+/// background, the frame comes when it is back.
+pub fn request_frame() {
+    FRAME_REQUESTED.store(true, Ordering::SeqCst);
+    wake_loop();
+}
+
+/// Wakes `App::run`'s loop, if it runs: it sleeps while the window is minimized, and while
+/// nothing changes (`FeatherApp::next_frame`). Can be called from any thread.
 pub(crate) fn wake_loop() {
     if let Some(proxy) = &*LOOP_PROXY.lock().unwrap() {
         // Fails only when the loop has ended already.
@@ -95,6 +109,7 @@ use super::pipeline::{
     TargetKind,
 };
 use super::queuefamilyindices::QueueFamilyIndices;
+use super::rest::{Rest, Step};
 use super::retired::{Retired, RetiredQueue};
 use super::scene::{
     repeated_draws, sort_for_rendering, Culling, Scene, INSTANCING_HINT_COUNT,
@@ -118,6 +133,29 @@ use super::uniformname::UniformName;
 use super::zoom::{WheelZoom, Zoom};
 use cgmath::SquareMatrix;
 
+/// Set (to anything) in a debug build, `App::run` draws on where it would rest, and logs a warning
+/// when the picture changes though nobody asked for a frame (`FeatherApp::next_frame`).
+const CHECK_REST: &str = "FEATHER_CHECK_REST";
+
+/// Finds changes that no frame was asked for (`CHECK_REST`).
+#[derive(Default)]
+struct RestCheck {
+    /// The last frame's picture (`FrameDraws::fingerprint`).
+    picture: Option<u64>,
+    /// Whether the next frame is drawn only for this check.
+    extra_frame: bool,
+}
+
+impl RestCheck {
+    /// The next frame's picture. Returns whether it is another one than the last, with nobody
+    /// having asked for the frame.
+    fn finds_change(&mut self, picture: u64) -> bool {
+        let extra = std::mem::take(&mut self.extra_frame);
+        let last = self.picture.replace(picture);
+        extra && last.is_some_and(|last| last != picture)
+    }
+}
+
 /// What a frame draws (`App::collect_draws`): every draw, texture scenes' first, and the
 /// passes that use them.
 struct FrameDraws {
@@ -128,6 +166,31 @@ struct FrameDraws {
     window_draws: std::ops::Range<usize>,
     /// The uniforms of every draw.
     arena: UniformArena,
+}
+
+impl FrameDraws {
+    /// A number that is the same for frames that look the same: of what is drawn, with which values.
+    /// To be asked before the uniforms are uploaded, which fills in what differs from one swapchain
+    /// image to the next.
+    fn fingerprint(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.arena.bytes().hash(&mut hasher);
+        for draw in &self.draws {
+            (draw.scene, draw.pipeline_key, draw.textures, draw.clear_depth).hash(&mut hasher);
+            (&draw.dynamic_offsets, &draw.push_constants).hash(&mut hasher);
+            (draw.vertex_buffer, draw.index_buffer, draw.first_index).hash(&mut hasher);
+            (draw.index_count, draw.vertex_offset, draw.instance_count).hash(&mut hasher);
+            format!("{:?}", draw.scissor).hash(&mut hasher);
+        }
+        for pass in &self.shadow_passes {
+            format!("{:?} {:?}", pass.light, pass.draws).hash(&mut hasher);
+        }
+        for pass in &self.texture_passes {
+            (pass.image, &pass.draws).hash(&mut hasher);
+        }
+        self.window_draws.hash(&mut hasher);
+        hasher.finish()
+    }
 }
 
 /// One mirror's pass in a frame: the window scene `scene` (by index), drawn into the scene
@@ -259,6 +322,11 @@ pub struct App {
     start: Instant,
     /// Gives the frames their times (`FeatherApp::on_update`).
     clock: FrameClock,
+    /// Whether the last `render` left its frame on the window: it may have had no image to draw
+    /// to, or have replaced the swapchain after drawing.
+    shown: bool,
+    /// The check for forgotten frames, if it is on (`CHECK_REST`).
+    rest_check: Option<RestCheck>,
     /// The queue families the device was created with, for the surface it was created for.
     queue_families: QueueFamilyIndices,
     /// Whether the window's surface is gone (`suspend`): nothing is drawn until `resume`.
@@ -400,6 +468,9 @@ impl App {
             swapchain_outdated: false,
             start: Instant::now(),
             clock: FrameClock::default(),
+            shown: false,
+            rest_check: (cfg!(debug_assertions) && std::env::var_os(CHECK_REST).is_some())
+                .then(RestCheck::default),
             queue_families,
             suspended: false,
             stats_logged: Instant::now(),
@@ -469,6 +540,14 @@ impl App {
     /// Whether the surface is gone (between `suspend` and `resume`).
     pub fn is_suspended(&self) -> bool {
         self.suspended
+    }
+
+    /// Whether an animation of a scene that is drawn runs.
+    fn has_animations(&mut self) -> bool {
+        let app = &mut *self.data.app;
+        scene_slots(app)
+            .into_iter()
+            .any(|slot| scene_in(app, slot).animation_count() > 0)
     }
 
     /// Gets the scenes ready for drawing: advances their animations to `time` (the time passed
@@ -1465,6 +1544,7 @@ impl App {
     /// it here or in presenting the frame before (as the Adreno X1-85's does), and `FrameClock`
     /// gives them times as even. When there is no image to draw to, the app isn't updated.
     pub unsafe fn render(&mut self, window: &Window) -> Result<()> {
+        self.shown = false;
         // The present mode belongs to the swapchain: another pacing needs a new one.
         if self.swapchain_outdated || self.data.app.frame_pacing() != self.data.swapchain.pacing {
             self.recreate_swapchain(window)?;
@@ -1542,6 +1622,7 @@ impl App {
         let suboptimal = result == Ok(vk::SuccessCode::SUBOPTIMAL_KHR)
             && !self.data.swapchain.suboptimal_expected;
         let changed = suboptimal || result == Err(vk::ErrorCode::OUT_OF_DATE_KHR);
+        self.shown = !self.resized && !changed;
         if self.resized || changed {
             self.resized = false;
             self.recreate_swapchain(window)?;
@@ -1599,6 +1680,15 @@ impl App {
         stats.collect_time = lap();
         stats.timings.pack =
             (stats.collect_time - stats.timings.draw_items - stats.timings.sort).max(0.0);
+        if let Some(check) = &mut self.rest_check {
+            if check.finds_change(frame.fingerprint()) {
+                log::warn!(
+                    "The picture changed in frame {} with nobody asking for it: resting, it would \
+                     not have been seen (`FeatherApp::next_frame`, `app::request_frame`).",
+                    self.frame
+                );
+            }
+        }
         self.upload_uniforms(
             image_index,
             &frame.arena,
@@ -1782,13 +1872,14 @@ impl App {
     /// - `exiting` destroys the engine and the app (`destroy`).
     ///
     /// In debug builds, F9 suspends and resumes at once, to exercise on Windows what Android
-    /// does when the app goes to the background and back.
+    /// does when the app goes to the background and back. Started with the environment variable
+    /// `FEATHER_CHECK_REST` set, they don't rest, but warn of changes that resting would hide.
     ///
     /// On Windows, Alt+Enter makes the window cover its screen, and puts it back. The app isn't
     /// told of that Enter, only of the new size (`on_resized`).
     ///
     /// While the window is minimized nothing is drawn or updated, and the loop sleeps until the
-    /// next event.
+    /// next event. So it does while nothing changes, if the app says so (`FeatherApp::next_frame`).
     ///
     /// An error creating, resuming or drawing ends the loop and is returned. Errors from the
     /// app's input and resize handlers are logged.
@@ -1810,6 +1901,9 @@ impl App {
             android_mouse: AndroidMouse::default(),
             pointer_kind: PointerKind::INITIAL,
             wheel_zoom: WheelZoom::default(),
+            buttons_down: Vec::new(),
+            rest: Rest::default(),
+            resting_since: None,
             error: None,
         };
         *LOOP_PROXY.lock().unwrap() = Some(event_loop.create_proxy());
@@ -1848,6 +1942,12 @@ struct Runner {
     wheel_zoom: WheelZoom,
     /// The keys the app was told are down (`on_key_pressed`) and not yet let go.
     keys_down: Vec<KeyCode>,
+    /// The mouse buttons down (not Android's, see `android_mouse`).
+    buttons_down: Vec<MouseButton>,
+    /// Whether to draw or to rest.
+    rest: Rest,
+    /// Since when the loop rests, for the log.
+    resting_since: Option<Instant>,
     /// The first error that ended the loop.
     error: Option<anyhow::Error>,
 }
@@ -1891,8 +1991,9 @@ impl ApplicationHandler for Runner {
         }
     }
 
-    // Request a redraw when all events were processed. Not while minimized: nothing would be
-    // drawn, and the loop would spin instead of waiting for the next event.
+    // Request a redraw when all events were processed, unless nothing changes. Not while
+    // minimized: nothing would be drawn, and the loop would spin instead of waiting for the next
+    // event.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.exit_if_requested(event_loop) {
             return;
@@ -1903,11 +2004,12 @@ impl ApplicationHandler for Runner {
         // A wheel zoom ends once the wheel has been still for a while.
         if let Some(engine) = &mut self.engine {
             let zoom = self.wheel_zoom.tick(Instant::now());
+            if zoom.is_some() {
+                self.rest.happened();
+            }
             send_zoom(engine.data.app.as_mut(), zoom);
         }
-        if let (Some(window), false) = (&self.window, self.minimized) {
-            window.request_redraw();
-        }
+        event_loop.set_control_flow(self.draw_or_rest());
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
@@ -1918,6 +2020,43 @@ impl ApplicationHandler for Runner {
 }
 
 impl Runner {
+    /// Asks the window for a redraw if a frame is to be drawn; returns how long the loop may sleep
+    /// otherwise.
+    fn draw_or_rest(&mut self) -> ControlFlow {
+        let (Some(window), Some(engine)) = (&self.window, &mut self.engine) else {
+            return ControlFlow::Wait;
+        };
+        if self.minimized || engine.is_suspended() {
+            return ControlFlow::Wait;
+        }
+        if FRAME_REQUESTED.swap(false, Ordering::SeqCst) {
+            self.rest.happened();
+        }
+        let now = Instant::now();
+        let timers = [self.wheel_zoom.ends_at(), self.android_mouse.leaves_at()];
+        let step = self.rest.next(now, timers.into_iter().flatten().min());
+        if step == Step::Draw {
+            if let Some(since) = self.resting_since.take() {
+                log::debug!("Drawing again after {:.3} s.", (now - since).as_secs_f32());
+            }
+            window.request_redraw();
+            return ControlFlow::Wait;
+        }
+        if engine.rest_check.is_some() {
+            window.request_redraw();
+            return ControlFlow::Wait;
+        }
+        if self.resting_since.is_none() {
+            log::debug!("Resting after frame {}.", engine.frame);
+            self.resting_since = Some(now);
+        }
+        engine.clock.rest();
+        match step {
+            Step::SleepUntil(moment) => ControlFlow::WaitUntil(moment),
+            _ => ControlFlow::Wait,
+        }
+    }
+
     /// Ends the loop if `request_exit` was called; returns whether it was.
     fn exit_if_requested(&mut self, event_loop: &ActiveEventLoop) -> bool {
         let requested = EXIT_REQUESTED.swap(false, Ordering::SeqCst);
@@ -1955,6 +2094,7 @@ impl Runner {
         let (cursor, wheel_zoom) = (&mut self.cursor, &mut self.wheel_zoom);
         let clicks = &mut self.clicks;
         for call in calls {
+            self.rest.happened();
             set_pointer_kind(
                 engine.data.app.as_mut(),
                 &mut self.pointer_kind,
@@ -1988,6 +2128,7 @@ impl Runner {
     /// The first `resumed` makes the window and creates the engine; later ones (after
     /// `suspended`) bring back the surface.
     fn on_resumed(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        self.rest.happened();
         if self.window.is_none() {
             self.window = Some(event_loop.create_window(self.attributes.clone())?);
         }
@@ -2016,6 +2157,9 @@ impl Runner {
         {
             self.release_mouse();
         }
+        if event != WindowEvent::RedrawRequested {
+            self.rest.happened();
+        }
         let (Some(engine), Some(window)) = (&mut self.engine, &self.window) else {
             return Ok(());
         };
@@ -2025,8 +2169,23 @@ impl Runner {
                 if !event_loop.exiting() && !self.minimized && !engine.is_suspended() =>
             {
                 // Winit passed on all touches that came before this.
-                self.touch.still_down(Instant::now());
+                let now = Instant::now();
+                self.touch.still_down(now);
+                if let Some(check) = &mut engine.rest_check {
+                    // Known only now: something may have happened since the frame was asked for.
+                    check.extra_frame = self.rest.next(now, None) != Step::Draw
+                        && !FRAME_REQUESTED.load(Ordering::SeqCst);
+                }
                 unsafe { engine.render(window)? };
+                if engine.shown {
+                    let moving = self.touch.is_down()
+                        || self.android_mouse.is_down()
+                        || !self.buttons_down.is_empty()
+                        || engine.has_animations();
+                    self.rest.drawn(engine.data.app.next_frame(), moving);
+                } else {
+                    self.rest.happened();
+                }
             }
             // Mark the window as having been resized.
             WindowEvent::Resized(size) => {
@@ -2050,6 +2209,10 @@ impl Runner {
             WindowEvent::CursorLeft { .. } => mouse_left(engine, &mut self.wheel_zoom),
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
+                self.buttons_down.retain(|&b| b != button);
+                if pressed {
+                    self.buttons_down.push(button);
+                }
                 let (wheel_zoom, clicks) = (&mut self.wheel_zoom, &mut self.clicks);
                 mouse_button(
                     engine,
@@ -2143,6 +2306,7 @@ impl Runner {
             // A mouse button may be let go there too: it makes no click.
             WindowEvent::Focused(false) => {
                 self.clicks.cancel();
+                self.buttons_down.clear();
                 for key in std::mem::take(&mut self.keys_down) {
                     if let Err(e) = engine.data.app.on_key_released(key) {
                         log::error!("Handling the release of key {key:?} failed: {e:#}");
@@ -2283,6 +2447,20 @@ fn send_touch_call(app: &mut dyn FeatherApp, call: MouseCall, cursor: &mut (f32,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_change_is_found_only_in_a_frame_nobody_asked_for() {
+        let mut check = super::RestCheck::default();
+        let mut frame = |extra, picture| {
+            check.extra_frame = extra;
+            check.finds_change(picture)
+        };
+        assert!(!frame(true, 1));
+        assert!(!frame(false, 2));
+        assert!(!frame(true, 2));
+        assert!(frame(true, 3));
+        assert!(!frame(true, 3));
+    }
+
     #[test]
     fn window_icon_from_png() {
         let png = include_bytes!("../testdata/atlas_512.png");

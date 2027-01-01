@@ -350,6 +350,13 @@ impl Hud {
         Ok(())
     }
 
+    /// Whether the next frame would show something else without any input: the widgets have to be
+    /// laid out again, or a flung area still moves. For `FeatherApp::next_frame`. Animations of the
+    /// hud's scene aren't in it: the engine draws while they run.
+    pub fn needs_frame(&self) -> bool {
+        self.dirty || !self.flinging.is_empty()
+    }
+
     /// `update`, for a frame at `time`: the time of `FeatherApp::on_update`, in seconds. First
     /// moves the scrolling areas a finger has flung. Without this, they stop when it lets go.
     pub fn advance(&mut self, time: f32) -> Result<()> {
@@ -363,6 +370,7 @@ impl Hud {
         }
         self.time = Some(time);
         if let Some(press) = &mut self.press {
+            press.samples.begin_near(time);
             press.samples.add(time, press.last);
         }
         for area in std::mem::take(&mut self.flinging) {

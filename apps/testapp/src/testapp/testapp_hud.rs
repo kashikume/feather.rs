@@ -81,6 +81,9 @@ pub struct TestHud {
     gpu: GpuTimings,
     gpu_frames: u32,
     stats_frames: u32,
+    /// Whether the last update was `update_still`, and the lines it showed.
+    still: bool,
+    still_lines: Vec<(String, String)>,
 }
 
 impl TestHud {
@@ -186,6 +189,8 @@ impl TestHud {
             gpu: GpuTimings::default(),
             gpu_frames: 0,
             stats_frames: 0,
+            still: false,
+            still_lines: Vec::new(),
         })
     }
 
@@ -265,6 +270,7 @@ impl TestHud {
     /// Called once per frame with the app's time in seconds: counts the frame and, every
     /// `FPS_PERIOD`, shows the frame rate; then lays the HUD out if anything changed.
     pub fn update(&mut self, time: f32) -> Result<()> {
+        self.still = false;
         if let Some(last) = self.last_time {
             self.frames += 1;
             self.seconds += time - last;
@@ -273,44 +279,7 @@ impl TestHud {
                 if self.stats_frames > 0 {
                     let ms = self.collect_time / self.stats_frames as f32 * 1000.0;
                     shown += &format!("  {ms:.2} ms");
-                    let textures = self
-                        .texture_stats
-                        .iter()
-                        .enumerate()
-                        .map(|(index, s)| (format!("Texture {index}"), s));
-                    let scenes = self.stats.iter().enumerate().map(|(index, s)| {
-                        let name = if index < self.demo_scenes {
-                            format!("Scene {index}")
-                        } else {
-                            "HUD".to_string()
-                        };
-                        (name, s)
-                    });
-                    let mut lines: Vec<(String, String)> = textures
-                        .chain(scenes)
-                        .map(|(name, s)| {
-                            // Draw calls, when instancing makes them fewer than the nodes drawn.
-                            let calls = if s.draw_calls < s.draws {
-                                format!(" ({} calls)", s.draw_calls)
-                            } else {
-                                String::new()
-                            };
-                            let shadow_calls = if s.shadow_draw_calls < s.shadow_draws {
-                                format!(" ({} calls)", s.shadow_draw_calls)
-                            } else {
-                                String::new()
-                            };
-                            let draws = format!(
-                                "{name}: {} draws{calls}  {} culled  {} shadow{shadow_calls}",
-                                s.draws, s.culled, s.shadow_draws
-                            );
-                            let counts = format!(
-                                "{} nodes ({} updated)  {} meshes  {} buffers  {} atlases",
-                                s.nodes, s.nodes_updated, s.meshes, s.mesh_buffers, s.atlases
-                            );
-                            (draws, counts)
-                        })
-                        .collect();
+                    let mut lines = self.scene_lines();
                     let all = SceneStats::sum(self.texture_stats.iter().chain(&self.stats));
                     if all.triangles + all.shadow_triangles > 0 {
                         lines.push(triangle_lines(&all));
@@ -322,19 +291,98 @@ impl TestHud {
                         lines.push(gpu_lines(&self.gpu, self.gpu_frames));
                     }
                     self.panel_mut().set_scene_lines(lines);
-                    self.collect_time = 0.0;
-                    self.timings = FrameTimings::default();
-                    self.gpu = GpuTimings::default();
-                    self.gpu_frames = 0;
-                    self.stats_frames = 0;
                 }
                 self.panel_mut().fps.set_text(shown);
-                self.frames = 0;
-                self.seconds = 0.0;
+                self.forget_counted();
             }
         }
         self.last_time = Some(time);
         self.hud.update()
+    }
+
+    /// `update`, while the demo stands still and the engine rests (`FeatherApp::next_frame`): instead
+    /// of the frame rate it says so. The demo's scenes are shown as they were last drawn, without
+    /// times, and not the HUD's own, which changes with what it shows.
+    pub fn update_still(&mut self) -> Result<()> {
+        // The next frame rate counts from its first frame.
+        self.last_time = None;
+        self.forget_counted();
+        let mut lines = self.scene_lines();
+        lines.truncate(self.texture_stats.len() + self.demo_scenes);
+        let drawn = self.texture_stats.iter().chain(&self.stats);
+        for ((_, counts), s) in lines.iter_mut().zip(drawn) {
+            // Without the nodes updated: showing them would be the next update.
+            *counts = format!(
+                "{} nodes  {} meshes  {} buffers  {} atlases",
+                s.nodes, s.meshes, s.mesh_buffers, s.atlases
+            );
+        }
+        if !self.still || lines != self.still_lines {
+            self.still = true;
+            let panel = self.panel_mut();
+            panel.fps.set_text("at rest");
+            panel.set_scene_lines(lines.clone());
+            self.still_lines = lines;
+        }
+        self.hud.update()
+    }
+
+    /// Whether the HUD's next frame shows something else (`Hud::needs_frame`).
+    pub fn needs_frame(&self) -> bool {
+        self.hud.needs_frame()
+    }
+
+    /// Starts counting frames and their times anew.
+    fn forget_counted(&mut self) {
+        self.frames = 0;
+        self.seconds = 0.0;
+        self.collect_time = 0.0;
+        self.timings = FrameTimings::default();
+        self.gpu = GpuTimings::default();
+        self.gpu_frames = 0;
+        self.stats_frames = 0;
+    }
+
+    /// Two lines for every scene last drawn: its draws and its resources.
+    fn scene_lines(&self) -> Vec<(String, String)> {
+        let textures = self
+            .texture_stats
+            .iter()
+            .enumerate()
+            .map(|(index, s)| (format!("Texture {index}"), s));
+        let scenes = self.stats.iter().enumerate().map(|(index, s)| {
+            let name = if index < self.demo_scenes {
+                format!("Scene {index}")
+            } else {
+                "HUD".to_string()
+            };
+            (name, s)
+        });
+        textures
+            .chain(scenes)
+            .map(|(name, s)| {
+                // Draw calls, when instancing makes them fewer than the nodes drawn.
+                let calls = if s.draw_calls < s.draws {
+                    format!(" ({} calls)", s.draw_calls)
+                } else {
+                    String::new()
+                };
+                let shadow_calls = if s.shadow_draw_calls < s.shadow_draws {
+                    format!(" ({} calls)", s.shadow_draw_calls)
+                } else {
+                    String::new()
+                };
+                let draws = format!(
+                    "{name}: {} draws{calls}  {} culled  {} shadow{shadow_calls}",
+                    s.draws, s.culled, s.shadow_draws
+                );
+                let counts = format!(
+                    "{} nodes ({} updated)  {} meshes  {} buffers  {} atlases",
+                    s.nodes, s.nodes_updated, s.meshes, s.mesh_buffers, s.atlases
+                );
+                (draws, counts)
+            })
+            .collect()
     }
 
     /// The mouse moved (window pixels). Returns whether the HUD has the press.

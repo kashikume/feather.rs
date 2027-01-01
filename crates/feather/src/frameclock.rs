@@ -39,13 +39,20 @@ pub struct FrameClock {
     /// The last intervals between frames, and how far the real time was ahead of the clock.
     intervals: VecDeque<f64>,
     errors: VecDeque<f64>,
+    /// No frames came since the last one on purpose (`rest`).
+    rested: bool,
 }
 
 impl FrameClock {
+    /// The frames stop for a while: the next one begins a new rhythm, however soon it comes.
+    pub fn rest(&mut self) {
+        self.rested = true;
+    }
+
     /// The time to draw a frame for that is begun at `now`; both in seconds from the same start.
     pub fn tick(&mut self, now: f64) -> f64 {
         let time = match self.last {
-            Some((last_now, last_time)) if now - last_now < PAUSE => {
+            Some((last_now, last_time)) if !self.rested && now - last_now < PAUSE => {
                 push(&mut self.intervals, now - last_now, INTERVALS);
                 if self.intervals.len() < FRAMES_NEEDED {
                     now.max(last_time)
@@ -64,6 +71,7 @@ impl FrameClock {
     pub fn real_time(&mut self, now: f64) -> f64 {
         self.intervals.clear();
         self.errors.clear();
+        self.rested = false;
         let time = self.last.map_or(now, |(_, last_time)| now.max(last_time));
         self.last = Some((now, time));
         time
@@ -190,6 +198,21 @@ mod tests {
         }
         assert_eq!(clock.tick(10.0), 10.0);
         assert_eq!(clock.tick(10.0 + HZ60), 10.0 + HZ60);
+    }
+
+    #[test]
+    fn after_a_short_rest_the_time_is_the_real_one() {
+        let mut clock = FrameClock::default();
+        for k in 0..100 {
+            clock.tick(k as f64 * HZ60);
+        }
+        let now = 99.0 * HZ60 + 0.1;
+        clock.rest();
+        assert_eq!(clock.tick(now), now);
+        // The rest isn't one of the intervals of the new rhythm.
+        let moments: Vec<f64> = (1..60).map(|k| now + k as f64 * HZ60).collect();
+        let times: Vec<f64> = moments.iter().map(|&m| clock.tick(m)).collect();
+        assert!(unevenness(&times, HZ60) < 0.01);
     }
 
     #[test]

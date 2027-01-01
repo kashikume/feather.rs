@@ -55,6 +55,7 @@ pub mod pipeline;
 pub mod pipelinecache;
 pub mod queuefamilyindices;
 pub mod raycast;
+mod rest;
 pub mod retired;
 pub mod scene;
 pub mod scenefile;

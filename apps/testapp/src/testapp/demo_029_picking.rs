@@ -5,6 +5,7 @@ use winit::keyboard::KeyCode;
 
 use feather::assetsprovider::AssetsProvider;
 use feather::camera::{Projection, ScreenUnits};
+use feather::featherapp::NextFrame;
 use feather::math::{Mat4, Point3, Vec3};
 use feather::object::Object;
 use feather::raycast::RayHit;
@@ -156,6 +157,10 @@ fn standing_on(place: Point3, normal: Vec3) -> Mat4 {
 impl Demo for PickingDemo {
     fn scene(&mut self) -> &mut Scene {
         &mut self.scene
+    }
+
+    fn next_frame(&self) -> NextFrame {
+        NextFrame::WhenNeeded
     }
 
     fn update(&mut self, _time: f32) -> Result<()> {

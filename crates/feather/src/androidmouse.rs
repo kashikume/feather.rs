@@ -146,6 +146,16 @@ impl AndroidMouse {
         self.position.take().map(|_| PointerCall::Left)
     }
 
+    /// When `tick` has something to do, if nothing comes before.
+    pub fn leaves_at(&self) -> Option<Instant> {
+        self.exited.map(|at| at + LEAVE_DELAY)
+    }
+
+    /// Whether a button is down.
+    pub fn is_down(&self) -> bool {
+        self.buttons != 0
+    }
+
     /// Lets everything go (the system took the mouse away, the app is suspended, or a finger
     /// touches the screen): the left
     /// button's press is cancelled, the other buttons are released, the pointer leaves.

@@ -221,6 +221,21 @@ pub trait FeatherApp {
         FramePacing::default()
     }
 
+    /// When the next frame is needed. Asked after every frame; `NextFrame::Now` by default, so
+    /// that every refresh is drawn. An app that shows something standing still saves battery with
+    /// `WhenNeeded`: nothing is drawn or updated then, and the loop sleeps.
+    ///
+    /// Whatever the answer, the engine draws after input, a new size, coming back from the
+    /// background and `app::request_frame`, while an animation of a scene it draws runs
+    /// (`Scene::add_animation`), and while a finger or a mouse button is down; then two frames
+    /// more. The app answers for the rest: an `Animator` of its own, what it moves in `on_update`, a
+    /// `Hud` (feather-ui's `needs_frame`). What another thread has finished is asked for with
+    /// `request_frame`. A change nobody asks a frame for isn't seen until the next one; to find
+    /// those, run a debug build with the environment variable `FEATHER_CHECK_REST` set.
+    fn next_frame(&self) -> NextFrame {
+        NextFrame::Now
+    }
+
     /// How the engine renders: multisampling and sample-rate shading. Read once, when the
     /// engine starts.
     fn render_settings(&self) -> RenderSettings {
@@ -490,6 +505,19 @@ pub enum FramePacing {
     /// and heat all the same, which matters most on a phone. The driver may still have a limit
     /// (the Adreno X1-85's: two frames per refresh).
     Uncapped,
+}
+
+/// When the next frame is needed (`FeatherApp::next_frame`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NextFrame {
+    /// At the next refresh: something moves.
+    #[default]
+    Now,
+    /// At this moment, if nothing happens before: a clock, a blinking cursor. `on_update` is then
+    /// called with the real time, not one as even as the display.
+    At(Instant),
+    /// When something happens.
+    WhenNeeded,
 }
 
 /// How the engine renders (`FeatherApp::render_settings`).

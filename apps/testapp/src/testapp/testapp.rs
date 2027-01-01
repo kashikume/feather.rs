@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use feather::assetsprovider::AssetsProvider;
 use feather::featherapp::{
-    Click, FeatherApp, FramePacing, FrameStats, PointerKind, RenderSettings, SceneTextureTarget,
-    Zoom,
+    Click, FeatherApp, FramePacing, FrameStats, NextFrame, PointerKind, RenderSettings,
+    SceneTextureTarget, Zoom,
 };
 use feather::scene::Scene;
 use feather::storageprovider::{read_json, write_json, StorageProvider};
@@ -158,6 +158,10 @@ pub trait Demo {
     /// How often frames are drawn (`FeatherApp::frame_pacing`).
     fn frame_pacing(&self) -> FramePacing {
         FramePacing::default()
+    }
+    /// When the demo needs the next frame (`FeatherApp::next_frame`).
+    fn next_frame(&self) -> NextFrame {
+        NextFrame::Now
     }
 
     /// The demo's settings, kept by the app between runs and given back to the demo when it
@@ -442,7 +446,11 @@ impl FeatherApp for TestApp {
         self.demo.update(time - start)?;
         self.handle_demo_actions()?;
         self.update_title();
-        self.hud.update(time)
+        if self.is_still() {
+            self.hud.update_still()
+        } else {
+            self.hud.update(time)
+        }
     }
 
     fn storage(&self) -> Option<&dyn StorageProvider> {
@@ -619,6 +627,14 @@ impl FeatherApp for TestApp {
         self.demo.frame_pacing()
     }
 
+    fn next_frame(&self) -> NextFrame {
+        if !self.hud_hidden && self.hud.needs_frame() {
+            NextFrame::Now
+        } else {
+            self.demo.next_frame()
+        }
+    }
+
     fn on_frame_stats(&mut self, stats: &FrameStats) {
         // The HUD is the last scene drawn (`get_scene_to_render`); show the demo's.
         self.hud.set_frame_stats(stats, 1);
@@ -675,6 +691,13 @@ impl TestApp {
         };
         app.update_title();
         Ok(app)
+    }
+
+    /// Whether nothing moves in the demo by itself, so that the engine rests.
+    fn is_still(&mut self) -> bool {
+        self.demo.next_frame() != NextFrame::Now
+            && (0..self.demo.scene_count())
+                .all(|index| self.demo.scene_at(index).animation_count() == 0)
     }
 
     /// Shows the demo's label and caption in the HUD, when they changed.
@@ -870,6 +893,37 @@ mod tests {
 
     fn demo(index: usize) -> Box<dyn Demo> {
         (DEMOS[index].create)(&DemoContext::new(&SourceAssets)).unwrap()
+    }
+
+    #[test]
+    fn demos_that_stand_still_rest() {
+        for index in [2, 21, 29, 33, 34, 35] {
+            let mut app = test_app(Some(index)).unwrap();
+            app.on_resized(1280, 720).unwrap();
+            // Long enough for the HUD's frame rate to be shown, if it were counted.
+            let stats = FrameStats {
+                scenes: vec![SceneStats::default(); 2],
+                ..FrameStats::default()
+            };
+            for frame in 0..100 {
+                app.on_update(frame as f32 / 60.0).unwrap();
+                app.on_frame_stats(&stats);
+                if frame > 3 {
+                    assert_eq!(app.next_frame(), NextFrame::WhenNeeded, "demo {index}");
+                }
+            }
+            assert_eq!(app.hud.get_frame_rate_text(), "at rest");
+        }
+    }
+
+    #[test]
+    fn a_demo_with_animations_is_not_still() {
+        let mut app = test_app(Some(20)).unwrap();
+        app.on_resized(1280, 720).unwrap();
+        for frame in 0..60 {
+            app.on_update(frame as f32 / 60.0).unwrap();
+        }
+        assert!(app.hud.get_frame_rate_text().ends_with(" fps"));
     }
 
     #[test]

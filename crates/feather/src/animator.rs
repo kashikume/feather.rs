@@ -74,13 +74,17 @@ impl<C> Animator<C> {
     }
 
     /// Adds an animation, which runs from the next update, and returns its handle. `name` lets
-    /// `find` look it up.
+    /// `find` look it up. Added while no other runs, it begins with the next `advance_to`, however
+    /// long ago the last one was: no frames may have been drawn meanwhile.
     pub fn add(&mut self, name: Option<String>, animation: impl Animation<C> + 'static) -> usize {
         self.add_boxed(name, Box::new(animation))
     }
 
     /// `add` for an animation already boxed.
     pub fn add_boxed(&mut self, name: Option<String>, animation: Box<dyn Animation<C>>) -> usize {
+        if self.is_empty() {
+            self.last_time = None;
+        }
         let serial = self.next_serial;
         self.next_serial += 1;
         self.entries.add(Entry {
@@ -330,6 +334,20 @@ mod tests {
         animator.advance_to(&mut log, 11.0);
         animator.advance_to(&mut log, 13.0);
         assert_eq!(take_events(&mut log), ["a 0", "a 0.25", "a 0.25", "a 0.75"]);
+    }
+
+    #[test]
+    fn an_animation_added_after_a_rest_begins_at_its_beginning() {
+        let mut log = Log::default();
+        let mut animator = Animator::new();
+        animator.advance_to(&mut log, 1.0);
+        animator.add(None, slide("a", 4.0));
+        animator.advance_to(&mut log, 100.0);
+        animator.advance_to(&mut log, 101.0);
+        // With others running there was no rest, and no step is lost.
+        animator.add(None, slide("b", 4.0));
+        animator.advance_to(&mut log, 102.0);
+        assert_eq!(take_events(&mut log), ["a 0", "a 0.25", "a 0.5", "b 0.25"]);
     }
 
     #[test]

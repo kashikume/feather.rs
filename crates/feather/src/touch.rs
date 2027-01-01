@@ -108,6 +108,11 @@ impl TouchAsMouse {
         }
     }
 
+    /// Whether a finger is down. Frames go on meanwhile: `still_down` counts on them.
+    pub fn is_down(&self) -> bool {
+        !self.fingers.is_empty()
+    }
+
     /// Forgets all fingers (the app is suspended): a pinch ends, a press is cancelled.
     pub fn reset(&mut self) -> Vec<MouseCall> {
         let calls = match self.mode {

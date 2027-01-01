@@ -718,6 +718,9 @@ pub trait FeatherApp {
 
     /// Optional: one frame per display refresh (the default), or as many as the GPU can.
     fn frame_pacing(&self) -> FramePacing { FramePacing::Display }
+
+    /// Optional: when the next frame is needed (see "Resting").
+    fn next_frame(&self) -> NextFrame { NextFrame::Now }
 }
 ```
 
@@ -743,6 +746,50 @@ will be then: `voice.position_at(moment)` plus that time (times the speed it is 
 during its runs on Windows. The updates then come unevenly, and what moves judders. The driver may
 still have a limit: the Adreno X1-85's stops at two frames per refresh. `frame_pacing` is read
 every frame, so an app can change it at any time.
+
+### Resting
+
+By default every refresh is drawn, also when the picture stands still. An app that says when it needs the
+next frame lets the engine **rest** instead: nothing is drawn, `on_update` isn't called and the loop sleeps,
+which saves battery and heat.
+
+```rust
+fn next_frame(&self) -> NextFrame {
+    if self.playing || self.hud.needs_frame() {
+        NextFrame::Now          // something moves
+    } else {
+        NextFrame::WhenNeeded   // or NextFrame::At(moment), e.g. for a clock
+    }
+}
+```
+
+It is asked after every frame. Whatever the answer, the engine draws:
+
+- after input, a new size, coming back from the background, and when the system asks;
+- while an animation of a scene it draws runs (`Scene::add_animation`; one that never ends, a
+  `PerpetualAnimation`, keeps it drawing, also when what it moves isn't seen);
+- while a finger or a mouse button is down;
+- after `app::request_frame()`, which can be called from any thread;
+
+and then two frames more. The app answers for what the engine can't know:
+
+- **an `Animator` of its own**: `Now` unless `is_empty()`;
+- **what it moves in `on_update`**, e.g. following a sound: `Now`;
+- **a `Hud`**: `Now` while `needs_frame()` (a fling, or widgets changed);
+- **an open file dialog**: `Now` while `Dialogs::is_open()`, as its answer is asked for every frame;
+- **sound while the picture stands still**: `Audio::update` isn't called then, so an output that is lost
+  (headphones unplugged) is opened again only at the next frame;
+- **work on another thread**: `request_frame()` when it is done.
+
+After a rest `time` is the real time, so it has gone on by the whole rest. An animation added then begins at
+its beginning. Who counts frames a second has to leave the rests out.
+
+**A change nobody asks a frame for isn't seen** until the next frame. To find such places, run a debug build
+with the environment variable `FEATHER_CHECK_REST` set: it draws on instead of resting, and logs a
+warning when the picture changes in a frame nobody asked for. `RUST_LOG=feather=debug` logs when the engine rests
+and for how long. The code is `crates/feather/src/rest.rs` and `App::run`.
+
+In the test app demos 2, 21, 29, 33, 34 and 35 rest; the HUD then says *at rest* instead of the frame rate.
 
 ### Clicks
 

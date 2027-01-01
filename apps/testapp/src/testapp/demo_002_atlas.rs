@@ -1,6 +1,7 @@
 use anyhow::{anyhow, bail, Result};
 
 use feather::assetsprovider::AssetsProvider;
+use feather::featherapp::NextFrame;
 use feather::math::{Mat4, Vec3};
 use feather::scene::Scene;
 
@@ -76,6 +77,10 @@ impl AtlasDemo {
 impl Demo for AtlasDemo {
     fn scene(&mut self) -> &mut Scene {
         &mut self.scene
+    }
+
+    fn next_frame(&self) -> NextFrame {
+        NextFrame::WhenNeeded
     }
 
     fn update(&mut self, _time: f32) -> Result<()> {

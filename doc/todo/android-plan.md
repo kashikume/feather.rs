@@ -37,6 +37,9 @@ hand: so this says what the app does with a gesture, not how it feels.
 
 ## Not checked yet
 
+- **Resting** ([resting-plan.md](resting-plan.md)), demos 33 and 35 were checked with injected touches. Left: rotating
+  while at rest; whether the first touch after a long rest feels late; the battery and the temperature over 10
+  minutes, at rest and not, without the charger.
 - **By hand**: how dragging and flinging feel, whether 12 units and the clicks' times and distances are right.
 - The other landscape side (`sensorLandscape`): needs the phone turned by hand (a forced
   rotation through `adb` changed nothing visible); with it demos 21, 33 and 34 after rotating.

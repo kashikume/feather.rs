@@ -1,7 +1,8 @@
 # Plan: drawing only when something changed
 
-Status: **a proposal, nothing is implemented.** Everything below was read from the code; nothing was
-measured or tried yet.
+Status: **steps 1 to 5 are done (2027-01-01)**, checked on Windows and, with injected touches, on the Galaxy
+S25. How to use it is in the [README](../../README.md#resting). Open: step 6 (what it gains in battery and
+heat), what is listed as not checked, and guitarprompter.rs.
 
 Goal: **while the picture stands still, the engine draws nothing and its loop sleeps**, so a phone that
 shows a list or a paused song uses less battery and stays cooler. Called *resting* here. An app that does
@@ -34,7 +35,7 @@ What not to port:
   playback. Since `fe892d17` its two functions are swapped: playing lets the screen go dark, stopping
   keeps it on.
 
-## What feather.rs does today
+## What feather.rs did before
 
 - `Runner::about_to_wait` asks for a redraw after every round of events, so every refresh is drawn: 120
   times a second on the Galaxy S25, whatever is shown.
@@ -117,6 +118,38 @@ Places that count on a frame every few milliseconds:
    temperature, processor time. Before that nobody knows what this gains.
 7. README (*Frame pacing*), and then guitarprompter.rs, in its own repository.
 
+## What was done, and checked
+
+As proposed, with these additions:
+
+- The check of step 4 is the environment variable `FEATHER_CHECK_REST`, so it isn't there on Android.
+- A file dialog's answer is asked for every frame, too: an app must not rest while `Dialogs::is_open()`. An audio
+  output that was lost is opened again only at the next frame. Both are in the README.
+- Demo 20 answers `WhenNeeded` as well: it is drawn because its scene has animations.
+- While resting, what the last frames replaced on the GPU stays in memory until the next frames.
+
+Checked on Windows, debug builds, in windows driven by messages from a script:
+
+- Demo 35 rests 3 frames after a mouse move, a click, the wheel (and once more at the end of its zoom), a
+  resize, minimizing and restoring, and F9; each wakes it once.
+- The processor: 0.0 % of a core at rest, 28 to 32 % when the same picture is drawn all the time (debug
+  build, in which drawing costs more than in a release).
+- `request_frame` from another thread once a second: three frames each time. `At` every 0.5 s: one frame
+  each time.
+- With `FEATHER_CHECK_REST`, demos 2, 20, 21, 29, 33, 34 and 35 change nothing unasked; a program that did was
+  reported.
+
+Checked on the Galaxy S25 (Android 17), the debug APK, touches injected through `adb shell input`:
+
+- Demos 33 and 35 say *at rest*. The processor: 0 % of a core for 10 s at rest; about 31 % while a finger
+  is held on demo 35, when every refresh is drawn. Demo 1, which always moves: 17 %.
+- After seconds of rest: a tap clicks a button once, a finger held on it for 2 s doesn't click it, a
+  fling in demo 33 goes on by itself and ends at rest.
+- The background and back: the picture is there again, at rest, and the next tap works.
+
+Not checked: Alt+Enter, another window in front, hover by the real pointer; on the phone rotating, how many
+frames are drawn (the system's counter gave nothing), and how the first touch after a long rest feels.
+
 ## For guitarprompter.rs
 
 - `Now` while playing, else what its HUDs say.
@@ -136,12 +169,12 @@ Places that count on a frame every few milliseconds:
 
 ## Open questions
 
-1. Off by default, asked for by each app (proposed), or on for all?
-2. Should a still picture be redrawn now and then anyway, say once a second, to mend a forgotten request as
+1. Should a still picture be redrawn now and then anyway, say once a second, to mend a forgotten request as
    C++ does? Proposed: no, step 4 finds them during development.
 
 ## Decided
 
+- **Off by default**, asked for by each app: built as proposed.
 - **Closing the audio output while everything is paused gets a plan of its own** (2027-01-01); this one doesn't
   wait for it. It is another part of the code (`feather-audio`), checked by ear and by measuring how late the
   sound starts. The idea: close the output only after a longer silence, say 10 s, so that a short pause still

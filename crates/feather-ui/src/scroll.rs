@@ -16,6 +16,10 @@ use crate::widget::{position_transform, EventContext, LayoutContext, Visibility,
 const FITS: f32 = 0.01;
 /// How fast a finger lets go is taken from this last part of its way, in seconds.
 const SPEED_TIME: f64 = 0.08;
+/// A frame that comes later than this after the one before, in seconds, comes after a rest.
+const LONGEST_FRAME: f64 = 0.1;
+/// How long before the first frame after a rest the press that ended it is taken to have been.
+const USUAL_FRAME: f64 = 1.0 / 60.0;
 /// A finger that was this slow for this long (seconds) before it let go stood still.
 const STILL_TIME: f64 = 0.04;
 /// The slowest speed a fling begins with, and the one it ends at, in UI units a second.
@@ -537,6 +541,17 @@ impl Samples {
         // One from before the time looked at has to stay, to know where the finger was then.
         while self.0.len() > 2 && self.0[1].0 < time - SPEED_TIME {
             self.0.pop_front();
+        }
+    }
+
+    /// For the first frame after a press, at `time`: a press has the time of the frame before it,
+    /// which may be long ago if nothing was drawn meanwhile (`FeatherApp::next_frame`). Then it was
+    /// about a refresh ago.
+    pub(crate) fn begin_near(&mut self, time: f64) {
+        if let [only] = self.0.make_contiguous() {
+            if time - only.0 > LONGEST_FRAME {
+                only.0 = time - USUAL_FRAME;
+            }
         }
     }
 
