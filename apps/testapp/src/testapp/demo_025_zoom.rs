@@ -3,7 +3,7 @@ use winit::event::MouseButton;
 
 use feather::assetsprovider::AssetsProvider;
 use feather::atlas::{Atlas, ColorSpace};
-use feather::featherapp::{Zoom, ZoomPhase};
+use feather::featherapp::{Click, Zoom, ZoomPhase};
 use feather::math::{Mat4, Vec3};
 use feather::scene::Scene;
 
@@ -23,7 +23,8 @@ const RING_SIZE: f32 = 56.0;
 /// blocks, fields), seen through an orthographic camera one unit per pixel, zoomed with
 /// `FeatherApp::on_zoom`: the mouse wheel on Windows, two fingers pinching on Android. The map
 /// point under the pointer, or midway between the fingers, stays under it. Dragging (left
-/// button, one finger) pans; the map never leaves the window.
+/// button, one finger) pans; the map never leaves the window. A double click or double tap zooms in
+/// on its point, to the next level.
 ///
 /// A ring marks the zoom centre from the gesture's `Started` to its `Ended`; then the zoom eases
 /// to a power of two (1x, 2x, 4x... 16x) about the same point, the next one in the direction
@@ -170,6 +171,21 @@ impl Demo for ZoomDemo {
     ) -> Result<()> {
         if button == MouseButton::Left {
             self.drag = pressed.then_some((x, y));
+        }
+        Ok(())
+    }
+
+    /// A double click zooms in to the next power of two, also from the one being eased to.
+    fn on_click(&mut self, click: Click) -> Result<()> {
+        if click.button == MouseButton::Left && click.count == 2 {
+            let from = self.snap.map_or(self.view.zoom, |snap| snap.to);
+            self.snap = Some(Snap {
+                from: self.view.zoom,
+                to: snapped_zoom(from * 1.5, 1.5),
+                x: click.x,
+                y: click.y,
+                start: self.time,
+            });
         }
         Ok(())
     }

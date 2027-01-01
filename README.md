@@ -73,6 +73,8 @@ What works today:
 - Mouse input (moves, buttons, wheel) and the window's size passed to the app; on Android,
   touches as the mouse (one finger at a time), and a connected mouse as on Windows (not tried on
   a device yet); the app can tell the two apart (`FeatherApp::on_pointer_kind`)
+- Clicks told from drags, double clicks, and a finger held still as the right click
+  (`FeatherApp::on_click`, `Click`)
 - Zoom, one call for both platforms (`FeatherApp::on_zoom`, `Zoom`): the mouse wheel on Windows,
   two fingers pinching on Android, with the point to zoom about (the pointer, or midway between
   the fingers), the factor, and the gesture's phase (started, changed, ended)
@@ -171,7 +173,7 @@ goes to the demo alone.
 | 22   | Tennis ball | A tennis ball turning under a light from the side: a material with two textures, the felt's colours and a normal map (a linear atlas) that gives the seam its groove and the felt its fuzz, with the tangent frame computed in the fragment shader. Both images are made by `tools/scripts/make_tennis_ball_textures.py` |
 | 23   | Drive-in    | A drive-in cinema at night: two of the city's cars parked before a big screen that shows demo 0's turning room, live: the room's scene is drawn into a scene texture every frame. The screen lights the lot and the cars with the movie's average colour (the texture's smallest mipmap); the camera sways behind the cars |
 | 24   | Drive-in (spider) | The drive-in again, showing demo 19's walking spider with its shadow (the movie has its own shadow pass) on a canvas screen hanging from a beam and waving in the wind like demo 3's plates; its folds turn brighter or darker towards the projector |
-| 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
+| 25   | Zoom        | A flat map drawn in code (an island with a river, a city and fields), zoomed with `on_zoom`: the mouse wheel, or two fingers on Android, about the point under the pointer or between the fingers; drag to pan, double click or double tap to zoom in on a point. A ring marks the zoom centre during a gesture; when it ends the zoom eases to the next power of two (1x to 16x) in the gesture's direction. The caption shows the zoom |
 | 26   | City benchmark | Demo 15's city as a load for measuring the engine: four load levels (Light; Medium, demo 15's city; Heavy, 2×2 tiles of it; Extreme, 3×3), shadows, culling and MSAA to switch, extras demo 15 doesn't have (benches and bins as separate nodes, billboards showing screenshots of other demos, changing picture every few seconds and brightness every frame, glass bus shelters, departure boards counting down, cars getting new nodes as they come back, people standing in twos and threes talking and waiting in the shelters, walkers stopping now and then at the shop windows), vehicles with see-through windows and a full interior (seats, dashboard, steering wheel, a driver and passengers; glass clear, tinted, privacy, green or mirrored, picked per car), rooms behind every building window (drawn by the shader, by interior mapping) and a few real shops, a free camera the user flies (`F`), and a repeatable run that measures each camera and writes a report. See [The city benchmark](#the-city-benchmark) |
 | 27   | Instancing  | 64 × 64 cubes, each its own node with its own colour, rising and falling in a ripple, drawn in one call (up to 1,024 a call): the shortest example of an instanced shader (the model matrix and the colour in an instance block). `N` or a click turns instancing off and on; the picture stays the same, the HUD shows the draw calls. See [Instancing](#instancing) |
 | 28   | Mirror      | Demo 18's person walking, with shadows, in front of a mirror: the glass shows the room from wherever the camera is, with a sign on the wall behind the camera reading backwards in it, and under the sign a second mirror, facing the first, so that they reflect each other again and again. The camera sways round the mirror and looks past its edge once on each side. The HUD has a `Texture` line for each mirror drawn. See [Mirrors](#mirrors) |
@@ -198,7 +200,7 @@ started from any directory.
 Demo 26 is the standard load for measuring the engine (its plan:
 [doc/archive/done-city-benchmark-plan.md](doc/archive/done-city-benchmark-plan.md)). A panel at the top shows the
 load, the switches, how long the demo took to load, the last frames' times as a graph, and a
-run's progress or results. Keys, or a long press on a touch screen for a menu with the same:
+run's progress or results. Keys, or a right click (on a touch screen, a long press) for a menu with the same:
 
 | Key | What it does |
 | --- | ------------ |
@@ -687,9 +689,11 @@ pub trait FeatherApp {
     fn on_mouse_moved(&mut self, x: f32, y: f32) -> Result<()> { Ok(()) }
     fn on_mouse_left(&mut self) -> Result<()> { Ok(()) }
     fn on_mouse_button(&mut self, button: MouseButton, pressed: bool, x: f32, y: f32) -> Result<()> { Ok(()) }
+    /// Optional: a press was released without having been dragged; see "Clicks" below.
+    fn on_click(&mut self, click: Click) -> Result<()> { Ok(()) }
     fn on_mouse_wheel(&mut self, delta_x: f32, delta_y: f32, x: f32, y: f32) -> Result<()> { Ok(()) }
-    /// A touch press turned into a pinch, or the system took it over: end it without a click (no
-    /// release follows).
+    /// A touch press turned into a pinch or, held still, into a right click, or the system took it
+    /// over: end it without a click (no release follows).
     fn on_mouse_cancelled(&mut self) -> Result<()> { Ok(()) }
 
     /// Optional: zooming, the wheel (Windows) or a pinch (Android); see "Zoom" below.
@@ -738,6 +742,61 @@ will be then: `voice.position_at(moment)` plus that time (times the speed it is 
 during its runs on Windows. The updates then come unevenly, and what moves judders. The driver may
 still have a limit: the Adreno X1-85's stops at two frames per refresh. `frame_pacing` is read
 every frame, so an app can change it at any time.
+
+### Clicks
+
+`on_mouse_button` tells of presses and releases as they happen; `on_click` tells what a press turned
+out to be, when it is released:
+
+| What the user does | `on_click`'s `button` and `count` |
+|---|---|
+| click, tap | `Left`, 1 |
+| double click, double tap | `Left`, 1, then `Left`, 2 |
+| right click; a finger held for 0.5 s without moving, then lifted | `Right`, 1 |
+| drag, pinch, a press that was cancelled | no call |
+
+It doesn't replace the press. To show that something is pressed, do it in `on_mouse_button(Left, true,
+..)`, which comes at once, and end it both in `on_mouse_button(Left, false, ..)` and in
+`on_mouse_cancelled`:
+
+| | Calls | A button |
+|---|---|---|
+| the finger goes down | `on_mouse_button(Left, true)` | lights up |
+| it lifts | `on_mouse_button(Left, false)`, `on_click(Left)` | goes dark, clicked |
+| it lifts after 0.5 s | `on_mouse_cancelled`, `on_mouse_button(Right, true)` and `(Right, false)`, `on_click(Right)` | goes dark, not clicked |
+| it moves away and lifts | `on_mouse_moved`, `on_mouse_button(Left, false)` | goes dark, not clicked |
+| a second finger comes down | `on_mouse_cancelled`, `on_zoom` | goes dark, not clicked |
+
+- **A single click isn't held back** to wait for a second one. Where a double click does something
+  else, what the first one did has to be undone, or not matter.
+- **A finger held and then moved** drags with the left button, so a knob can be held before it is
+  dragged. A mouse's left button held long is a left click.
+- **How far and how fast**: a mouse may move 4 density-independent pixels in a click, a finger 8. A
+  double click's time and distance are the user's settings on Windows; 0.5 s and 4 for a mouse on
+  Android; 0.4 s and 24 for a finger (`feather::click::ClickRules`).
+- **With a UI over the scene**: the engine doesn't know what was clicked, so a click on a `Hud`'s
+  button comes too. Leave it out by what the hud said of its press:
+
+```rust
+fn on_mouse_button(&mut self, button: MouseButton, pressed: bool, x: f32, y: f32) -> Result<()> {
+    let taken = button == MouseButton::Left
+        && if pressed { self.hud.mouse_down(x, y)? } else { self.hud.mouse_up(x, y)? };
+    if pressed {
+        self.hud_press = taken;
+    }
+    Ok(())
+}
+
+fn on_click(&mut self, click: Click) -> Result<()> {
+    match (click.button, click.count) {
+        _ if self.hud_press => {}
+        (MouseButton::Left, 2) => self.open(click.x, click.y)?,
+        (MouseButton::Right, _) => self.show_menu(click.x, click.y)?,
+        _ => {}
+    }
+    Ok(())
+}
+```
 
 ### Zoom
 
@@ -1067,8 +1126,8 @@ Widgets have it as a switch, see [UI](#ui).
 through that pixel and returns the nearest hit, or `None`. The point is what the mouse calls give:
 
 ```rust
-// on_mouse_button, when the UI didn't take it:
-if let Some(hit) = self.scene.pick(x, y) {
+// on_click, when the UI didn't take the press:
+if let Some(hit) = self.scene.pick(click.x, click.y) {
     if let Some(&door) = self.door_of_node.get(&hit.node) {
         self.toggle(door);
     }
@@ -1076,8 +1135,8 @@ if let Some(hit) = self.scene.pick(x, y) {
 ```
 
 A `RayHit` has the `node`, its `mesh` and which `triangle` of it, the `distance`, and the
-`position`, `normal` and `tex_coord` there. Telling a click from a drag is up to the app: demo 29
-takes a press and a release for a click when the pointer stayed within a few pixels in between.
+`position`, `normal` and `tex_coord` there. `on_click` tells a click from a drag
+(see *Clicks*). Demo 29, which is older, does that itself.
 
 - **What can be hit**: visible nodes with a mesh, transparent ones too, where the last
   `update_nodes` put them (the last frame, usually). `Node::set_pickable(false)`, or

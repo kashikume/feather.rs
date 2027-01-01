@@ -5,6 +5,7 @@ use std::time::Instant;
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
+pub use crate::click::Click;
 pub use crate::zoom::{Zoom, ZoomPhase, ZOOM_PER_WHEEL_LINE, ZOOM_WHEEL_END_DELAY};
 
 /// Where a texture scene is drawn (`FeatherApp::get_texture_scene`): the scene texture `atlas`
@@ -21,7 +22,8 @@ pub struct SceneTextureTarget {
 pub enum PointerKind {
     /// A mouse (or a touchpad).
     Mouse,
-    /// A finger on a touch screen, passed on as the mouse's left button.
+    /// A finger on a touch screen, passed on as the mouse's left button (held still, it is the
+    /// right one: `FeatherApp::on_click`).
     Touch,
 }
 
@@ -126,7 +128,8 @@ pub trait FeatherApp {
     }
 
     /// Called when a mouse button is pressed (`pressed`) or released, with the pointer at
-    /// `(x, y)`.
+    /// `(x, y)`: at once, so this is where to show that something is pressed. What the press
+    /// turned out to be, a click or a drag, is told after the release (`on_click`).
     fn on_mouse_button(
         &mut self,
         _button: MouseButton,
@@ -137,6 +140,20 @@ pub trait FeatherApp {
         Ok(())
     }
 
+    /// Called when a press was released without having been dragged: a click, right after the
+    /// release's `on_mouse_button`. The second click of a double one has `click.count` 2; the
+    /// first was told before, with 1, as nobody knew that a second would come. A drag, a pinch
+    /// and a cancelled press make no click.
+    ///
+    /// A finger held still (`touch::HOLD_TIME`) is a right click when it lifts: the left button's
+    /// press is cancelled (`on_mouse_cancelled`), and the right one is pressed and released.
+    ///
+    /// The engine doesn't know what is under the pointer: leave out the clicks whose press the
+    /// app's UI took.
+    fn on_click(&mut self, _click: Click) -> Result<()> {
+        Ok(())
+    }
+
     /// Called when the mouse wheel turns, with the pointer at `(x, y)`. `delta_y` is in lines,
     /// positive when the wheel turns away from the user (scrolling up); `delta_x` is positive to
     /// the right. Touchpads, which report pixels, are converted at `PIXELS_PER_WHEEL_LINE`.
@@ -144,9 +161,10 @@ pub trait FeatherApp {
         Ok(())
     }
 
-    /// Called when the press of the left button is cancelled: a touch turned into a pinch,
-    /// or the system took it over, as for a swipe from the screen's edge (Android). End what the press started without acting on it (no click); the pointer is
-    /// gone (`on_mouse_left` follows) and no release comes.
+    /// Called when the press of the left button is cancelled: a touch turned into a pinch or,
+    /// held still, into a right click, or the system took it over, as for a swipe from the
+    /// screen's edge (Android). End what the press started without acting on it (no click); the
+    /// pointer is gone (`on_mouse_left` follows) and no release comes.
     fn on_mouse_cancelled(&mut self) -> Result<()> {
         Ok(())
     }

@@ -1044,7 +1044,8 @@ until it lifts. A second finger down meanwhile turns the touch into a pinch, pas
 |-----------|----------------------------------------------------------------|
 | down      | `on_mouse_moved(x, y)`, then `on_mouse_button(Left, true, x, y)` |
 | moves     | `on_mouse_moved(x, y)`                                         |
-| up        | `on_mouse_button(Left, false, x, y)`, then `on_mouse_left()`   |
+| up        | `on_mouse_button(Left, false, x, y)`, `on_click` with `Left` if it didn't move, then `on_mouse_left()` |
+| up, after 0.5 s without having moved | `on_mouse_cancelled()`, `on_mouse_left()`, `on_mouse_moved(x, y)`, `on_mouse_button(Right, true, x, y)`, `on_mouse_button(Right, false, x, y)`, `on_click` with `Right`, `on_mouse_left()` |
 | cancelled (the system took the gesture over) | `on_mouse_cancelled()`, then `on_mouse_left()` |
 | a second finger down | `on_mouse_cancelled()`, `on_mouse_left()`, then `on_zoom` with `ZoomPhase::Started`, factor 1, at the point midway between the two |
 | either of the two moves | `on_zoom` with `Changed`, factor: their distance now / before, at their midpoint |
@@ -1062,6 +1063,13 @@ whatever is under it, so the press is cancelled instead: no release comes, and f
 pinch, the finger left down doesn't become the mouse, or the view would jump; the next touch
 after all fingers are up does. Fingers closer than 10 pixels count as 10 apart.
 
+**A long press** is the right click, as in Windows, decided when the finger lifts: held and then
+moved, it drags with the left button. So there is no dragging with the right button by finger, and
+nothing shows that it was held long enough. It counts as not moved within 8 density-independent
+pixels. The time is counted up to the last frame that began with the finger down: after a slow frame
+the engine hears of the lifting late, and a tap would look like a long press. Two quick taps are a
+double click (`Click::count` 2); see the README's *Clicks*.
+
 There is no hover without a press on a touch screen, no other buttons and no wheel. Two-finger
 scrolling is not passed on.
 
@@ -1075,8 +1083,8 @@ screen.)
 ### Mouse
 
 A mouse connected to the device (e.g. through a USB hub) works as on Windows: the same
-`FeatherApp` calls for every button, the wheel (`on_mouse_wheel`, and `on_zoom`) and moving
-without a button.
+`FeatherApp` calls for every button, clicks (`on_click`), the wheel (`on_mouse_wheel`, and `on_zoom`)
+and moving without a button.
 
 > Not tried with a real mouse on a device yet. Checked so far: the unit tests, that the APK
 > builds, and that the mouse on Windows, which shares the code making the calls, still works.

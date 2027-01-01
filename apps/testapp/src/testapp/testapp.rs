@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use feather::assetsprovider::AssetsProvider;
 use feather::featherapp::{
-    FeatherApp, FramePacing, FrameStats, PointerKind, RenderSettings, SceneTextureTarget, Zoom,
+    Click, FeatherApp, FramePacing, FrameStats, PointerKind, RenderSettings, SceneTextureTarget,
+    Zoom,
 };
 use feather::scene::Scene;
 use feather::storageprovider::{read_json, write_json, StorageProvider};
@@ -114,6 +115,10 @@ pub trait Demo {
         _x: f32,
         _y: f32,
     ) -> Result<()> {
+        Ok(())
+    }
+    /// A click whose press the app's HUD didn't take (`FeatherApp::on_click`).
+    fn on_click(&mut self, _click: Click) -> Result<()> {
         Ok(())
     }
     fn on_mouse_wheel(&mut self, _delta_x: f32, _delta_y: f32, _x: f32, _y: f32) -> Result<()> {
@@ -394,6 +399,8 @@ pub struct TestApp {
     /// `H` hides the HUD (its texts and buttons), e.g. for screenshots; the mouse then goes to
     /// the demo alone.
     hud_hidden: bool,
+    /// Whether the HUD took the last press: its click isn't the demo's.
+    hud_press: bool,
     /// The size of the window's drawing area, once known (`on_resized`).
     window: Option<(u32, u32)>,
     /// What moves the pointer (`on_pointer_kind`).
@@ -548,6 +555,9 @@ impl FeatherApp for TestApp {
         let taken = button == MouseButton::Left
             && !self.hud_hidden
             && self.hud.mouse_button(pressed, x, y)?;
+        if pressed {
+            self.hud_press = taken;
+        }
         if !taken {
             self.demo.on_mouse_button(button, pressed, x, y)?;
             self.handle_demo_actions()?;
@@ -558,6 +568,17 @@ impl FeatherApp for TestApp {
                 HudAction::PreviousDemo => self.show_previous_demo()?,
                 HudAction::NextDemo => self.show_next_demo()?,
             }
+        }
+        Ok(())
+    }
+
+    /// A click on the HUD isn't the demo's.
+    fn on_click(&mut self, click: Click) -> Result<()> {
+        log::debug!("{click:?}");
+        if !self.hud_press {
+            self.demo.on_click(click)?;
+            self.handle_demo_actions()?;
+            self.update_title();
         }
         Ok(())
     }
@@ -639,6 +660,7 @@ impl TestApp {
             demo,
             hud,
             hud_hidden: false,
+            hud_press: false,
             window: None,
             pointer_kind: PointerKind::INITIAL,
             demo_start: None,
@@ -2242,23 +2264,17 @@ mod tests {
         assert_eq!(active(&mut demo), camera(&mut demo, "Street"));
         assert_eq!(demo.caption(), Some("Street"));
 
-        let tap = |demo: &mut Box<dyn Demo>, from: (f32, f32), to: (f32, f32)| {
-            demo.on_mouse_button(MouseButton::Left, true, from.0, from.1)
-                .unwrap();
-            demo.on_mouse_button(MouseButton::Left, false, to.0, to.1)
-                .unwrap();
-        };
-        // A drag isn't a tap; a slightly moving finger is.
-        tap(&mut demo, (500.0, 400.0), (700.0, 400.0));
+        // Only the left button's.
+        demo.on_click(a_click(MouseButton::Right, 1)).unwrap();
         assert_eq!(demo.caption(), Some("Street"));
         for name in ["Crossroads", "Chase", "Above", "Street", "Crossroads"] {
-            tap(&mut demo, (500.0, 400.0), (505.0, 402.0));
+            demo.on_click(a_click(MouseButton::Left, 1)).unwrap();
             assert_eq!(demo.caption(), Some(name));
             assert_eq!(active(&mut demo), camera(&mut demo, name));
         }
 
         // The chase camera stays behind its car, in the city, as it drives.
-        tap(&mut demo, (10.0, 10.0), (10.0, 10.0));
+        demo.on_click(a_click(MouseButton::Left, 1)).unwrap();
         assert_eq!(demo.caption(), Some("Chase"));
         let mut time = 0.5;
         while time < 60.0 {
@@ -2425,13 +2441,111 @@ mod tests {
         demo.on_key_pressed(KeyCode::KeyF).unwrap();
         assert_eq!(demo.caption(), Some("Street"));
         for name in ["Crossroads", "Chase", "Above", "Free", "Street"] {
-            demo.on_mouse_button(MouseButton::Left, true, 300.0, 300.0).unwrap();
-            demo.on_mouse_button(MouseButton::Left, false, 300.0, 300.0).unwrap();
+            press_and_click(&mut demo, MouseButton::Left, 300.0, 300.0);
             assert_eq!(demo.caption(), Some(name));
         }
         // Outside the free camera, `W` switches the rooms again.
         demo.on_key_pressed(KeyCode::KeyW).unwrap();
         assert_ne!(demo.settings(), settings);
+    }
+
+    /// A click, as the engine tells it (`FeatherApp::on_click`).
+    fn a_click(button: MouseButton, count: u32) -> Click {
+        Click {
+            button,
+            count,
+            x: 500.0,
+            y: 400.0,
+        }
+    }
+
+    /// The calls of a click at `(x, y)`.
+    fn press_and_click(demo: &mut dyn Demo, button: MouseButton, x: f32, y: f32) {
+        demo.on_mouse_button(button, true, x, y).unwrap();
+        demo.on_mouse_button(button, false, x, y).unwrap();
+        let count = 1;
+        demo.on_click(Click { button, count, x, y }).unwrap();
+    }
+
+    #[test]
+    fn city_benchmark_opens_its_menu_by_a_right_click() {
+        let mut demo = city_benchmark(serde_json::json!({"level": "light", "extras": false}));
+        demo.on_resized(1000, 800).unwrap();
+        demo.update(0.0).unwrap();
+        let settings = demo.settings();
+        press_and_click(&mut demo, MouseButton::Right, 5.0, 795.0);
+        assert!(demo.is_menu_open());
+        assert_eq!(demo.caption(), Some("Street"));
+        // A click outside it closes it, and does nothing else; the next one is a click again.
+        press_and_click(&mut demo, MouseButton::Left, 5.0, 795.0);
+        assert!(!demo.is_menu_open());
+        assert_eq!(demo.caption(), Some("Street"));
+        press_and_click(&mut demo, MouseButton::Left, 5.0, 795.0);
+        assert_eq!(demo.caption(), Some("Crossroads"));
+        // Holding the left button opens nothing.
+        demo.on_mouse_button(MouseButton::Left, true, 5.0, 795.0).unwrap();
+        demo.update(2.0).unwrap();
+        assert!(!demo.is_menu_open());
+        demo.on_mouse_button(MouseButton::Left, false, 5.0, 795.0).unwrap();
+        // A finger held: the left press is cancelled, then the right click comes.
+        demo.on_mouse_button(MouseButton::Left, true, 5.0, 795.0).unwrap();
+        demo.on_mouse_cancelled().unwrap();
+        demo.on_mouse_left().unwrap();
+        press_and_click(&mut demo, MouseButton::Right, 5.0, 795.0);
+        assert!(demo.is_menu_open());
+        assert_eq!(demo.caption(), Some("Crossroads"));
+        assert_eq!(demo.settings(), settings);
+    }
+
+    #[test]
+    fn zoom_demo_zooms_in_on_double_clicks() {
+        let mut demo = demo(25);
+        demo.on_resized(1000, 800).unwrap();
+        let mut time = 0.0;
+        let mut zoom = |demo: &mut Box<dyn Demo>| {
+            for _ in 0..10 {
+                time += 0.1;
+                demo.update(time).unwrap();
+            }
+            demo.caption().unwrap().to_string()
+        };
+        assert_eq!(zoom(&mut demo), "Zoom 1.0x");
+        demo.on_click(a_click(MouseButton::Left, 1)).unwrap();
+        demo.on_click(a_click(MouseButton::Right, 1)).unwrap();
+        assert_eq!(zoom(&mut demo), "Zoom 1.0x");
+        demo.on_click(a_click(MouseButton::Left, 2)).unwrap();
+        assert_eq!(zoom(&mut demo), "Zoom 2.0x");
+        // Two in a row, the second before the first has eased in; then no further than 16.
+        demo.on_click(a_click(MouseButton::Left, 2)).unwrap();
+        demo.on_click(a_click(MouseButton::Left, 2)).unwrap();
+        assert_eq!(zoom(&mut demo), "Zoom 8.0x");
+        for _ in 0..3 {
+            demo.on_click(a_click(MouseButton::Left, 2)).unwrap();
+        }
+        assert_eq!(zoom(&mut demo), "Zoom 16.0x");
+    }
+
+    #[test]
+    fn a_click_on_the_hud_is_not_the_demos() {
+        let mut app = test_app(Some(14)).unwrap();
+        app.on_resized(1024, 768).unwrap();
+        app.on_update(0.0).unwrap();
+        let next = app.hud.buttons().1;
+        let (x, y) = button_center(&app, next);
+        let left = |x, y| Click {
+            button: MouseButton::Left,
+            count: 1,
+            x,
+            y,
+        };
+        // To demo 15, whose camera a click switches.
+        click(&mut app, x, y);
+        app.on_click(left(x, y)).unwrap();
+        assert_eq!(app.demo_index, 15);
+        assert_eq!(app.demo.caption(), Some("Street"));
+        click(&mut app, 512.0, 300.0);
+        app.on_click(left(512.0, 300.0)).unwrap();
+        assert_eq!(app.demo.caption(), Some("Crossroads"));
     }
 
     #[test]

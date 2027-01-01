@@ -4,8 +4,8 @@
 //! - at the top, in the middle (clear of the test app's buttons on the sides and its panel in
 //!   the corner), a panel with status lines (the load, the switches, the load time, a run's
 //!   progress or results) and a graph of the last frames' times;
-//! - instead of it, when opened (a long press), a menu of buttons with the same settings as the
-//!   keys, for touch screens.
+//! - instead of it, when opened (a right click, or a long press by finger), a menu of buttons with
+//!   the same settings as the keys.
 
 use std::collections::VecDeque;
 

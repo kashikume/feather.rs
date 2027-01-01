@@ -5,8 +5,8 @@
 //! Keys: `L` next load level, `S` next shadow setting, `C` culling, `X` extras, `I` the
 //! vehicles' interiors, `W` the rooms behind the buildings' windows, `M` MSAA (from the next
 //! start), `B` start or stop a run. During a run only `B` works: a setting changed then would
-//! spoil the run or, creating the demo again, drop it. On a touch screen a long press opens a menu with the same;
-//! a tap switches cameras, as in demo 15.
+//! spoil the run or, creating the demo again, drop it. A right click (on a touch screen, a long
+//! press) opens a menu with the same; a click or a tap switches cameras, as in demo 15.
 //!
 //! A fifth camera, `Free`, after `Above` (or `F`, and `F` again back), is flown by the user
 //! (`free_camera.rs`): while it is active `W` `A` `S` `D` `Q` `E` move it (the settings are then
@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
-use feather::featherapp::{FramePacing, FrameStats, Zoom, ZoomPhase};
+use feather::featherapp::{Click, FramePacing, FrameStats, Zoom, ZoomPhase};
 use feather::scene::Scene;
 
 use super::demo_015_city::{CityAssetsDemo, CityOptions, View, PITCH, SHADOW_MAP_SIZE};
@@ -39,11 +39,6 @@ use overlay::{MenuItem, Overlay};
 
 /// The seed of the city's random placement: every run builds the same city.
 const SEED: u32 = 2024;
-/// A press held this long without moving opens the menu.
-const LONG_PRESS: f32 = 0.6;
-/// How far a press may move and still be a tap or a long press, as a part of the window's
-/// shorter side.
-const TAP_SLOP: f32 = 0.04;
 /// The longest step of the demo's clock outside runs (e.g. after the app was in the
 /// background).
 const MAX_STEP: f32 = 0.5;
@@ -193,14 +188,6 @@ impl Settings {
     }
 }
 
-/// A press of the left button or a finger, while down.
-struct Press {
-    x: f32,
-    y: f32,
-    /// The demo's wall clock (`Demo::update`'s time) when it went down.
-    time: f32,
-}
-
 pub struct CityBenchmarkDemo {
     city: CityAssetsDemo,
     extras: Option<Extras>,
@@ -230,7 +217,8 @@ pub struct CityBenchmarkDemo {
     /// Frame times kept for the graph and the status (seconds).
     recent: VecDeque<f32>,
     window: (u32, u32),
-    press: Option<Press>,
+    /// Whether the menu was open when the left button (or a finger) last went down.
+    menu_press: bool,
     /// The free camera, while it is the active one, the camera before it (for `F`), and where
     /// a drag turning it was last.
     free: Option<FreeCamera>,
@@ -242,6 +230,11 @@ pub struct CityBenchmarkDemo {
 }
 
 impl CityBenchmarkDemo {
+    #[cfg(test)]
+    pub fn is_menu_open(&self) -> bool {
+        self.overlay.is_menu_open()
+    }
+
     /// The people standing (the extras'), none without the extras.
     fn standing_count(&self) -> usize {
         self.extras.as_ref().map_or(0, Extras::standing_count)
@@ -300,7 +293,7 @@ impl CityBenchmarkDemo {
             pending: None,
             recent: VecDeque::new(),
             window: (0, 0),
-            press: None,
+            menu_press: false,
             free: None,
             before_free: View::Street,
             drag: None,
@@ -572,7 +565,7 @@ impl CityBenchmarkDemo {
                 false => "Hold: menu   Tap: next camera".to_string(),
             }
         } else if free {
-            "WASD move  Q/E down/up  Shift fast  Drag: look  Wheel: fly  F back  Hold: menu"
+            "WASD move  Q/E down/up  Shift fast  Drag: look  Wheel: fly  F back  Right click: menu"
                 .to_string()
         } else {
             "L load  S shadows  C culling  X extras  I interiors  W rooms  D detail  M MSAA  N instancing  B run"
@@ -672,14 +665,6 @@ impl Demo for CityBenchmarkDemo {
 
         let wall_step = (time - self.last_time.unwrap_or(time)).clamp(0.0, MAX_STEP);
         self.last_time = Some(time);
-
-        // A long press opens the menu.
-        if let Some(press) = &self.press {
-            if time - press.time >= LONG_PRESS && !self.overlay.is_menu_open() {
-                self.press = None;
-                self.overlay.set_menu_open(true);
-            }
-        }
 
         let mut view = None;
         if let Some(run) = &self.run {
@@ -834,23 +819,16 @@ impl Demo for CityBenchmarkDemo {
         if self.drag.is_some() {
             self.drag = Some((x, y));
         }
-        let slop = TAP_SLOP * self.window.0.min(self.window.1).max(1) as f32;
-        if let Some(press) = &self.press {
-            if (x - press.x).hypot(y - press.y) > slop {
-                self.press = None;
-            }
-        }
         Ok(())
     }
 
     fn on_mouse_left(&mut self) -> Result<()> {
-        self.press = None;
         self.drag = None;
         self.overlay.mouse_left()
     }
 
-    /// With the menu open, presses go to it, and one outside it closes it. Otherwise a tap
-    /// switches cameras (not during a run) and a long press opens the menu.
+    /// With the menu open, presses go to it, and one outside it closes it. Otherwise dragging
+    /// turns the free camera.
     fn on_mouse_button(
         &mut self,
         button: MouseButton,
@@ -860,6 +838,9 @@ impl Demo for CityBenchmarkDemo {
     ) -> Result<()> {
         if button != MouseButton::Left {
             return Ok(());
+        }
+        if pressed {
+            self.menu_press = self.overlay.is_menu_open();
         }
         if self.overlay.is_menu_open() {
             let taken = self.overlay.mouse_button(pressed, x, y)?;
@@ -871,26 +852,26 @@ impl Demo for CityBenchmarkDemo {
             }
             return Ok(());
         }
-        if pressed {
-            self.press = Some(Press {
-                x,
-                y,
-                time: self.last_time.unwrap_or(0.0),
-            });
-            self.drag = Some((x, y));
-        } else {
-            self.drag = None;
-            if self.press.take().is_some() && self.run.is_none() {
+        self.drag = pressed.then_some((x, y));
+        Ok(())
+    }
+
+    /// A right click opens the menu. A left one switches cameras (not during a run), unless it
+    /// was for the menu: also the one that closed it.
+    fn on_click(&mut self, click: Click) -> Result<()> {
+        match click.button {
+            MouseButton::Right => self.overlay.set_menu_open(true),
+            MouseButton::Left if !self.menu_press && self.run.is_none() => {
                 self.city.next_view()?;
                 self.sync_free();
                 self.update_overlay();
             }
+            _ => {}
         }
         Ok(())
     }
 
     fn on_mouse_cancelled(&mut self) -> Result<()> {
-        self.press = None;
         self.drag = None;
         self.overlay.mouse_cancel()?;
         Ok(())

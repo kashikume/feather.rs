@@ -62,6 +62,7 @@ use super::atlas::{Atlas, ColorSpace};
 #[cfg(windows)]
 use super::altenter;
 use super::androidmouse::{self, AndroidMouse, PointerCall};
+use super::click::{ClickRules, Clicks};
 use super::buffers::FrameUniformBuffer;
 use super::colorobjects::create_color_objects;
 use super::commandbuffers::{
@@ -1804,6 +1805,7 @@ impl App {
             minimized: false,
             cursor: (0.0, 0.0),
             keys_down: Vec::new(),
+            clicks: Clicks::default(),
             touch: TouchAsMouse::default(),
             android_mouse: AndroidMouse::default(),
             pointer_kind: PointerKind::INITIAL,
@@ -1834,6 +1836,8 @@ struct Runner {
     minimized: bool,
     /// Where the mouse pointer was last seen: button and wheel events don't say.
     cursor: (f32, f32),
+    /// The mouse's presses, to tell clicks from drags.
+    clicks: Clicks,
     /// Touches turned into mouse calls (Android).
     touch: TouchAsMouse,
     /// A mouse on Android, whose events come from the activity, not winit.
@@ -1855,9 +1859,7 @@ impl ApplicationHandler for Runner {
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-        self.android_mouse_events();
-        let calls = self.android_mouse.reset();
-        self.android_mouse_calls(calls);
+        self.release_mouse();
         if let Some(engine) = &mut self.engine {
             // Nothing is left half done: a wheel zoom or a pinch ends, a touch press is
             // cancelled.
@@ -1929,9 +1931,20 @@ impl Runner {
     /// Passes on what a mouse on Android did since the last time.
     fn android_mouse_events(&mut self) {
         for event in androidmouse::take_events() {
+            if event.is_cancel() {
+                self.clicks.cancel();
+            }
             let calls = self.android_mouse.event(&event, Instant::now());
             self.android_mouse_calls(calls);
         }
+    }
+
+    /// Ends what the mouse is doing, without clicks; on Android it also lets go and leaves.
+    fn release_mouse(&mut self) {
+        self.android_mouse_events();
+        self.clicks.cancel();
+        let calls = self.android_mouse.reset();
+        self.android_mouse_calls(calls);
     }
 
     /// Makes the calls for a mouse on Android, the same as winit's events make on Windows.
@@ -1940,6 +1953,7 @@ impl Runner {
             return;
         };
         let (cursor, wheel_zoom) = (&mut self.cursor, &mut self.wheel_zoom);
+        let clicks = &mut self.clicks;
         for call in calls {
             set_pointer_kind(
                 engine.data.app.as_mut(),
@@ -1947,9 +1961,9 @@ impl Runner {
                 PointerKind::Mouse,
             );
             match call {
-                PointerCall::Moved(x, y) => mouse_moved(engine, cursor, x, y),
+                PointerCall::Moved(x, y) => mouse_moved(engine, cursor, clicks, x, y),
                 PointerCall::Button { button, pressed } => {
-                    mouse_button(engine, window, wheel_zoom, button, pressed, *cursor)
+                    mouse_button(engine, window, wheel_zoom, clicks, button, pressed, *cursor)
                 }
                 PointerCall::Wheel(x, y) => mouse_wheel(engine, wheel_zoom, x, y, *cursor),
                 PointerCall::Left => mouse_left(engine, wheel_zoom),
@@ -2000,9 +2014,7 @@ impl Runner {
             ..
         }) = event
         {
-            self.android_mouse_events();
-            let calls = self.android_mouse.reset();
-            self.android_mouse_calls(calls);
+            self.release_mouse();
         }
         let (Some(engine), Some(window)) = (&mut self.engine, &self.window) else {
             return Ok(());
@@ -2012,6 +2024,8 @@ impl Runner {
             WindowEvent::RedrawRequested
                 if !event_loop.exiting() && !self.minimized && !engine.is_suspended() =>
             {
+                // Winit passed on all touches that came before this.
+                self.touch.still_down(Instant::now());
                 unsafe { engine.render(window)? };
             }
             // Mark the window as having been resized.
@@ -2031,13 +2045,21 @@ impl Runner {
             // Pass the mouse to the app.
             WindowEvent::CursorMoved { position, .. } => {
                 let (x, y) = (position.x as f32, position.y as f32);
-                mouse_moved(engine, &mut self.cursor, x, y);
+                mouse_moved(engine, &mut self.cursor, &mut self.clicks, x, y);
             }
             WindowEvent::CursorLeft { .. } => mouse_left(engine, &mut self.wheel_zoom),
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
-                let wheel_zoom = &mut self.wheel_zoom;
-                mouse_button(engine, window, wheel_zoom, button, pressed, self.cursor);
+                let (wheel_zoom, clicks) = (&mut self.wheel_zoom, &mut self.clicks);
+                mouse_button(
+                    engine,
+                    window,
+                    wheel_zoom,
+                    clicks,
+                    button,
+                    pressed,
+                    self.cursor,
+                );
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let (dx, dy) = match delta {
@@ -2059,7 +2081,8 @@ impl Runner {
                 ..
             }) if cfg!(target_os = "android") => {
                 let (x, y) = (location.x as f32, location.y as f32);
-                for call in self.touch.touch(id, phase, x, y) {
+                let (now, scale) = (Instant::now(), window.scale_factor() as f32);
+                for call in self.touch.touch(id, phase, x, y, now, scale) {
                     let app = engine.data.app.as_mut();
                     set_pointer_kind(app, &mut self.pointer_kind, PointerKind::Touch);
                     send_touch_call(engine.data.app.as_mut(), call, &mut self.cursor);
@@ -2117,7 +2140,9 @@ impl Runner {
                 }
             }
             // Keys let go in another window: released for the app when the focus goes.
+            // A mouse button may be let go there too: it makes no click.
             WindowEvent::Focused(false) => {
+                self.clicks.cancel();
                 for key in std::mem::take(&mut self.keys_down) {
                     if let Err(e) = engine.data.app.on_key_released(key) {
                         log::error!("Handling the release of key {key:?} failed: {e:#}");
@@ -2148,8 +2173,15 @@ fn toggle_full_screen(window: &Window) {
 }
 
 /// The mouse moved to `(x, y)`: kept in `cursor`, passed to the app.
-fn mouse_moved(engine: &mut App, cursor: &mut (f32, f32), x: f32, y: f32) {
+fn mouse_moved(
+    engine: &mut App,
+    cursor: &mut (f32, f32),
+    clicks: &mut Clicks,
+    x: f32,
+    y: f32,
+) {
     *cursor = (x, y);
+    clicks.moved(x, y);
     if let Err(e) = engine.data.app.on_mouse_moved(x, y) {
         log::error!("Handling a mouse move failed: {e:#}");
     }
@@ -2163,18 +2195,29 @@ fn mouse_left(engine: &mut App, wheel_zoom: &mut WheelZoom) {
     }
 }
 
-/// A mouse button went down or up, with the pointer at `cursor`. A wheel zoom going on ends.
+/// A mouse button went down or up, with the pointer at `cursor`, and maybe clicked. A wheel zoom
+/// going on ends.
 fn mouse_button(
     engine: &mut App,
     window: &Window,
     wheel_zoom: &mut WheelZoom,
+    clicks: &mut Clicks,
     button: MouseButton,
     pressed: bool,
     (x, y): (f32, f32),
 ) {
+    let now = Instant::now();
     send_zoom(engine.data.app.as_mut(), wheel_zoom.end());
     if let Err(e) = engine.data.app.on_mouse_button(button, pressed, x, y) {
         log::error!("Handling mouse button {button:?} failed: {e:#}");
+    }
+    if pressed {
+        let rules = ClickRules::mouse(window.scale_factor() as f32);
+        clicks.press(button, x, y, now, &rules);
+    } else if let Some(click) = clicks.release(button) {
+        if let Err(e) = engine.data.app.on_click(click) {
+            log::error!("Handling a click ({click:?}) failed: {e:#}");
+        }
     }
     engine.apply_window_title(window);
 }
@@ -2222,9 +2265,13 @@ fn send_touch_call(app: &mut dyn FeatherApp, call: MouseCall, cursor: &mut (f32,
             *cursor = (x, y);
             app.on_mouse_moved(x, y)
         }
-        MouseCall::Button { pressed, x, y } => {
-            app.on_mouse_button(MouseButton::Left, pressed, x, y)
-        }
+        MouseCall::Button {
+            button,
+            pressed,
+            x,
+            y,
+        } => app.on_mouse_button(button, pressed, x, y),
+        MouseCall::Click(click) => app.on_click(click),
         MouseCall::Left => app.on_mouse_left(),
         MouseCall::Cancelled => app.on_mouse_cancelled(),
         MouseCall::Zoom(zoom) => app.on_zoom(zoom),

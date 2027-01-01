@@ -24,6 +24,7 @@ use cgmath::{InnerSpace, Rad};
 use winit::event::MouseButton;
 
 use feather::assetsprovider::AssetsProvider;
+use feather::featherapp::Click;
 use feather::math::{Mat4, Point3, Vec2, Vec3};
 use feather::scene::Scene;
 use feather::shadow::ShadowLight;
@@ -274,10 +275,6 @@ pub struct CityAssetsDemo {
     view: View,
     /// The car the `Chase` camera follows (an index into `traffic.cars`).
     chased: usize,
-    /// Where the left button (or a finger) went down, while it is down.
-    press: Option<(f32, f32)>,
-    /// The shorter side of the window, in pixels: how far a tap may move is a part of it.
-    window_side: f32,
     sky: usize,
     traffic: Traffic,
     car_nodes: Vec<usize>,
@@ -330,9 +327,6 @@ impl View {
     }
 }
 
-/// How far a finger or the mouse may move between press and release for a tap, as a part of
-/// the window's shorter side.
-const TAP_SLOP: f32 = 0.04;
 /// The `Chase` camera picks cars this near the middle of the city (along both axes), and
 /// moves to another one when its car is past the edge of the city.
 const CHASE_PICK: f32 = 80.0;
@@ -568,8 +562,6 @@ impl CityAssetsDemo {
             cameras,
             view: View::Street,
             chased: 0,
-            press: None,
-            window_side: 768.0,
             sky,
             traffic: Traffic {
                 lanes: Vec::new(),
@@ -1165,36 +1157,11 @@ impl Demo for CityAssetsDemo {
         Some(self.view.name())
     }
 
-    fn on_resized(&mut self, width: u32, height: u32) -> Result<()> {
-        self.window_side = width.min(height).max(1) as f32;
-        Ok(())
-    }
-
-    /// A tap (or a click): press and release without moving far. Drags don't count.
-    fn on_mouse_button(
-        &mut self,
-        button: MouseButton,
-        pressed: bool,
-        x: f32,
-        y: f32,
-    ) -> Result<()> {
-        if button != MouseButton::Left {
-            return Ok(());
+    /// A click or a tap shows the next camera.
+    fn on_click(&mut self, click: Click) -> Result<()> {
+        if click.button == MouseButton::Left {
+            self.next_view()?;
         }
-        if pressed {
-            self.press = Some((x, y));
-        } else if let Some((px, py)) = self.press.take() {
-            if (x - px).hypot(y - py) <= TAP_SLOP * self.window_side {
-                self.next_view()?;
-            }
-        }
-        Ok(())
-    }
-
-    fn on_mouse_left(&mut self) -> Result<()> {
-        // Touches end with the pointer leaving, after the release; a mouse leaving the window
-        // while pressed shouldn't count as a tap later.
-        self.press = None;
         Ok(())
     }
 }

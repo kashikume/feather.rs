@@ -14,6 +14,7 @@ pub mod bounds;
 pub mod bufferdata;
 pub mod buffers;
 pub mod camera;
+pub mod click;
 pub mod clip;
 pub mod colorobjects;
 pub mod commandbuffers;

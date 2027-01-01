@@ -46,6 +46,13 @@ pub struct AndroidMouseEvent {
     pub scroll_y: f32,
 }
 
+impl AndroidMouseEvent {
+    /// Whether the system took the mouse away: what is released now isn't clicked.
+    pub(crate) fn is_cancel(&self) -> bool {
+        self.action == ACTION_CANCEL
+    }
+}
+
 static QUEUE: Mutex<Vec<AndroidMouseEvent>> = Mutex::new(Vec::new());
 
 /// Takes a mouse's `MotionEvent` from the activity: `getActionMasked()`, `getButtonState()`,

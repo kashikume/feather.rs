@@ -17,6 +17,10 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
 - **The mouse**: steps 4 and 5 of [android-mouse-plan.md](android-mouse-plan.md).
 - **The pinch**: on demo 25's map, starting on a HUD button (no click) and on demo 21's scrollbar (the
   knob stays) ([done-zoom-plan.md](../archive/done-zoom-plan.md)).
+- **Clicks** by finger: whether the times and distances feel right; demo 26's menu by a long press, and
+  not after a slow drag, a pinch or a swipe from the edge; a double tap on demo 25's map; holding a
+  scrollbar's knob (demo 21) before dragging it; a button held for more than 0.5 s (no click)
+  ([done-click-plan.md](../archive/done-click-plan.md)).
 - **Clipping**, in demo 21: lines cut at the view's edges, also after rotating the phone; a `Mark`
   button cut in half, by finger; scrolling by the knobs; the frame rate
   ([done-clipping-plan.md](../archive/done-clipping-plan.md)).
@@ -29,7 +33,7 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
 - **Stacks**, in demo 34: the cards wrap again after rotating the phone, the list scrolls to the last
   one, by finger; a tap on a card's button; demo 33's buttons and demo 26's menu, which are stacks
   now ([done-stacks-plan.md](../archive/done-stacks-plan.md)).
-- **Demo 26**: the menu by a long press; the free camera by drag and pinch; the pictures on the
+- **Demo 26**: the free camera by drag and pinch; the pictures on the
   billboards, the vehicles' interiors, the rooms behind the windows and the people, up close.
 - **Demo 28** (mirrors): runs, and the pass's GPU and CPU time.
 - **Demo 29** (picking): by finger, and how long a click takes in a large scene.
