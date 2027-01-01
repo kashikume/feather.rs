@@ -297,6 +297,7 @@ impl Widget for Scrollbar {
             self.drag = Some(at - knob_start);
         }
         self.hover = true;
+        cx.keep_press();
         self.show_state(cx)?;
         Ok(true)
     }

@@ -20,6 +20,12 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
 - **Clipping**, in demo 21: lines cut at the view's edges, also after rotating the phone; a `Mark`
   button cut in half, by finger; scrolling by the knobs; the frame rate
   ([done-clipping-plan.md](../archive/done-clipping-plan.md)).
+- **Scrolling**, in demos 33 and 21, nothing of which has been tried by finger: how dragging and
+  flinging feel (the speed it begins with, how long it goes on), and whether 12 units are the right
+  distance; a tap on a card's button, and a drag that begins on one (no click, nothing stays lit); a
+  touch that stops a fling; the board in both directions; a pinch while scrolling; a gesture the
+  system takes over (from the screen's edge); rotating; the frame rate
+  ([done-scroll-area-plan.md](../archive/done-scroll-area-plan.md)).
 - **Demo 26**: the menu by a long press; the free camera by drag and pinch; the pictures on the
   billboards, the vehicles' interiors, the rooms behind the windows and the people, up close.
 - **Demo 28** (mirrors): runs, and the pass's GPU and CPU time.
@@ -49,7 +55,6 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
   Vulkan-ValidationLayers releases into `jniLibs/arm64-v8a`.
 - **`x86_64` for the emulator**: second ABI; the emulator's Vulkan support varies, so a real
   device stays the reference.
-- **Touch beyond one finger**: drag to scroll in featherui (see the featherui plan's *Later*).
 - **Density-aware HUD scale**: size the HUD from the screen's DPI (`AConfiguration_getDensity`)
   instead of its height, so buttons are finger-sized on small screens.
 - **Release signing** in Gradle, app name per demo.

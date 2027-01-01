@@ -2,13 +2,14 @@ use anyhow::{anyhow, Result};
 use winit::event::MouseButton;
 
 use feather::assetsprovider::AssetsProvider;
+use feather::featherapp::PointerKind;
 use feather::math::Vec4;
 use feather::scene::Scene;
-use feather::text::{create_text_material, Text, TextBuilder, TextMethod, TextSize};
+use feather::text::{create_text_material, Text, TextBuilder, TextMethod};
 use feather_ui::widget::{position_transform, quad_transform};
 use feather_ui::{
-    Align, Button, Hud, Label, LayoutContext, LayoutNswe, Rect, Scrollbar, Slot, Spacer, UiEvent,
-    Widget, WidgetBase, WidgetId,
+    Align, Button, Hud, Label, LayoutContext, LayoutNswe, Rect, ScrollArea, Scrollbar, Slot,
+    Spacer, UiEvent, Widget, WidgetBase, WidgetId,
 };
 
 use super::testapp::Demo;
@@ -25,7 +26,7 @@ const LINE_HEIGHT: f32 = 22.0;
 const PADDING: f32 = 10.0;
 const SCROLLBAR_WIDTH: f32 = 16.0;
 /// How far a line of mouse wheel scrolls the list.
-const WHEEL_LINES: f64 = 3.0;
+const WHEEL_LINES: f32 = 3.0;
 const LINE_COUNT: usize = 80;
 /// Every third line, from the first, has a button marking it, left of its text.
 const MARK_EVERY: usize = 3;
@@ -49,19 +50,18 @@ const PHRASES: &[&str] = &[
 /// A long list of text lines in a view with a vertical and a horizontal scrollbar, made with
 /// `feather_ui` in a scene of its own (`demo_021_scrolling_scene.json`).
 ///
-/// Drag a knob, click a track to move by a page, or turn the wheel over the list or a
-/// scrollbar; resize the window and the scrollbars follow (they hide when everything fits).
-/// The app's HUD is drawn over the demo and takes the mouse first, so the demo leaves room for
-/// it (`Spacer`s) and gets the rest.
+/// The view is a `ScrollArea`, which scrolls the list both ways: turn the wheel over it, drag a
+/// knob, click a track to move by a page, or drag the list with a finger. The scrollbars follow the
+/// window's size and hide when everything fits. The app's HUD is drawn over the demo and takes the
+/// mouse first, so the demo leaves room for it (`Spacer`s) and gets the rest.
 ///
-/// The list (`ListView`) clips (`WidgetBase::set_clips`): its lines are cut at the view's edges,
-/// in the middle of a letter too. Every third line has a button, `Mark`, that colours the line;
-/// it scrolls with the list and can be clicked only where it is seen.
+/// The area cuts the list (`ListView`) at its edges, in the middle of a letter too. Every third
+/// line has a button, `Mark`, that colours the line; it scrolls with the list and can be clicked
+/// only where it is seen.
 pub struct ScrollingDemo {
     hud: Hud,
     list: WidgetId<ListView>,
-    vertical: WidgetId<Scrollbar>,
-    horizontal: WidgetId<Scrollbar>,
+    area: WidgetId<ScrollArea>,
     marks: Vec<WidgetId<Button>>,
 }
 
@@ -97,16 +97,11 @@ impl ScrollingDemo {
             .height(LINE_HEIGHT)
             .method(TextMethod::NodePerGlyph);
         let scrollbar = |bar: Scrollbar| {
-            let mut bar = bar
-                .track_material(track)
+            bar.track_material(track)
                 .track_hover_material(track_hover)
                 .knob_material(knob)
                 .knob_hover_material(knob_hover)
-                .with_size(SCROLLBAR_WIDTH, SCROLLBAR_WIDTH);
-            // Nothing to scroll until the list is laid out.
-            bar.set_range(0.0, 0.0);
-            bar.set_wheel_step(Some(WHEEL_LINES * LINE_HEIGHT as f64));
-            bar
+                .with_size(SCROLLBAR_WIDTH, SCROLLBAR_WIDTH)
         };
 
         let mut hud = Hud::new(scene)?;
@@ -131,15 +126,13 @@ impl ScrollingDemo {
             line_material,
             background,
         );
-        let list = hud.add(list.with_clips(true))?;
-        let vertical = hud.add(scrollbar(Scrollbar::vertical()))?;
-        let horizontal = hud.add(scrollbar(Scrollbar::horizontal()))?;
-        let view = LayoutNswe::new()
-            .with(Slot::Center, list)
-            .with(Slot::East, vertical)
-            .with(Slot::South, horizontal)
+        let list = hud.add(list)?;
+        let area = ScrollArea::both(list)
+            .vertical_bar(scrollbar(Scrollbar::vertical()))
+            .horizontal_bar(scrollbar(Scrollbar::horizontal()))
+            .wheel_step(WHEEL_LINES * LINE_HEIGHT)
             .with_margin(MARGIN);
-        let view = hud.add(view)?;
+        let area = hud.add(area)?;
         let room = |width, height| Spacer::new().with_size(width, height);
         let west = hud.add(room(SIDE_ROOM, 0.0))?;
         let east = hud.add(room(SIDE_ROOM, 0.0))?;
@@ -149,7 +142,7 @@ impl ScrollingDemo {
             .with(Slot::West, west)
             .with(Slot::East, east)
             .with(Slot::South, south)
-            .with(Slot::Center, view);
+            .with(Slot::Center, area);
         let root = hud.add(root)?;
         hud.set_root(Some(root.into()));
         hud.set_window_size(1024, 768);
@@ -157,33 +150,11 @@ impl ScrollingDemo {
         let mut demo = Self {
             hud,
             list,
-            vertical,
-            horizontal,
+            area,
             marks,
         };
-        demo.sync()?;
+        demo.hud.update()?;
         Ok(demo)
-    }
-
-    /// Fits the scrollbars to the list's view and content, and scrolls the list to their
-    /// values. A scrollbar appearing or hiding changes the view, so this repeats until nothing
-    /// changes (two or three rounds).
-    fn sync(&mut self) -> Result<()> {
-        for _ in 0..4 {
-            self.hud.update()?;
-            if !self.sync_once() {
-                break;
-            }
-        }
-        // The scrollbars' values are read every frame, so only the clicks matter.
-        for event in self.hud.take_events() {
-            if let UiEvent::Clicked { widget } = event {
-                if let Some(i) = self.marks.iter().position(|&m| m == widget) {
-                    self.toggle_mark(i * MARK_EVERY);
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Marks line `line`, or takes its mark away.
@@ -197,44 +168,14 @@ impl ScrollingDemo {
         node.uniforms_mut().set("color", Vec4::from(color));
     }
 
-    /// One round of `sync`. Returns whether anything changed.
-    fn sync_once(&mut self) -> bool {
-        let list = self.hud.get(self.list).unwrap();
-        let view = list.base().rect();
-        let content = list.content_size();
-        let mut changed = false;
-        for (bar, content, view) in [
-            (self.vertical, content.height, view.height()),
-            (self.horizontal, content.width, view.width()),
-        ] {
-            let max = (content - view).max(0.0) as f64;
-            let current = self.hud.get(bar).unwrap();
-            if current.max() != max || current.page() != view as f64 {
-                let bar = self.hud.get_mut(bar).unwrap();
-                bar.set_range(0.0, max);
-                bar.set_page(view as f64);
-                changed = true;
-            }
-        }
-        let scroll = (
-            self.hud.get(self.horizontal).unwrap().value() as f32,
-            self.hud.get(self.vertical).unwrap().value() as f32,
-        );
-        if self.hud.get(self.list).unwrap().scroll() != scroll {
-            self.hud.get_mut(self.list).unwrap().set_scroll(scroll);
-            changed = true;
-        }
-        changed
-    }
-
     #[cfg(test)]
     pub fn hud(&mut self) -> &mut Hud {
         &mut self.hud
     }
 
     #[cfg(test)]
-    pub fn parts(&self) -> (WidgetId<ListView>, WidgetId<Scrollbar>, WidgetId<Scrollbar>) {
-        (self.list, self.vertical, self.horizontal)
+    pub fn parts(&self) -> (WidgetId<ListView>, WidgetId<ScrollArea>) {
+        (self.list, self.area)
     }
 
     #[cfg(test)]
@@ -263,8 +204,16 @@ impl Demo for ScrollingDemo {
         self.hud.scene_mut()
     }
 
-    fn update(&mut self, _time: f32) -> Result<()> {
-        self.sync()
+    fn update(&mut self, time: f32) -> Result<()> {
+        self.hud.advance(time)?;
+        for event in self.hud.take_events() {
+            if let UiEvent::Clicked { widget } = event {
+                if let Some(i) = self.marks.iter().position(|&m| m == widget) {
+                    self.toggle_mark(i * MARK_EVERY);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn on_resized(&mut self, width: u32, height: u32) -> Result<()> {
@@ -272,7 +221,12 @@ impl Demo for ScrollingDemo {
         if height > 0 {
             self.hud.set_scale(height as f32 / UI_HEIGHT);
         }
-        self.sync()
+        self.hud.update()
+    }
+
+    fn on_pointer_kind(&mut self, kind: PointerKind) -> Result<()> {
+        self.hud.set_pointer_kind(kind);
+        Ok(())
     }
 
     fn on_mouse_moved(&mut self, x: f32, y: f32) -> Result<()> {
@@ -306,19 +260,13 @@ impl Demo for ScrollingDemo {
         Ok(())
     }
 
-    /// Over a scrollbar, the scrollbar scrolls; anywhere else, the list scrolls up and down.
     fn on_mouse_wheel(&mut self, delta_x: f32, delta_y: f32, x: f32, y: f32) -> Result<()> {
-        if !self.hud.mouse_wheel(delta_x, delta_y, x, y)? {
-            let bar = self.hud.get_mut(self.vertical).unwrap();
-            let step = WHEEL_LINES * LINE_HEIGHT as f64;
-            bar.set_value(bar.value() - delta_y as f64 * step);
-        }
+        self.hud.mouse_wheel(delta_x, delta_y, x, y)?;
         Ok(())
     }
 }
 
-/// A list of text lines on a background, scrolled by `scroll` (how far its content is moved
-/// left and up), with buttons before some of them.
+/// A list of text lines on a background, as large as its lines, with buttons before some of them.
 pub struct ListView {
     base: WidgetBase,
     lines: Vec<String>,
@@ -330,8 +278,6 @@ pub struct ListView {
     background_material: usize,
     texts: Vec<Text>,
     background: Option<usize>,
-    content: TextSize,
-    scroll: (f32, f32),
 }
 
 impl ListView {
@@ -352,22 +298,7 @@ impl ListView {
             background_material,
             texts: Vec::new(),
             background: None,
-            content: TextSize::default(),
-            scroll: (0.0, 0.0),
         }
-    }
-
-    /// The size of all the lines with the padding around them.
-    pub fn content_size(&self) -> TextSize {
-        self.content
-    }
-
-    pub fn scroll(&self) -> (f32, f32) {
-        self.scroll
-    }
-
-    pub fn set_scroll(&mut self, scroll: (f32, f32)) {
-        self.scroll = scroll;
     }
 
     #[cfg(test)]
@@ -414,10 +345,10 @@ impl Widget for ListView {
             width = width.max(text.get_size().width);
             self.texts.push(text);
         }
-        self.content = TextSize {
-            width: MARK_ROOM + width + 2.0 * PADDING,
-            height: self.lines.len() as f32 * LINE_HEIGHT + 2.0 * PADDING,
-        };
+        self.base.set_size(
+            MARK_ROOM + width + 2.0 * PADDING,
+            self.lines.len() as f32 * LINE_HEIGHT + 2.0 * PADDING,
+        );
         Ok(())
     }
 
@@ -435,16 +366,14 @@ impl Widget for ListView {
             quad_transform(Rect::from_size(0.0, 0.0, width, height), BACKGROUND_Z),
         )?;
 
-        // Everything is placed, also far outside the view: the list clips.
-        let (left, top) = (PADDING - self.scroll.0, PADDING - self.scroll.1);
         for (i, text) in self.texts.iter().enumerate() {
-            let y = top + i as f32 * LINE_HEIGHT;
-            let transform = position_transform(left + MARK_ROOM, y, TEXT_Z);
+            let y = PADDING + i as f32 * LINE_HEIGHT;
+            let transform = position_transform(PADDING + MARK_ROOM, y, TEXT_Z);
             cx.set_transform(text.get_node(), transform)?;
         }
         let mark = |(i, &id): (usize, &WidgetId<Button>)| {
-            let y = top + (i * MARK_EVERY) as f32 * LINE_HEIGHT;
-            let space = Rect::from_size(rect.left + left, rect.top + y, MARK_WIDTH, LINE_HEIGHT);
+            let (x, y) = (PADDING, PADDING + (i * MARK_EVERY) as f32 * LINE_HEIGHT);
+            let space = Rect::from_size(rect.left + x, rect.top + y, MARK_WIDTH, LINE_HEIGHT);
             (id.untyped(), space)
         };
         Ok(self.marks.iter().enumerate().map(mark).collect())

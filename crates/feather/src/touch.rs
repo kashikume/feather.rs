@@ -4,7 +4,8 @@
 //! The first finger down is followed until it lifts, as the mouse with its left button pressed.
 //! Before the press, the pointer moves to where the finger is, so that hover-based UI
 //! (featherui's buttons) finds what is under it; after the release, the pointer leaves, so
-//! nothing stays highlighted under a lifted finger.
+//! nothing stays highlighted under a lifted finger. When the system takes the touch over (a swipe
+//! from the screen's edge), the press is cancelled instead of released.
 //!
 //! A second finger down while the first is followed turns the touch into a pinch: the mouse
 //! press is cancelled (no click), and the two fingers zoom about the point midway between them,
@@ -63,9 +64,8 @@ impl TouchAsMouse {
         match phase {
             TouchPhase::Started => self.started(id, x, y),
             TouchPhase::Moved => self.moved(id, x, y),
-            // Cancelled: the system took the gesture over; released all the same, as
-            // GuitarPrompter treats `CANCEL` as up.
-            TouchPhase::Ended | TouchPhase::Cancelled => self.ended(id, x, y),
+            TouchPhase::Ended => self.ended(id, x, y, false),
+            TouchPhase::Cancelled => self.ended(id, x, y, true),
         }
     }
 
@@ -150,12 +150,19 @@ impl TouchAsMouse {
         }
     }
 
-    fn ended(&mut self, id: u64, x: f32, y: f32) -> Vec<MouseCall> {
+    /// Finger `id` lifted, or (`cancelled`) the system took its gesture over, e.g. a swipe from the
+    /// screen's edge: then it wasn't meant for what is under it, and the press is cancelled.
+    /// (GuitarPrompter releases it, which clicks.)
+    fn ended(&mut self, id: u64, x: f32, y: f32, cancelled: bool) -> Vec<MouseCall> {
         let Some(index) = self.fingers.iter().position(|f| f.0 == id) else {
             return Vec::new();
         };
         self.fingers[index] = (id, x, y);
         let calls = match self.mode {
+            Mode::Mouse(f) if f == id && cancelled => {
+                self.mode = Mode::Idle;
+                vec![MouseCall::Cancelled, MouseCall::Left]
+            }
             Mode::Mouse(f) if f == id => {
                 self.mode = Mode::Idle;
                 vec![
@@ -260,14 +267,21 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_releases() {
+    fn a_touch_the_system_takes_over_is_cancelled() {
         let mut touch = TouchAsMouse::default();
         touch.touch(1, Started, 10.0, 20.0);
         assert_eq!(
             touch.touch(1, TouchPhase::Cancelled, 12.0, 22.0),
-            vec![release(12.0, 22.0), Left]
+            vec![Cancelled, Left]
         );
         assert!(touch.touch(1, Moved, 13.0, 23.0).is_empty());
+        // In a pinch, it ends the pinch, as lifting does.
+        touch.touch(1, Started, 0.0, 0.0);
+        touch.touch(2, Started, 100.0, 0.0);
+        assert_eq!(
+            touch.touch(2, TouchPhase::Cancelled, 100.0, 0.0),
+            vec![zoom(ZoomPhase::Ended, 1.0, 50.0, 0.0)]
+        );
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! A small UI library on top of feather, after the C++ engine's `featherui`: widgets
-//! (layouts, labels, buttons, scrollbars) laid out in the window, drawn in a scene of their
+//! (layouts, labels, buttons, scrollbars, scrolling areas) laid out in the window, drawn in a scene of their
 //! own and fed the mouse by a `Hud`.
 //!
 //! ```ignore
@@ -8,7 +8,7 @@
 //!     .with_align(Align::End, Align::Center))?;
 //! let root = hud.add(LayoutNswe::new().with(Slot::East, next))?;
 //! hud.set_root(Some(root.into()));
-//! // Every frame: hud.update()?; on input: hud.mouse_down(x, y)? ...; then
+//! // Every frame: hud.advance(time)?; on input: hud.mouse_down(x, y)? ...; then
 //! for event in hud.take_events() {
 //!     if event == (UiEvent::Clicked { widget: next.into() }) { /* ... */ }
 //! }
@@ -19,7 +19,10 @@ pub mod hud;
 pub mod label;
 pub mod layout;
 pub mod rect;
+pub mod scroll;
+pub mod scrollarea;
 pub mod scrollbar;
+pub mod scrollgrid;
 pub mod widget;
 
 pub use button::Button;
@@ -27,10 +30,15 @@ pub use hud::Hud;
 pub use label::Label;
 pub use layout::{LayoutNswe, Slot, Spacer};
 pub use rect::Rect;
+pub use scroll::{DragScroll, Scroll};
+pub use scrollarea::ScrollArea;
 pub use scrollbar::{Orientation, Scrollbar};
+pub use scrollgrid::ScrollGrid;
 pub use widget::{
     Align, EventContext, LayoutContext, UiEvent, Visibility, Widget, WidgetBase, WidgetId,
 };
 
+#[cfg(test)]
+mod scroll_tests;
 #[cfg(test)]
 mod tests;

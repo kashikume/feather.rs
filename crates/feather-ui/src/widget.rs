@@ -13,6 +13,7 @@ use feather::scene::Scene;
 
 use crate::hud::Store;
 use crate::rect::Rect;
+use crate::scroll::Scroll;
 
 /// Whether a widget is drawn and takes space in its layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,6 +74,8 @@ pub struct WidgetBase {
     clips: bool,
     /// What the widgets around this one leave of it, in the hud's units.
     clip: Option<Rect>,
+    /// Whether the last layout gave the widget a place, and it and all it is in are visible.
+    shown: bool,
 }
 
 impl Default for WidgetBase {
@@ -94,6 +97,7 @@ impl WidgetBase {
             margin: 0.0,
             clips: false,
             clip: None,
+            shown: false,
         }
     }
 
@@ -174,6 +178,14 @@ impl WidgetBase {
 
     pub(crate) fn set_clip(&mut self, clip: Option<Rect>) {
         self.clip = clip;
+    }
+
+    pub(crate) fn shown(&self) -> bool {
+        self.shown
+    }
+
+    pub(crate) fn set_shown(&mut self, shown: bool) {
+        self.shown = shown;
     }
 
     /// The clip for what the widget draws and the widgets it places.
@@ -277,6 +289,10 @@ pub enum UiEvent {
     Clicked { widget: WidgetId },
     /// The user changed a scrollbar's value (not reported when the app sets it).
     ValueChanged { widget: WidgetId, value: f64 },
+    /// A scrolling area (`ScrollArea`, `ScrollGrid`) is at another position: how far its content
+    /// is moved left (`x`) and up (`y`). By the user, or because its size or its content changed;
+    /// not reported when the app sets it.
+    Scrolled { widget: WidgetId, x: f32, y: f32 },
 }
 
 /// A widget: a part of the UI with a rectangle, drawn with nodes in the hud's scene, that can
@@ -299,6 +315,16 @@ pub trait Widget: Any + Send + Sync {
     /// The widgets this one places, for layouts.
     fn children(&self) -> Vec<WidgetId> {
         Vec::new()
+    }
+
+    /// What the widget scrolls with, if it is a scrolling area: the hud then clips the widgets it
+    /// places to `Scroll::view`, and scrolls it by finger and by wheel.
+    fn as_scroll(&self) -> Option<&Scroll> {
+        None
+    }
+
+    fn as_scroll_mut(&mut self) -> Option<&mut Scroll> {
+        None
     }
 
     /// Whether the widget takes space in its layout. The default follows the visibility.
@@ -333,7 +359,9 @@ pub trait Widget: Any + Send + Sync {
 
     /// A button was pressed at `(x, y)`, in this widget's rectangle. Returns whether the widget
     /// takes it: then it gets the drag (`mouse_drag`) and the release (`mouse_up`), wherever
-    /// the pointer goes.
+    /// the pointer goes. In a scrolling area, a finger that moves on may turn the press into
+    /// scrolling: then comes `mouse_cancel`, unless the widget asked to keep the press
+    /// (`EventContext::keep_press`).
     fn mouse_down(&mut self, _x: f32, _y: f32, _cx: &mut EventContext) -> Result<bool> {
         Ok(false)
     }
@@ -348,8 +376,9 @@ pub trait Widget: Any + Send + Sync {
         Ok(())
     }
 
-    /// The press this widget took is cancelled (a touch turned into a pinch): end it without
-    /// acting on it, e.g. a button doesn't click. No `mouse_up` comes.
+    /// The press this widget took is cancelled (a touch turned into a pinch or into scrolling, or
+    /// the widget is no longer shown): end it without acting on it, e.g. a button doesn't click.
+    /// No `mouse_up` comes.
     fn mouse_cancel(&mut self, _cx: &mut EventContext) -> Result<()> {
         Ok(())
     }
@@ -492,6 +521,7 @@ pub struct EventContext<'a> {
     pub(crate) clip: Option<Rect>,
     pub(crate) events: &'a mut Vec<UiEvent>,
     pub(crate) relayout: &'a mut bool,
+    pub(crate) keep_press: &'a mut bool,
 }
 
 impl EventContext<'_> {
@@ -525,6 +555,12 @@ impl EventContext<'_> {
     /// widget's size or contents changed.
     pub fn request_layout(&mut self) {
         *self.relayout = true;
+    }
+
+    /// Called from `mouse_down` by a widget that is dragged itself, like a slider: no scrolling
+    /// area around it takes the press away when the finger moves.
+    pub fn keep_press(&mut self) {
+        *self.keep_press = true;
     }
 
     /// Gives `node` the material `material`, if it has another one.

@@ -7,11 +7,14 @@ use std::collections::HashSet;
 use anyhow::Result;
 use feather::camera::{Camera, ScreenOrigin, ScreenUnits};
 use feather::clip::ClipRect;
+use feather::featherapp::PointerKind;
 use feather::math::Vec2;
 use feather::meshbuilderplane::MeshBuilderPlane;
 use feather::scene::Scene;
 
 use crate::rect::Rect;
+use crate::scroll::{Samples, Scroll, X, Y};
+use crate::scrollgrid::ScrollGrid;
 use crate::widget::{position_transform, EventContext, LayoutContext, UiEvent, Widget, WidgetId};
 
 /// A widget in the store, with its anchor node. `widget` is `None` only while the hud has
@@ -80,9 +83,39 @@ impl Store {
         }
     }
 
-    fn nodes(&self) -> impl Iterator<Item = usize> + '_ {
-        self.slots.iter().flatten().map(|slot| slot.node)
+    /// Before a layout: no widget has a place. Returns their nodes.
+    fn forget_places(&mut self) -> Vec<usize> {
+        let forget = |slot: &mut Slot| {
+            if let Some(widget) = &mut slot.widget {
+                widget.base_mut().set_shown(false);
+            }
+            slot.node
+        };
+        self.slots.iter_mut().flatten().map(forget).collect()
     }
+
+    fn is_shown(&self, id: WidgetId) -> bool {
+        self.get(id).is_some_and(|w| w.base().shown())
+    }
+
+    fn scroll(&self, id: WidgetId) -> Option<&Scroll> {
+        self.get(id)?.as_scroll()
+    }
+}
+
+/// A press the UI took, from the button going down until it goes up.
+#[derive(Default)]
+struct Press {
+    /// The widget that has it: `None` when a scrolling area took it over, or it was cancelled.
+    widget: Option<WidgetId>,
+    /// The scrolling areas it can become a scroll of, the innermost first.
+    areas: Vec<WidgetId>,
+    /// The area being scrolled by it.
+    scrolling: Option<WidgetId>,
+    /// Where it began and where the pointer is, in UI units.
+    start: [f32; 2],
+    last: [f32; 2],
+    samples: Samples,
 }
 
 /// A UI drawn over the app's scenes, in a scene of its own (`scene`), which the app draws
@@ -99,8 +132,15 @@ impl Store {
 /// The app tells the hud the window's size (`set_window_size`) and gives it the mouse
 /// (`mouse_move`, `mouse_down`, `mouse_up`, `mouse_wheel`, `mouse_left`, in window pixels);
 /// those return whether the UI took the event, so the app knows whether to handle it too. Then
-/// it reads what happened (`take_events`). It calls `update` once per frame, before drawing,
-/// to lay the widgets out again if anything changed.
+/// it reads what happened (`take_events`). It calls `advance` once per frame, before drawing,
+/// to move what moves by itself and lay the widgets out again if anything changed (`update` does
+/// only the latter: enough for a hud without scrolling areas).
+///
+/// In a scrolling area (`ScrollArea`, `ScrollGrid`), a press by finger goes to the widget under it
+/// as anywhere else. Once the finger has moved further than the area's `Scroll::set_drag_distance`,
+/// the hud cancels the widget's press and scrolls instead. Of areas in each other, the innermost
+/// that can move that way does; so it is for the wheel. The app tells the hud whether the pointer
+/// is a finger (`set_pointer_kind`).
 ///
 /// UI units are window pixels divided by the scale (`set_scale`).
 pub struct Hud {
@@ -113,9 +153,18 @@ pub struct Hud {
     scale: f32,
     window: (u32, u32),
     dirty: bool,
-    capture: Option<WidgetId>,
+    press: Option<Press>,
+    /// Set by a widget taking a press that no area may take over (`EventContext::keep_press`).
+    keep_press: bool,
     /// Where the pointer is, in window pixels, as far as the hud knows.
     pointer: Option<(f32, f32)>,
+    pointer_kind: PointerKind,
+    /// The widgets last told that the pointer is somewhere, which may be lit.
+    told: Vec<WidgetId>,
+    /// The time of the last `advance`.
+    time: Option<f64>,
+    /// The areas that move by themselves.
+    flinging: Vec<WidgetId>,
     events: Vec<UiEvent>,
 }
 
@@ -141,8 +190,13 @@ impl Hud {
             scale: 1.0,
             window: (0, 0),
             dirty: true,
-            capture: None,
+            press: None,
+            keep_press: false,
             pointer: None,
+            pointer_kind: PointerKind::INITIAL,
+            told: Vec::new(),
+            time: None,
+            flinging: Vec::new(),
             events: Vec::new(),
         })
     }
@@ -177,9 +231,13 @@ impl Hud {
         let Some(slot) = self.store.remove(id) else {
             return Ok(());
         };
-        if self.capture == Some(id) {
-            self.capture = None;
+        if let Some(press) = &mut self.press {
+            press.widget = press.widget.filter(|&w| w != id);
+            press.scrolling = press.scrolling.filter(|&w| w != id);
+            press.areas.retain(|&w| w != id);
         }
+        self.told.retain(|&w| w != id);
+        self.flinging.retain(|&w| w != id);
         if self.root == Some(id) {
             self.root = None;
         }
@@ -254,16 +312,114 @@ impl Hud {
         )
     }
 
+    /// Whether a mouse or a finger is the pointer (`FeatherApp::on_pointer_kind`, which the app
+    /// passes on here). Until told, it is `PointerKind::INITIAL`.
+    pub fn set_pointer_kind(&mut self, kind: PointerKind) {
+        self.pointer_kind = kind;
+    }
+
     /// Lays the widgets out, if anything changed since the last time. What is then under the
     /// pointer hears of it (`Widget::mouse_move`), also when the pointer didn't move.
     pub fn update(&mut self) -> Result<()> {
         if self.dirty {
             self.layout()?;
-            if self.capture.is_none() {
+            self.forget_unshown()?;
+            if self.press.is_none() {
                 self.hover()?;
             }
         }
         Ok(())
+    }
+
+    /// `update`, for a frame at `time`: the time of `FeatherApp::on_update`, in seconds. First
+    /// moves the scrolling areas a finger has flung. Without this, they stop when it lets go.
+    pub fn advance(&mut self, time: f32) -> Result<()> {
+        let time = time as f64;
+        if self.time.is_some_and(|last| time < last) {
+            // Another clock: what is known of the speed is worth nothing.
+            self.stop_flings();
+            if let Some(press) = &mut self.press {
+                press.samples.clear();
+            }
+        }
+        self.time = Some(time);
+        if let Some(press) = &mut self.press {
+            press.samples.add(time, press.last);
+        }
+        for area in std::mem::take(&mut self.flinging) {
+            let flinging = self.with_scroll(area, |scroll| {
+                scroll.follow_fling(time);
+                scroll.is_flinging()
+            })?;
+            if flinging == Some(true) {
+                self.flinging.push(area);
+            }
+        }
+        self.update()
+    }
+
+    /// Gives the items of `grid` that are in view, or nearly, the widgets they lack. To be called
+    /// every frame after `advance`; it costs nothing when none came into view.
+    ///
+    /// For every such item, `make` is called with the hud, the item's number and a widget of the
+    /// grid that no item needs any more, to be set up for this one (its texts changed, for
+    /// instance), if there is one. It returns that widget, or a new one it has added to the hud.
+    /// For an item that changed (`ScrollGrid::refresh_item`), the widget is the item's own.
+    ///
+    /// A widget used again knows nothing of what it showed before: it isn't pressed or lit, and
+    /// one that events are waiting for (`take_events`) isn't offered. `item_of` tells which item an
+    /// event is about, if asked before the next `fill`.
+    pub fn fill(
+        &mut self,
+        grid: WidgetId<ScrollGrid>,
+        mut make: impl FnMut(&mut Hud, usize, Option<WidgetId>) -> Result<WidgetId>,
+    ) -> Result<()> {
+        self.update()?;
+        let Some(missing) = self.get(grid).and_then(|g| g.missing()) else {
+            return Ok(());
+        };
+        let mut spare = self.get(grid).map(|g| g.spare()).unwrap_or_default();
+        if !self.events.is_empty() {
+            spare.retain(|&widget| !self.has_events(widget));
+        }
+        for (item, own) in missing {
+            let reused = own.or_else(|| spare.pop());
+            if let (None, Some(widget), Some(grid)) = (own, reused, self.get_mut(grid)) {
+                grid.release(widget);
+            }
+            let widget = make(self, item, reused)?;
+            if let Some(grid) = self.get_mut(grid) {
+                grid.bind(item, reused, widget);
+            }
+        }
+        if let Some(grid) = self.get_mut(grid) {
+            grid.set_filled();
+        }
+        self.update()
+    }
+
+    /// The item of `grid` that `widget` belongs to: the item's widget, or one inside of it.
+    pub fn item_of(
+        &self,
+        grid: WidgetId<ScrollGrid>,
+        widget: impl Into<WidgetId>,
+    ) -> Option<usize> {
+        let (grid, widget) = (self.get(grid)?, widget.into());
+        let of = grid
+            .widgets()
+            .find(|&w| w == widget || self.tree(w).contains(&widget))?;
+        grid.item_of(of)
+    }
+
+    /// Whether an event of `widget` or one inside of it waits for the app.
+    fn has_events(&self, widget: WidgetId) -> bool {
+        let tree = self.tree(widget);
+        self.events.iter().any(|e| {
+            let (UiEvent::Clicked { widget }
+            | UiEvent::ValueChanged { widget, .. }
+            | UiEvent::Scrolled { widget, .. }) = e;
+            tree.contains(widget)
+        })
     }
 
     /// What happened to the widgets since the last call, oldest first.
@@ -274,15 +430,88 @@ impl Hud {
     /// The pointer moved to `(x, y)` (window pixels). Returns whether a widget has the press
     /// (it gets the move as a drag).
     pub fn mouse_move(&mut self, x: f32, y: f32) -> Result<bool> {
-        self.update()?;
+        self.update_for_press()?;
         self.pointer = Some((x, y));
-        if let Some(captured) = self.capture {
-            let (x, y) = self.to_ui(x, y);
-            self.with_event(captured, |w, cx| w.mouse_drag(x, y, cx))?;
+        if self.press.is_some() {
+            self.press_moved(x, y)?;
             return Ok(true);
         }
         self.hover()?;
         Ok(false)
+    }
+
+    /// `update`, before a press is moved or ends. Not while it scrolls: that needs no places, and
+    /// several moves may come in a frame.
+    fn update_for_press(&mut self) -> Result<()> {
+        if self.press.as_ref().is_some_and(|p| p.scrolling.is_some()) {
+            return Ok(());
+        }
+        self.update()
+    }
+
+    /// The pointer went to `(x, y)` (window pixels) during a press: scrolls, or begins to if it has
+    /// moved far enough in an area, or else tells the widget that has the press.
+    fn press_moved(&mut self, x: f32, y: f32) -> Result<()> {
+        let (x, y) = self.to_ui(x, y);
+        let Some(press) = &mut self.press else {
+            return Ok(());
+        };
+        let moved = [x - press.last[X], y - press.last[Y]];
+        press.last = [x, y];
+        let (widget, scrolling) = (press.widget, press.scrolling);
+        if let Some(area) = scrolling {
+            return self.drag(area, moved);
+        }
+        if let Some((area, moved)) = self.becomes_scroll() {
+            if let Some(press) = &mut self.press {
+                press.scrolling = Some(area);
+                press.widget = None;
+            }
+            if let Some(widget) = widget {
+                self.with_event(widget, |w, cx| w.mouse_cancel(cx))?;
+            }
+            self.unlight()?;
+            return self.drag(area, moved);
+        }
+        if let Some(widget) = widget {
+            self.with_event(widget, |w, cx| w.mouse_drag(x, y, cx))?;
+        }
+        Ok(())
+    }
+
+    /// The content of `area` goes with the pointer.
+    fn drag(&mut self, area: WidgetId, moved: [f32; 2]) -> Result<()> {
+        self.with_scroll(area, |s| s.move_by(moved.map(|m| -m)))?;
+        Ok(())
+    }
+
+    /// The area the press scrolls from now on, and how far its content goes at once: what the
+    /// pointer moved beyond the distance it had to, so that the content doesn't jump.
+    ///
+    /// The direction it moved in most decides: the innermost area that can move that way, else the
+    /// innermost that could the other way round. Without any, the other direction does.
+    fn becomes_scroll(&self) -> Option<(WidgetId, [f32; 2])> {
+        let press = self.press.as_ref()?;
+        let moved = [X, Y].map(|a| press.last[a] - press.start[a]);
+        let (most, other) = if moved[X].abs() > moved[Y].abs() {
+            (X, Y)
+        } else {
+            (Y, X)
+        };
+        let length = moved[X].hypot(moved[Y]);
+        for (axis, length) in [(most, length), (other, moved[other].abs())] {
+            let area = |can: &dyn Fn(&Scroll) -> bool| {
+                let scroll = |id: &WidgetId| Some((*id, self.store.scroll(*id)?));
+                press.areas.iter().filter_map(scroll).find(|(_, s)| can(s))
+            };
+            let found =
+                area(&|s| s.can_move(axis, -moved[axis])).or_else(|| area(&|s| s.has_room(axis)));
+            if let Some((id, scroll)) = found {
+                let beyond = length - scroll.drag_distance();
+                return (beyond > 0.0).then(|| (id, moved.map(|m| m * beyond / length)));
+            }
+        }
+        None
     }
 
     /// Tells every visible widget where the pointer is; far away for those clipped away there.
@@ -291,7 +520,8 @@ impl Hud {
             return Ok(());
         };
         let (x, y) = self.to_ui(x, y);
-        for id in self.visible_widgets() {
+        self.told = self.visible_widgets();
+        for id in self.told.clone() {
             let shown = self.store.get(id).is_some_and(|w| w.base().shows(x, y));
             let (x, y) = if shown {
                 (x, y)
@@ -303,10 +533,45 @@ impl Hud {
         Ok(())
     }
 
+    /// Tells the widgets that heard of the pointer that it is gone.
+    fn unlight(&mut self) -> Result<()> {
+        for id in std::mem::take(&mut self.told) {
+            self.with_event(id, |w, cx| w.mouse_move(f32::INFINITY, f32::INFINITY, cx))?;
+        }
+        Ok(())
+    }
+
+    /// After a layout: a widget that isn't shown any more isn't under the pointer, and loses the
+    /// press. So nothing is left of either when it is shown again, maybe for something else.
+    fn forget_unshown(&mut self) -> Result<()> {
+        let told = std::mem::take(&mut self.told);
+        let (told, gone) = told.into_iter().partition(|&id| self.store.is_shown(id));
+        self.told = gone;
+        self.unlight()?;
+        self.told = told;
+        let pressed = self.press.as_ref().and_then(|p| p.widget);
+        if let Some(widget) = pressed.filter(|&w| !self.store.is_shown(w)) {
+            if let Some(press) = &mut self.press {
+                press.widget = None;
+            }
+            self.with_event(widget, |w, cx| w.mouse_cancel(cx))?;
+        }
+        // Nor does an area go on moving.
+        let flinging = std::mem::take(&mut self.flinging);
+        let (flinging, gone) = flinging
+            .into_iter()
+            .partition(|&id| self.store.is_shown(id));
+        self.flinging = gone;
+        self.stop_flings();
+        self.flinging = flinging;
+        Ok(())
+    }
+
     /// The pointer left the window: nothing is under it any more.
     pub fn mouse_left(&mut self) -> Result<()> {
         self.pointer = None;
-        if self.capture.is_none() {
+        if self.press.is_none() {
+            self.told.clear();
             for id in self.visible_widgets() {
                 self.with_event(id, |w, cx| w.mouse_move(f32::INFINITY, f32::INFINITY, cx))?;
             }
@@ -314,54 +579,171 @@ impl Hud {
         Ok(())
     }
 
-    /// A button was pressed at `(x, y)` (window pixels). Returns whether a widget took it; that
-    /// widget then gets the moves and the release (`mouse_up`) whatever happens in between.
+    /// A button was pressed at `(x, y)` (window pixels). Returns whether the UI took it: a widget,
+    /// which then gets the moves and the release (`mouse_up`) whatever happens in between, or a
+    /// scrolling area, for a finger that may drag its content. (A press by mouse in an area, on
+    /// nothing that takes it, is left to the app.)
+    ///
+    /// On an area that moves by itself, the press only stops it: it isn't one on what is under it.
     pub fn mouse_down(&mut self, x: f32, y: f32) -> Result<bool> {
         self.update()?;
-        if self.capture.is_some() {
+        if self.press.is_some() {
             return Ok(true);
         }
         let (x, y) = self.to_ui(x, y);
-        self.capture = self.hit(x, y, &mut |w, cx| w.mouse_down(x, y, cx))?;
-        Ok(self.capture.is_some())
+        let kind = self.pointer_kind;
+        let mut press = Press {
+            start: [x, y],
+            last: [x, y],
+            ..Press::default()
+        };
+        if let Some(time) = self.time {
+            press.samples.add(time, press.last);
+        }
+
+        if !self.flinging.is_empty() {
+            let moving = self.hit(x, y, &mut |w, _| {
+                let scroll = w.as_scroll();
+                Ok(scroll.is_some_and(|s| s.is_flinging() && !s.is_on_bar(x, y)))
+            })?;
+            if let Some(path) = moving {
+                for &area in &path {
+                    self.with_scroll(area, |s| s.stop())?;
+                }
+                self.flinging.retain(|area| !path.contains(area));
+                self.unlight()?;
+                let drags = |id: &WidgetId| self.store.scroll(*id).is_some_and(|s| s.drags(kind));
+                press.scrolling = path.first().copied().filter(drags);
+                self.press = Some(press);
+                return Ok(true);
+            }
+        }
+
+        self.keep_press = false;
+        let path = match self.hit(x, y, &mut |w, cx| w.mouse_down(x, y, cx))? {
+            Some(path) => {
+                press.widget = path.first().copied();
+                path
+            }
+            None => {
+                let area = self.hit(x, y, &mut |w, _| {
+                    let scroll = w.as_scroll();
+                    Ok(scroll.is_some_and(|s| {
+                        s.drags(kind) && s.can_scroll() && s.view().contains(x, y)
+                    }))
+                })?;
+                match area {
+                    Some(path) => path,
+                    None => return Ok(false),
+                }
+            }
+        };
+        if !self.keep_press {
+            let drags = |id: &WidgetId| self.store.scroll(*id).is_some_and(|s| s.drags(kind));
+            press.areas = path.into_iter().filter(drags).collect();
+        }
+        self.press = Some(press);
+        Ok(true)
     }
 
-    /// The button was released at `(x, y)` (window pixels). Returns whether a widget had the
-    /// press.
+    /// The button was released at `(x, y)` (window pixels). Returns whether the UI had the press.
+    /// An area the press scrolled goes on by itself, if the finger was moving.
     pub fn mouse_up(&mut self, x: f32, y: f32) -> Result<bool> {
-        self.update()?;
-        let (x, y) = self.to_ui(x, y);
-        let Some(captured) = self.capture.take() else {
+        self.update_for_press()?;
+        let Some(press) = &self.press else {
             return Ok(false);
         };
-        self.with_event(captured, |w, cx| w.mouse_up(x, y, cx))?;
+        // The finger may have gone further since its last move.
+        let (ui_x, ui_y) = self.to_ui(x, y);
+        let scrolls = press.scrolling.is_some() || !press.areas.is_empty();
+        if scrolls && press.last != [ui_x, ui_y] {
+            self.press_moved(x, y)?;
+        }
+        let Some(press) = self.press.take() else {
+            return Ok(false);
+        };
+        if let Some(area) = press.scrolling {
+            let flinging = self.with_scroll(area, |s| {
+                s.start_fling(&press.samples, press.last);
+                s.is_flinging()
+            })?;
+            if flinging == Some(true) {
+                self.flinging.push(area);
+            }
+        } else if let Some(widget) = press.widget {
+            self.with_event(widget, |w, cx| w.mouse_up(ui_x, ui_y, cx))?;
+        }
+        if self.pointer_kind == PointerKind::Touch {
+            // A lifted finger is nowhere.
+            self.mouse_left()?;
+        } else if self.pointer.is_some() {
+            self.pointer = Some((x, y));
+            self.hover()?;
+        }
         Ok(true)
     }
 
     /// The press is cancelled (`FeatherApp::on_mouse_cancelled`): the widget that had it ends
-    /// it without acting on it (no click). Returns whether a widget had the press.
+    /// it without acting on it (no click), and an area it scrolled stays where it is. Returns
+    /// whether the UI had the press.
     pub fn mouse_cancel(&mut self) -> Result<bool> {
-        self.update()?;
-        let Some(captured) = self.capture.take() else {
+        self.update_for_press()?;
+        let Some(press) = self.press.take() else {
             return Ok(false);
         };
-        self.with_event(captured, |w, cx| w.mouse_cancel(cx))?;
+        if let Some(widget) = press.widget {
+            self.with_event(widget, |w, cx| w.mouse_cancel(cx))?;
+        }
         Ok(true)
     }
 
     /// The wheel turned with the pointer at `(x, y)` (window pixels); see
-    /// `FeatherApp::on_mouse_wheel` for the deltas. Returns whether a widget took it: the
-    /// innermost one under the pointer that wants it.
+    /// `FeatherApp::on_mouse_wheel` for the deltas. Returns whether the UI took it: the
+    /// innermost widget under the pointer that wants it, or the innermost scrolling area that can
+    /// move that way. An area that is at its end takes it too, without moving, if no other can.
     pub fn mouse_wheel(&mut self, delta_x: f32, delta_y: f32, x: f32, y: f32) -> Result<bool> {
         self.update()?;
         let (x, y) = self.to_ui(x, y);
-        let hit = self.hit(x, y, &mut |w, cx| w.mouse_wheel(delta_x, delta_y, x, y, cx))?;
-        Ok(hit.is_some())
+        // Turning the wheel away from the user scrolls up.
+        let lines = [delta_x, -delta_y];
+        for sideways in [false, true] {
+            let hit = self.hit(x, y, &mut |w, cx| {
+                let Some(scroll) = w.as_scroll_mut() else {
+                    return if sideways {
+                        Ok(false)
+                    } else {
+                        w.mouse_wheel(delta_x, delta_y, x, y, cx)
+                    };
+                };
+                let by = scroll.wheel(lines, x, y, sideways);
+                let moves = [X, Y].into_iter().any(|a| scroll.can_move(a, by[a]));
+                if moves {
+                    scroll.stop();
+                    scroll.move_by(by);
+                }
+                Ok(moves)
+            })?;
+            if hit.is_some() {
+                return Ok(true);
+            }
+        }
+        let area = |w: &mut dyn Widget, _: &mut EventContext| {
+            Ok(w.as_scroll().is_some_and(|s| s.can_scroll()))
+        };
+        Ok(self.hit(x, y, &mut { area })?.is_some())
     }
 
-    /// Whether a widget has the press (between a `mouse_down` it took and the `mouse_up`).
+    /// Whether the UI has the press (between a `mouse_down` it took and the `mouse_up`).
     pub fn has_capture(&self) -> bool {
-        self.capture.is_some()
+        self.press.is_some()
+    }
+
+    fn stop_flings(&mut self) {
+        for area in std::mem::take(&mut self.flinging) {
+            if let Some(scroll) = self.store.get_mut(area).and_then(|w| w.as_scroll_mut()) {
+                scroll.stop();
+            }
+        }
     }
 
     fn to_ui(&self, x: f32, y: f32) -> (f32, f32) {
@@ -378,8 +760,7 @@ impl Hud {
                 camera.set_units(ScreenUnits::Height(height));
             }
         }
-        let nodes: Vec<usize> = self.store.nodes().collect();
-        for node in nodes {
+        for node in self.store.forget_places() {
             if let Some(node) = self.scene.get_node_mut(node) {
                 node.set_visible(false);
             }
@@ -422,6 +803,7 @@ impl Hud {
         let base = widget.base_mut();
         base.set_rect(rect);
         base.set_clip(clip);
+        base.set_shown(visible);
         let inner_clip = base.inner_clip();
         if let Some(node) = self.scene.get_node_mut(node) {
             node.set_transform(position_transform(rect.left, rect.top, 0.0));
@@ -435,6 +817,16 @@ impl Hud {
             }));
         }
         let children = self.with_layout(id, |w, cx| w.arrange(cx))?;
+        // A scrolling area cuts what it holds to its view, which doesn't include its scrollbars.
+        let mut inner_clip = inner_clip;
+        if let Some(scroll) = self.store.get_mut(id).and_then(|w| w.as_scroll_mut()) {
+            let view = scroll.view();
+            inner_clip = Some(inner_clip.map_or(view, |clip| clip.intersection(&view)));
+            if let Some(position) = scroll.take_moved() {
+                report_scrolled(&mut self.events, id, position);
+            }
+            scroll.laid_out();
+        }
         for (child, space) in children.unwrap_or_default() {
             self.arrange(child, space, inner_clip, visible, seen)?;
         }
@@ -450,7 +842,9 @@ impl Hud {
     /// The widgets drawn, in tree order.
     fn visible_widgets(&self) -> Vec<WidgetId> {
         match self.root {
-            Some(root) => self.walk(root, |w| w.takes_space() && w.is_visible()),
+            Some(root) => self.walk(root, |w| {
+                w.base().shown() && w.takes_space() && w.is_visible()
+            }),
             None => Vec::new(),
         }
     }
@@ -477,13 +871,14 @@ impl Hud {
     }
 
     /// The innermost visible widget under `(x, y)` (UI units) for which `f` returns `true`,
-    /// trying children before their parent, in order. Not one clipped away there.
+    /// trying children before their parent, in order. Not one clipped away there. Returns it and
+    /// those it is in, from the inside out.
     fn hit(
         &mut self,
         x: f32,
         y: f32,
         f: &mut dyn FnMut(&mut dyn Widget, &mut EventContext) -> Result<bool>,
-    ) -> Result<Option<WidgetId>> {
+    ) -> Result<Option<Vec<WidgetId>>> {
         match self.root {
             Some(root) => self.hit_in(root, x, y, f, &mut HashSet::new()),
             None => Ok(None),
@@ -497,7 +892,7 @@ impl Hud {
         y: f32,
         f: &mut dyn FnMut(&mut dyn Widget, &mut EventContext) -> Result<bool>,
         seen: &mut HashSet<WidgetId>,
-    ) -> Result<Option<WidgetId>> {
+    ) -> Result<Option<Vec<WidgetId>>> {
         if !seen.insert(id) {
             return Ok(None);
         }
@@ -505,17 +900,19 @@ impl Hud {
             return Ok(None);
         };
         // Where a widget is clipped away, so are those it places.
-        if !widget.takes_space() || !widget.is_visible() || !widget.base().shows(x, y) {
+        let base = widget.base();
+        if !base.shown() || !widget.takes_space() || !widget.is_visible() || !base.shows(x, y) {
             return Ok(None);
         }
         let rect = widget.base().rect();
         for child in widget.children() {
-            if let Some(hit) = self.hit_in(child, x, y, f, seen)? {
-                return Ok(Some(hit));
+            if let Some(mut path) = self.hit_in(child, x, y, f, seen)? {
+                path.push(id);
+                return Ok(Some(path));
             }
         }
         if rect.contains(x, y) && self.with_event(id, |w, cx| f(w, cx))? == Some(true) {
-            return Ok(Some(id));
+            return Ok(Some(vec![id]));
         }
         Ok(None)
     }
@@ -558,9 +955,35 @@ impl Hud {
             clip,
             events: &mut self.events,
             relayout: &mut self.dirty,
+            keep_press: &mut self.keep_press,
         };
         let result = f(&mut *widget, &mut cx);
+        if let Some(position) = widget.as_scroll_mut().and_then(|s| s.take_moved()) {
+            report_scrolled(&mut self.events, id, position);
+            self.dirty = true;
+        }
         self.store.put_back(id, widget);
         result.map(Some)
     }
+
+    /// Calls `f` with what `area` scrolls with. If that moves it, the app hears of it and the
+    /// widgets are laid out again.
+    fn with_scroll<R>(
+        &mut self,
+        area: WidgetId,
+        f: impl FnOnce(&mut Scroll) -> R,
+    ) -> Result<Option<R>> {
+        let result = self.with_event(area, |w, _| Ok(w.as_scroll_mut().map(f)))?;
+        Ok(result.flatten())
+    }
+}
+
+/// Reports that `area` is at `position`. One report is enough until the app reads it.
+fn report_scrolled(events: &mut Vec<UiEvent>, area: WidgetId, (x, y): (f32, f32)) {
+    if let Some(UiEvent::Scrolled { widget, .. }) = events.last() {
+        if *widget == area {
+            events.pop();
+        }
+    }
+    events.push(UiEvent::Scrolled { widget: area, x, y });
 }

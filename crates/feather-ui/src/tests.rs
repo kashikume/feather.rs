@@ -15,16 +15,16 @@ const PANEL_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/pane
 const TEXT_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/text.frag.spv"));
 
 /// A hud in an 800 × 600 window, with materials for buttons and a font.
-struct Fixture {
-    hud: Hud,
+pub(crate) struct Fixture {
+    pub(crate) hud: Hud,
     normal: usize,
     hover: usize,
     pressed: usize,
-    font: usize,
-    text: usize,
+    pub(crate) font: usize,
+    pub(crate) text: usize,
 }
 
-fn fixture() -> Fixture {
+pub(crate) fn fixture() -> Fixture {
     let mut scene = Scene::new();
     let panel = scene
         .create_shader(None, VERT, PANEL_FRAG, ShaderUniformNames::default())
@@ -68,22 +68,22 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn button(&self) -> Button {
+    pub(crate) fn button(&self) -> Button {
         Button::new()
             .material(self.normal)
             .hover_material(self.hover)
             .pressed_material(self.pressed)
     }
 
-    fn label(&self, text: &str) -> Label {
+    pub(crate) fn label(&self, text: &str) -> Label {
         Label::new(TextBuilder::new(self.font).height(16.0), self.text, text)
     }
 
-    fn rect(&self, id: impl Into<WidgetId>) -> Rect {
+    pub(crate) fn rect(&self, id: impl Into<WidgetId>) -> Rect {
         self.hud.widget(id).unwrap().base().rect()
     }
 
-    fn node_visible(&self, id: impl Into<WidgetId>) -> bool {
+    pub(crate) fn node_visible(&self, id: impl Into<WidgetId>) -> bool {
         let node = self.hud.node(id).unwrap();
         self.hud.scene().get_node(node).unwrap().is_visible()
     }
@@ -99,7 +99,7 @@ impl Fixture {
     }
 
     /// Clicks at `(x, y)` (window pixels): press and release there.
-    fn click(&mut self, x: f32, y: f32) -> bool {
+    pub(crate) fn click(&mut self, x: f32, y: f32) -> bool {
         let taken = self.hud.mouse_down(x, y).unwrap();
         assert_eq!(self.hud.mouse_up(x, y).unwrap(), taken);
         taken
@@ -654,7 +654,7 @@ fn rows_fixture() -> (Fixture, WidgetId<Rows>, Vec<WidgetId<Button>>) {
 }
 
 impl Fixture {
-    fn clicked(&mut self) -> Vec<WidgetId> {
+    pub(crate) fn clicked(&mut self) -> Vec<WidgetId> {
         let clicked = |e| match e {
             UiEvent::Clicked { widget } => Some(widget),
             _ => None,

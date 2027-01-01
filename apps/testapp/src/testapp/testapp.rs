@@ -50,6 +50,7 @@ use super::demo_029_picking::PickingDemo;
 use super::demo_030_sound::SoundDemo;
 use super::demo_031_ribbons::RibbonsDemo;
 use super::demo_032_files::FilesDemo;
+use super::demo_033_cards::CardsDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -88,6 +89,12 @@ pub trait Demo {
     /// The size of the window's drawing area in pixels: when the demo starts (once the window
     /// exists) and whenever it changes.
     fn on_resized(&mut self, _width: u32, _height: u32) -> Result<()> {
+        Ok(())
+    }
+
+    /// What moves the pointer (`FeatherApp::on_pointer_kind`): when the demo starts, and when it
+    /// changes.
+    fn on_pointer_kind(&mut self, _kind: PointerKind) -> Result<()> {
         Ok(())
     }
 
@@ -341,6 +348,10 @@ pub const DEMOS: &[DemoInfo] = &[
         name: "Files",
         create: |cx| Ok(Box::new(FilesDemo::new(cx)?)),
     },
+    DemoInfo {
+        name: "Cards",
+        create: |cx| Ok(Box::new(CardsDemo::new(cx.assets)?)),
+    },
 ];
 
 /// The development app: shows one demo at a time. The left and right arrow keys, and the
@@ -380,6 +391,8 @@ pub struct TestApp {
     hud_hidden: bool,
     /// The size of the window's drawing area, once known (`on_resized`).
     window: Option<(u32, u32)>,
+    /// What moves the pointer (`on_pointer_kind`).
+    pointer_kind: PointerKind,
     /// App time (as passed to `on_update`) when the current demo started; `None` until its
     /// first update.
     demo_start: Option<f32>,
@@ -513,7 +526,8 @@ impl FeatherApp for TestApp {
 
     fn on_pointer_kind(&mut self, kind: PointerKind) -> Result<()> {
         log::info!("Pointer: {kind:?}");
-        Ok(())
+        self.pointer_kind = kind;
+        self.demo.on_pointer_kind(kind)
     }
 
     /// The left button goes to the HUD first; the others, and what the HUD doesn't take, to
@@ -621,6 +635,7 @@ impl TestApp {
             hud,
             hud_hidden: false,
             window: None,
+            pointer_kind: PointerKind::INITIAL,
             demo_start: None,
             title: String::new(),
             state,
@@ -657,6 +672,7 @@ impl TestApp {
         if let Some((width, height)) = self.window {
             demo.on_resized(width, height)?;
         }
+        demo.on_pointer_kind(self.pointer_kind)?;
         self.demo = demo;
         self.demo_index = index;
         self.demo_start = None;
@@ -3555,7 +3571,7 @@ mod tests {
         let mut demo = ScrollingDemo::new(&SourceAssets).unwrap();
         demo.on_resized(1024, 768).unwrap();
         demo.update(0.0).unwrap();
-        let (list, vertical, horizontal) = demo.parts();
+        let (list, area) = demo.parts();
 
         // The nodes drawn, all cut to the pixels of the list's view but for those outside it.
         let drawn = |demo: &mut ScrollingDemo| -> HashSet<usize> {
@@ -3581,9 +3597,10 @@ mod tests {
 
         // 80 lines don't fit, and line 8 is too wide: both scrollbars are needed.
         let hud = demo.hud();
-        let view = hud.get(list).unwrap().base().rect();
-        let v = hud.get(vertical).unwrap();
-        assert!(v.can_scroll() && hud.get(horizontal).unwrap().can_scroll());
+        let scroll = hud.get(area).unwrap().scroll();
+        let view = scroll.view();
+        let v = scroll.vertical_bar().unwrap();
+        assert!(v.can_scroll() && scroll.horizontal_bar().unwrap().can_scroll());
         assert_eq!(v.page(), view.height() as f64);
         let first = shown(&mut demo);
         assert_eq!(first[0], 0);
@@ -3594,13 +3611,14 @@ mod tests {
         let y = (view.top + view.bottom) / 2.0;
         demo.on_mouse_wheel(0.0, -1.0, x, y).unwrap();
         demo.update(0.1).unwrap();
-        assert_eq!(demo.hud().get(vertical).unwrap().value(), 66.0);
+        let position = |demo: &mut ScrollingDemo| demo.hud().get(area).unwrap().scroll().position();
+        assert_eq!(position(&mut demo), (0.0, 66.0));
         // The third line is still there, cut: 66 - 10 (the padding) is 2.5 lines.
         assert_eq!(shown(&mut demo)[0], 2);
 
         // Dragging the vertical knob to the bottom shows the last line.
-        let bar = demo.hud().get(vertical).unwrap().base().rect();
-        let knob = demo.hud().get(vertical).unwrap().knob_rect();
+        let bar = demo.hud().get(area).unwrap().scroll().vertical_bar();
+        let (bar, knob) = (bar.unwrap().base().rect(), bar.unwrap().knob_rect());
         let (kx, ky) = ((bar.left + bar.right) / 2.0, bar.top + knob.top + 1.0);
         demo.on_mouse_button(MouseButton::Left, true, kx, ky)
             .unwrap();
@@ -3611,9 +3629,8 @@ mod tests {
         assert_eq!(*shown(&mut demo).last().unwrap(), 79);
 
         // Scrolled sideways, line 8's first letters are hidden, its last ones shown.
-        let max = demo.hud().get(horizontal).unwrap().max();
-        demo.hud().get_mut(horizontal).unwrap().set_value(max);
-        demo.hud().get_mut(vertical).unwrap().set_value(0.0);
+        let scroll = demo.hud().get_mut(area).unwrap().scroll_mut();
+        scroll.set_position(scroll.max_position().0, 0.0);
         demo.update(0.3).unwrap();
         let drawn = drawn(&mut demo);
         let glyphs = demo.hud().get(list).unwrap().texts()[7].get_glyph_nodes();
@@ -3622,9 +3639,10 @@ mod tests {
 
         // A very wide window fits every line: the horizontal scrollbar goes.
         demo.on_resized(8000, 768).unwrap();
-        assert!(!demo.hud().get(horizontal).unwrap().can_scroll());
-        assert!(demo.hud().get(vertical).unwrap().can_scroll());
+        let (x, y) = demo.hud().get(area).unwrap().scroll().max_position();
+        assert!(x == 0.0 && y > 0.0);
     }
+
     #[test]
     fn scrolling_demo_marks_lines_with_buttons_cut_at_the_views_edge() {
         use super::super::demo_021_scrolling::ScrollingDemo;
@@ -3632,17 +3650,15 @@ mod tests {
         let mut demo = ScrollingDemo::new(&SourceAssets).unwrap();
         demo.on_resized(1024, 768).unwrap();
         demo.update(0.0).unwrap();
-        let (list, vertical, _) = demo.parts();
-        let view = demo.hud().get(list).unwrap().base().rect();
+        let (list, area) = demo.parts();
+        let view = demo.hud().get(area).unwrap().scroll().view();
         let button = demo.marks()[1];
 
         // The second button (line 4) with its middle on the view's upper edge.
         let rect = demo.hud().get(button).unwrap().base().rect();
         let scroll = (rect.top + rect.bottom) / 2.0 - view.top;
-        demo.hud()
-            .get_mut(vertical)
-            .unwrap()
-            .set_value(scroll as f64);
+        let area = demo.hud().get_mut(area).unwrap();
+        area.scroll_mut().set_position(0.0, scroll);
         demo.update(0.1).unwrap();
         let rect = demo.hud().get(button).unwrap().base().rect();
         assert!(rect.top < view.top - 5.0 && rect.bottom > view.top + 5.0);
@@ -3661,5 +3677,129 @@ mod tests {
         assert_eq!(click(&mut demo, view.top + 4.0), (true, true));
         assert_eq!(click(&mut demo, view.top - 4.0), (false, true));
         assert_eq!(click(&mut demo, view.top + 4.0), (true, false));
+    }
+
+    #[test]
+    fn cards_demo_marks_scrolls_and_changes_its_cards() {
+        use super::super::demo_033_cards::CardsDemo;
+        use feather_ui::{Button, Widget, WidgetId};
+        let mut demo = CardsDemo::new(&SourceAssets).unwrap();
+        demo.on_pointer_kind(PointerKind::Touch).unwrap();
+        demo.on_resized(1600, 768).unwrap();
+        demo.update(0.0).unwrap();
+        let (grid, small) = demo.parts();
+        let columns = demo.hud().get(grid).unwrap().columns();
+        assert!(columns >= 3, "{columns}");
+        assert_eq!(demo.card(1).0, "2 River Blues");
+
+        fn middle(demo: &mut CardsDemo, button: WidgetId<Button>) -> (f32, f32) {
+            let rect = demo.hud().get(button).unwrap().base().rect();
+            ((rect.left + rect.right) / 2.0, (rect.top + rect.bottom) / 2.0)
+        }
+        fn text(demo: &mut CardsDemo, button: WidgetId<Button>) -> String {
+            let button = demo.hud().get(button).unwrap();
+            button.get_label().unwrap().text().to_string()
+        }
+        let press = |demo: &mut CardsDemo, pressed: bool, x: f32, y: f32| {
+            demo.on_mouse_button(MouseButton::Left, pressed, x, y)
+                .unwrap();
+        };
+
+        // A tap marks the card.
+        let button = demo.card(1).1;
+        assert_eq!(text(&mut demo, button), "Mark");
+        let (x, y) = middle(&mut demo, button);
+        press(&mut demo, true, x, y);
+        press(&mut demo, false, x, y);
+        demo.update(0.1).unwrap();
+        assert_eq!(demo.card(1).1, button);
+        assert_eq!(text(&mut demo, button), "Unmark");
+
+        // A finger that moves on scrolls and flings instead. The card's widgets show others then.
+        press(&mut demo, true, x, y);
+        for step in 1..=10 {
+            let step = step as f32;
+            demo.on_mouse_moved(x, y - 40.0 * step).unwrap();
+            demo.update(0.1 + step / 60.0).unwrap();
+        }
+        press(&mut demo, false, x, y - 400.0);
+        for frame in 20..200 {
+            demo.update(frame as f32 / 60.0).unwrap();
+        }
+        let in_view = demo.hud().get(grid).unwrap().items_in_view();
+        assert!(in_view.start > 2 * columns, "{in_view:?}");
+        for item in in_view.clone() {
+            let (title, button) = demo.card(item);
+            assert!(title.starts_with(&format!("{} ", item + 1)), "{title}");
+            assert_eq!(text(&mut demo, button), "Mark");
+        }
+
+        // The small area goes both ways.
+        let view = demo.hud().get(small).unwrap().scroll().view();
+        let (x, y) = (view.right - 5.0, view.bottom - 5.0);
+        press(&mut demo, true, x, y);
+        demo.on_mouse_moved(x - 100.0, y - 100.0).unwrap();
+        demo.on_mouse_cancelled().unwrap();
+        let (x, y) = demo.hud().get(small).unwrap().scroll().position();
+        assert!(x > 80.0 && y > 80.0, "{x} {y}");
+    }
+
+    /// Not a test: times the CPU's work for a frame of demo 33, at rest and while a finger drags
+    /// its cards, without a GPU. Run it in release:
+    /// `cargo test --release -p testapp -- --ignored scrolling_benchmark --nocapture`.
+    #[test]
+    #[ignore]
+    fn scrolling_benchmark() {
+        use super::super::demo_033_cards::CardsDemo;
+        const FRAMES: usize = 1200;
+        fn median(times: &mut [f64]) -> (f64, f64) {
+            times.sort_by(f64::total_cmp);
+            (times[times.len() / 2], times[times.len() * 95 / 100])
+        }
+        for count in [100, 1000, 100_000] {
+            let mut demo = CardsDemo::with_cards(&SourceAssets, count).unwrap();
+            demo.on_pointer_kind(PointerKind::Touch).unwrap();
+            demo.on_resized(1600, 900).unwrap();
+            demo.update(0.0).unwrap();
+            demo.scene().build_missing_mesh_buffers().unwrap();
+            let (x, mut y, mut way) = (900.0, 450.0, -8.0);
+            for scrolling in [false, true] {
+                if scrolling {
+                    demo.on_mouse_button(MouseButton::Left, true, x, y).unwrap();
+                }
+                let (mut updates, mut scenes, mut drawn) = (Vec::new(), Vec::new(), 0);
+                for frame in 1..=FRAMES {
+                    let start = Instant::now();
+                    if scrolling {
+                        // 8 pixels a frame, back and forth over two thirds of 100 cards.
+                        if frame % 200 == 0 {
+                            way = -way;
+                        }
+                        y += way;
+                        demo.on_mouse_moved(x, y).unwrap();
+                    }
+                    let time = frame as f32 / 60.0 + if scrolling { 100.0 } else { 0.0 };
+                    demo.update(time).unwrap();
+                    updates.push(start.elapsed().as_secs_f64() * 1e6);
+
+                    let start = Instant::now();
+                    let scene = demo.scene();
+                    scene.update_nodes();
+                    let camera = scene.active_camera_mut().unwrap();
+                    camera.set_screen_dimention(1600, 900);
+                    let matrix = camera.get_projection() * camera.get_view();
+                    let culling = Culling::new(&matrix, None).with_target_size(1600, 900);
+                    drawn = scene.draw_items(Some(&culling)).len();
+                    scenes.push(start.elapsed().as_secs_f64() * 1e6);
+                }
+                let (update, update_95) = median(&mut updates);
+                let (scene, _) = median(&mut scenes);
+                let what = if scrolling { "scrolling" } else { "at rest" };
+                println!(
+                    "{count} cards, {what}: update {update:.1} us (95 %: {update_95:.1}), \
+                     the scene's nodes {scene:.1} us, {drawn} drawn"
+                );
+            }
+        }
     }
 }

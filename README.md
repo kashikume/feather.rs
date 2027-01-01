@@ -80,7 +80,8 @@ What works today:
   APK, logs in logcat, the window's surface released and recreated as the app goes to the
   background and back, and back to leave; see [doc/android.md](doc/android.md)
 - A UI library, `feather-ui` (after the C++ engine's `featherui`): a hud drawn in a scene of its
-  own, with layouts, labels, buttons and scrollbars, laid out in the window and fed the mouse
+  own, with layouts, labels, buttons and scrollbars, laid out in the window and fed the mouse;
+  areas and long lists scrolled by finger, wheel and scrollbar, see [Scrolling](#scrolling)
 - Sound, `feather-audio`: several sounds (WAV, MP3) mixed at once, each through its own effects
   first, built in (slowing down without changing the pitch, a low pass) or the app's; on Windows
   and Android, see [Sound](#sound)
@@ -166,7 +167,7 @@ goes to the demo alone.
 | 18   | Walker (shadows) | Demo 7 again, with real shadows: the walking person's body casts onto the floor, with no shadow disc |
 | 19   | Spider (shadows) | Demo 8 again, with real shadows: the spider's body and legs cast onto the floor, with no shadow disc |
 | 20   | Animation   | A lane per kind of easing with a cube sliding across, round after round (in, out, in-out); a cube spinning forever; a cube fading in and out, then removed and replaced; the scene's camera dollying in and swaying |
-| 21   | Scrolling   | A list of 80 lines of text with a vertical and a horizontal scrollbar, made with `feather-ui`: drag the knobs, click the tracks to page, turn the wheel; the scrollbars hide when everything fits. The list clips: lines and letters are cut at the view's edges. Every third line has a button, `Mark`, that colours the line; cut in half at an edge, it lights up and can be clicked only where it is seen. See [Clipping](#clipping) |
+| 21   | Scrolling   | A list of 80 lines of text with a vertical and a horizontal scrollbar, made with `feather-ui`: drag the knobs, click the tracks to page, turn the wheel, or drag the list with a finger; the scrollbars hide when everything fits. The list is in a `ScrollArea`, which clips: lines and letters are cut at the view's edges. Every third line has a button, `Mark`, that colours the line; cut in half at an edge, it lights up and can be clicked only where it is seen. See [Clipping](#clipping) |
 | 22   | Tennis ball | A tennis ball turning under a light from the side: a material with two textures, the felt's colours and a normal map (a linear atlas) that gives the seam its groove and the felt its fuzz, with the tangent frame computed in the fragment shader. Both images are made by `tools/scripts/make_tennis_ball_textures.py` |
 | 23   | Drive-in    | A drive-in cinema at night: two of the city's cars parked before a big screen that shows demo 0's turning room, live: the room's scene is drawn into a scene texture every frame. The screen lights the lot and the cars with the movie's average colour (the texture's smallest mipmap); the camera sways behind the cars |
 | 24   | Drive-in (spider) | The drive-in again, showing demo 19's walking spider with its shadow (the movie has its own shadow pass) on a canvas screen hanging from a beam and waving in the wind like demo 3's plates; its folds turn brighter or darker towards the projector |
@@ -178,6 +179,7 @@ goes to the demo alone.
 | 30   | Sound       | A guitar phrase playing over and over, with a line moving over its waveform where it is heard; a click on the waveform goes there. `-` and `+` slow it down to 20 % without changing its pitch, `L` turns a low pass on, `Space` pauses it. `1`–`4` play short sounds over it and over each other. Every key has a button too. Below, the mixer's numbers: voices, clipped samples, the longest mix and how much of its time it took, underruns. The sounds are made by `tools/make_sounds.py`. See [Sound](#sound) |
 | 31   | Ribbons     | Strips built from pairs of points (`MeshBuilderRibbon`), textured and lit: on a board five like the tails Guitar Prompter gives to long notes (straight, a bend, a vibrato, a tremolo and a slide), and above them a waving pennant that ends in a point, its mesh built again for every frame. The arrow heads of the texture (made by `tools/scripts/make_ribbon_texture.py`) point from the first pair to the last |
 | 32   | Files       | The system's file dialogs and the files they give. Buttons, or `1`–`8`: open a file, choose where to save one, choose a folder; play a sound, read again, write the saved file (in turn longer and shorter), make a file in the folder, forget everything. The text shows each file's name, size and beginning, and the folder's files, subfolders included, with the time it took. What was chosen is opened again at the next start. The marker on top moves on, and the sound plays, while a dialog is open on Windows. See [Files the user chooses](#files-the-user-chooses) |
+| 33   | Cards       | A list of 1000 cards, as many in a row as have room, each with a text and a button that marks it: only the cards in view have widgets (`ScrollGrid`). Beside it a small board of 64 buttons that scrolls both ways (`ScrollArea`). Drag either with a finger and let go, turn the wheel, or use the scrollbars; a tap on a button clicks it, a finger that moves on from there scrolls. Buttons add a card on top, remove the first in view, go to card 500, and let the mouse drag too. See [Scrolling](#scrolling) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -685,7 +687,8 @@ pub trait FeatherApp {
     fn on_mouse_left(&mut self) -> Result<()> { Ok(()) }
     fn on_mouse_button(&mut self, button: MouseButton, pressed: bool, x: f32, y: f32) -> Result<()> { Ok(()) }
     fn on_mouse_wheel(&mut self, delta_x: f32, delta_y: f32, x: f32, y: f32) -> Result<()> { Ok(()) }
-    /// A touch press turned into a pinch: end it without a click (no release follows).
+    /// A touch press turned into a pinch, or the system took it over: end it without a click (no
+    /// release follows).
     fn on_mouse_cancelled(&mut self) -> Result<()> { Ok(()) }
 
     /// Optional: zooming, the wheel (Windows) or a pinch (Android); see "Zoom" below.
@@ -1200,7 +1203,8 @@ let root = hud.add(LayoutNswe::new().with(Slot::East, next))?;
 hud.set_root(Some(root.into()));
 
 // on_resized: hud.set_window_size(width, height); hud.set_scale(height as f32 / 768.0);
-// on_update: hud.update()?;  (lays the widgets out when something changed)
+// on_update: hud.advance(time)?;  (lays the widgets out when something changed, moves what is flung)
+// on_pointer_kind: hud.set_pointer_kind(kind);
 // on_mouse_*: if !hud.mouse_down(x, y)? { /* the app's own handling */ }
 for event in hud.take_events() {
     if event == (UiEvent::Clicked { widget: next.into() }) { /* ... */ }
@@ -1211,7 +1215,7 @@ for event in hud.take_events() {
   corners), `Spacer`, `Label` (a `Text` as big as it is), `Button` (a material per state, a
   `Clicked` event when released over it), `Scrollbar` (vertical or horizontal: range, page,
   value, knob dragging, paging clicks, wheel, `ValueChanged` events, hiding itself when there is
-  nothing to scroll). Apps can write their own by implementing `Widget`, like the test app's
+  nothing to scroll), `ScrollArea` and `ScrollGrid` (see [Scrolling](#scrolling)). Apps can write their own by implementing `Widget`, like the test app's
   info panel and demo 21's list.
 - **Layout**: each widget has a preferred size, an alignment per axis (`Fill`, `Start`,
   `Center`, `End`), a margin and a visibility (`Automatic`, `Gone`, `Invisible`, `Visible`). The
@@ -1229,6 +1233,74 @@ for event in hud.take_events() {
 - **Hover follows the layout**: widgets hear `mouse_move` again after they were laid out, so what is
   scrolled under a pointer that stands still lights up, and what is scrolled away goes dark. An app
   must pass `on_mouse_left` on (`Hud::mouse_left`), or the hud takes the pointer to be still there.
+
+#### Scrolling
+
+A `ScrollArea` shows a part of one widget, which may hold others, and moves it: `vertical`,
+`horizontal` or `both`.
+
+```rust
+let list = hud.add(
+    ScrollArea::vertical(content)
+        .vertical_bar(Scrollbar::vertical().track_material(track).knob_material(knob)
+            .with_size(16.0, 16.0)),
+)?;
+```
+
+- **By finger**: the content follows the finger, and goes on ever slower when it lets go while
+  moving (a fling). A touch stops a fling and clicks nothing. This needs `Hud::advance(time)` every
+  frame, with the time of `on_update`, in place of `Hud::update`; a fling is a formula of that time,
+  so it goes as far at any frame rate. Without `advance` the content stops with the finger.
+- **A press or a scroll**: a button in the area is pressed at once, as anywhere. When the finger has
+  moved more than 12 units (`Scroll::set_drag_distance`), its press is cancelled (`mouse_cancel`, no
+  click) and the area scrolls from there, without a jump. A widget that is dragged itself, as
+  `Scrollbar` is, calls `EventContext::keep_press` in its `mouse_down` and keeps the press.
+- **By mouse**: the wheel anywhere over the area, and the scrollbars, which hide when everything
+  fits. Dragging the content with the mouse is off; `DragScroll::Always` turns it on, `Never` turns
+  it off for fingers too. So that the hud can tell them apart, pass `on_pointer_kind` on to
+  `Hud::set_pointer_kind`.
+- **Areas in areas**: the innermost one that can still move that way takes the drag or the wheel.
+- **The position**: `area.scroll()` and `scroll_mut()`, of both widgets, give a `Scroll`:
+  `position`, `set_position`, `max_position`, `show` (a rectangle of the content, scrolled into view
+  just so far). `UiEvent::Scrolled` tells of a new position, unless the app set it.
+- **Cancelling**: pass `on_mouse_cancelled` on (`Hud::mouse_cancel`): a second finger then ends
+  scrolling without a fling.
+
+A `ScrollArea` lays out everything it holds. For long lists of items of one size there is
+`ScrollGrid`: the app says how many items there are and how large one is, and makes widgets only for
+those in view and a row above and below. As many stand in a row as have room
+(`ScrollGrid::rows` for one in a row), and they share the row's width.
+
+```rust
+let grid = hud.add(ScrollGrid::new(songs.len(), 220.0, 96.0).gap(10.0).vertical_bar(bar))?;
+
+// Every frame:
+hud.advance(time)?;
+for event in hud.take_events() {
+    if let UiEvent::Clicked { widget } = event {
+        if let Some(song) = hud.item_of(grid, widget) { /* a button on that song's card */ }
+    }
+}
+hud.fill(grid, |hud, item, used| {
+    // `used`: the widget of an item that left the view, to be set up for this one, if there is one.
+    let card = match used { Some(card) => card, None => new_card(hud)? };
+    set_up(hud, card, &songs[item])?;
+    Ok(card)
+})?;
+```
+
+- `Hud::fill` asks only for items that came into view. At rest it does nothing.
+- Take the events before `fill`, as above: afterwards a widget may show another item.
+- A widget used again isn't hovered or pressed from before.
+- When songs come and go, say where: `insert_items`, `remove_items`. What was at the top of the view
+  then stays there, as it does when the width changes. An item added above the top one is therefore
+  out of view, also when the list stood at its very beginning. `reset` begins again at the top, for
+  other contents; `refresh_item` asks for an item that changed.
+- `show_item` scrolls an item into view.
+
+Measured in demo 33 (`scrolling_benchmark`, release, Windows, 1600 × 900, without drawing): an update
+takes 0.2 µs at rest; while scrolling 25 µs with 100 cards and 23 µs with 1000 or 100,000 (median),
+and 82 to 88 µs at the 95th percentile, mostly when a row comes into view.
 
 ### Sound
 

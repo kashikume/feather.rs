@@ -144,8 +144,8 @@ pub trait FeatherApp {
         Ok(())
     }
 
-    /// Called when the press of the left button is cancelled: a touch turned into a pinch
-    /// (Android). End what the press started without acting on it (no click); the pointer is
+    /// Called when the press of the left button is cancelled: a touch turned into a pinch,
+    /// or the system took it over, as for a swipe from the screen's edge (Android). End what the press started without acting on it (no click); the pointer is
     /// gone (`on_mouse_left` follows) and no release comes.
     fn on_mouse_cancelled(&mut self) -> Result<()> {
         Ok(())

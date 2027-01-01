@@ -1035,7 +1035,8 @@ How it behaves here:
 
 On Android, the engine passes touches to the app as the mouse with its left button, as
 GuitarPrompter does, so an app written for the mouse (and featherui's buttons and scrollbars)
-works with a finger without changes. One finger is followed at a time: the first one down,
+works with a finger without changes. To scroll by dragging, featherui has to know that it is a
+finger: see the README's *Scrolling*. One finger is followed at a time: the first one down,
 until it lifts. A second finger down meanwhile turns the touch into a pinch, passed on as
 `on_zoom`, the same call the mouse wheel makes on Windows (see the README's *Zoom*).
 
@@ -1044,7 +1045,7 @@ until it lifts. A second finger down meanwhile turns the touch into a pinch, pas
 | down      | `on_mouse_moved(x, y)`, then `on_mouse_button(Left, true, x, y)` |
 | moves     | `on_mouse_moved(x, y)`                                         |
 | up        | `on_mouse_button(Left, false, x, y)`, then `on_mouse_left()`   |
-| cancelled (the system took the gesture over) | same as up          |
+| cancelled (the system took the gesture over) | `on_mouse_cancelled()`, then `on_mouse_left()` |
 | a second finger down | `on_mouse_cancelled()`, `on_mouse_left()`, then `on_zoom` with `ZoomPhase::Started`, factor 1, at the point midway between the two |
 | either of the two moves | `on_zoom` with `Changed`, factor: their distance now / before, at their midpoint |
 | one of the two lifts (or is cancelled) | `on_zoom` with `Ended`, factor 1; then nothing until all fingers are up |

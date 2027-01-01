@@ -101,8 +101,7 @@ Features feather.rs already covers are listed in
 - **A vertical stack layout**, so panels like the test app's `InfoPanel` can be built from
   labels instead of being a widget of their own.
 - **Widgets in scene files**: a `"ui"` section describing the layout, like cameras and nodes.
-- **Keyboard focus** and **touch** (drag to scroll, as GuitarPrompter's `LibraryView` does by
-  hand).
+- **Keyboard focus**.
 - **Removing a `Label`** leaves its one-mesh text's mesh in the scene (widgets are dropped
   without the scene); a widget teardown hook with the scene would fix it.
 
