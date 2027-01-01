@@ -49,9 +49,8 @@ const CAMERA_SPEED: f32 = 7.0;
 
 const SHADOW_RADIUS: f32 = 75.0;
 pub(super) const SHADOW_MAP_SIZE: u32 = 4096;
-/// The sky dome's radius, the cameras' far plane and the fog's density (as in the scene file)
+/// The cameras' far plane and the fog's density (as in the scene file)
 /// for one tile; a city of more tiles scales them.
-const SKY_RADIUS: f32 = 480.0;
 const FAR: f32 = 520.0;
 const FOG_DENSITY: f32 = 0.0055;
 
@@ -275,7 +274,6 @@ pub struct CityAssetsDemo {
     view: View,
     /// The car the `Chase` camera follows (an index into `traffic.cars`).
     chased: usize,
-    sky: usize,
     traffic: Traffic,
     car_nodes: Vec<usize>,
     people: Vec<Person>,
@@ -562,7 +560,6 @@ impl CityAssetsDemo {
             cameras,
             view: View::Street,
             chased: 0,
-            sky,
             traffic: Traffic {
                 lanes: Vec::new(),
                 cars: Vec::new(),
@@ -937,8 +934,6 @@ impl CityAssetsDemo {
 
         follow_active_camera(
             &mut self.scene,
-            self.sky,
-            SKY_RADIUS * scale,
             self.shadow_map_size,
         );
     }
@@ -1013,16 +1008,13 @@ impl CityAssetsDemo {
         (camera.get_eye_position(), camera.get_target_position())
     }
 
-    /// Puts the `Free` camera at `eye` looking at `target`; the sky and the shadows follow it
+    /// Puts the `Free` camera at `eye` looking at `target`; the shadows follow it
     /// when it is the active camera.
     pub(super) fn set_free_view(&mut self, eye: Point3, target: Point3) {
         self.set_view(View::Free, eye, target);
         if self.view == View::Free {
-            let scale = self.options.tiles as f32;
             follow_active_camera(
                 &mut self.scene,
-                self.sky,
-                SKY_RADIUS * scale,
                 self.shadow_map_size,
             );
         }
@@ -1089,21 +1081,16 @@ fn set_lods(scene: &mut Scene, lods: bool) {
     scene.set_lod_distance_scale(scale).unwrap();
 }
 
-/// Puts the sky dome (`sky_radius`) around the scene's active camera and the shadows (a map of
-/// `shadow_map_size`, or none) around what it sees, moving by whole texels.
+/// Puts the shadows (a map of `shadow_map_size`, or none) around what the scene's active camera
+/// sees, moving by whole texels.
 fn follow_active_camera(
     scene: &mut Scene,
-    sky: usize,
-    sky_radius: f32,
     shadow_map_size: Option<u32>,
 ) {
     let Some(camera) = scene.active_camera() else {
         return;
     };
     let (eye, target) = (camera.get_eye_position(), camera.get_target_position());
-    scene.get_node_mut(sky).unwrap().set_transform(
-        Mat4::from_translation(Vec3::new(eye.x, eye.y, eye.z)) * Mat4::from_scale(sky_radius),
-    );
     let Some(map_size) = shadow_map_size else {
         scene.set_shadow_light(None);
         return;

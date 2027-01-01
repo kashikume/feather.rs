@@ -117,6 +117,7 @@ An atlas is an image that textures are cut from, with optional metadata naming i
 | `name`     | string | yes      | Unique among atlases                        |
 | `bitmap`   | string | see below | PNG or JPEG asset                          |
 | `scene_texture` | object | see below | A texture another scene is drawn into, see [Scene textures](#scene-textures) |
+| `cube_map` | object | see below | Six images, for a sky and what reflects it, see [Cube maps](#cube-maps) |
 | `metadata` | string | no       | `.atlas` asset naming rectangles of the bitmap |
 | `color_space` | string | no    | `"srgb"` (default): colours; `"linear"`: data, e.g. a normal map |
 
@@ -140,7 +141,7 @@ The atlas creator (`tools/atlas-creator`) writes such a file next to the atlas i
 app builds its atlases this way from `.atlist` lists (see the README). Without `metadata` only
 the whole atlas can be used as a texture.
 
-An atlas has exactly one of `bitmap` and `scene_texture`.
+An atlas has exactly one of `bitmap`, `scene_texture` and `cube_map`.
 
 ### Scene textures
 
@@ -164,6 +165,23 @@ mipmaps are made again every frame. Texture coordinates outside 0–1 give the e
 atlases repeat). Until a scene is drawn into it, it samples as the fallback texture.
 
 A scene texture can also hold a mirror's reflection of its own scene, see [Mirrors](#mirrors).
+
+### Cube maps
+
+A cube map is an atlas of six images, the inside of a cube's faces, sampled with a direction by a
+shader's `samplerCube`:
+
+```json
+{ "name": "Sky", "cube_map": {
+  "right": "sky_right.jpg", "left": "sky_left.jpg",
+  "up": "sky_up.jpg", "down": "sky_down.jpg",
+  "front": "sky_front.jpg", "back": "sky_back.jpg" } }
+```
+
+All six are required, PNG or JPEG, square and of one size. Seen from the inside, `right` is +X,
+`front` +Y and `up` +Z when the shader samples with `direction.xzy`; see
+[Cube maps](../README.md#cube-maps) in the README for that and for sizes. `color_space` is as for
+a `bitmap`; there is no `metadata`, the whole cube map is used.
 
 ### Textures
 
@@ -388,7 +406,8 @@ The test app's build compiles GLSL files from `apps/testapp/shaders/` into `asse
 `texture_samplers` lists the shader's samplers that sample the node's material's textures, at
 most four: the first samples the texture in slot 0, the next slot 1, and so on. **Every sampler
 of the shader must be listed**, except the `shadow_map_sampler`; a shader with no other samplers
-leaves the field out. Each entry is either the sampler's name, or an object that also names the
+leaves the field out. A `samplerCube` takes a [cube map](#cube-maps), a `sampler2D` any other atlas.
+Each entry is either the sampler's name, or an object that also names the
 four `float` uniforms that get the edges of that slot's texture (see [Textures](#textures)):
 
 | Field     | Type   | Required | Description                               |
@@ -510,6 +529,7 @@ A texture sampler whose slot is empty draws magenta, and a warning is logged.
 | `visible`   | boolean          | no       | `false` hides the node and its descendants (default `true`) |
 | `transparent` | boolean        | no       | `true` blends the node over what is behind it, using its shader's output alpha; drawn after opaque nodes, back to front (default `false`, not inherited) |
 | `casts_shadow` | boolean       | no       | `true` makes the node's mesh cast a shadow when the scene has a `shadow_light` (default `false`, not inherited) |
+| `sky`       | boolean          | no       | `true` draws the node around the eye and infinitely far away, after the opaque nodes, see [Sky](../README.md#sky) (default `false`, not inherited). Its transform is relative to the eye; it is never culled, casts no shadow and can't be hit by rays |
 | `culled`    | boolean          | no       | `false` draws the node even when its mesh is outside the camera's (or the shadow light's) view; for shaders that move vertices beyond the mesh (default `true`, not inherited) |
 | `pickable`  | boolean          | no       | `false` keeps rays from hitting the node's mesh, see [Picking](../README.md#picking) (default `true`, not inherited). A node with a `mesh` and no `material` isn't drawn, but can be hit |
 | `clip`      | object           | no       | Draws the node and its descendants only inside a rectangle in the node's own X and Y: its corners `min` and `max`, each `[x, y]`, see [Clipping](../README.md#clipping), e.g. `{ "min": [0, -200], "max": [300, 0] }` |
@@ -608,8 +628,9 @@ The engine uses a right-handed coordinate system. The viking room's camera has Z
 Loading fails, and nothing of the scene is kept, when:
 - the JSON is invalid, or a field is unknown or has the wrong type;
 - two items in the same list have the same name;
-- an atlas has both or neither of `bitmap` and `scene_texture`, or a scene texture has a size
-  of 0, `metadata` or a `color_space`;
+- an atlas hasn't exactly one of `bitmap`, `scene_texture` and `cube_map`, a scene texture has a
+  size of 0, `metadata` or a `color_space`, or a cube map has `metadata`, lacks a face, or its
+  images aren't square and of one size;
 - a name refers to an object that doesn't exist (e.g. `"mesh": "Rom"`), or a material names a
   texture its atlas's metadata doesn't have, or has both `texture` and `textures`, or more
   than four textures;

@@ -5,7 +5,7 @@ use super::fasthash::FastMap;
 use super::material::MAX_MATERIAL_TEXTURES;
 use super::math::Mat4;
 use super::shader::ShaderUniformIds;
-use super::shaderlayout::{ShaderLayout, UniformMember, UniformType};
+use super::shaderlayout::{SamplerKind, ShaderLayout, UniformMember, UniformType};
 use super::texture::Texture;
 use super::uniform::UniformValue;
 use super::uniformname::{NameSet, UniformKey, UniformName};
@@ -49,6 +49,9 @@ pub enum UniformIssue {
     NoTexture(usize),
     /// The material's texture in this slot belongs to an atlas that isn't in the scene.
     UnknownAtlas { slot: usize, atlas: usize },
+    /// The sampler of this slot is of this kind, and the atlas of the material's texture there
+    /// isn't.
+    WrongAtlasKind { slot: usize, sampler: SamplerKind },
 }
 
 impl std::fmt::Display for UniformIssue {
@@ -74,6 +77,18 @@ impl std::fmt::Display for UniformIssue {
                 write!(
                     f,
                     "the material's texture in slot {slot} uses atlas {atlas}, which doesn't exist"
+                )
+            }
+            UniformIssue::WrongAtlasKind { slot, sampler } => {
+                let atlas = match sampler {
+                    SamplerKind::Flat => "a cube map",
+                    SamplerKind::Cube => "no cube map",
+                };
+                write!(
+                    f,
+                    "texture slot {slot} is sampled by a {}, but the material's texture there is \
+                     {atlas}",
+                    sampler.glsl_type()
                 )
             }
         }
@@ -480,13 +495,14 @@ pub enum SamplerSource {
 /// What each sampler of the shader samples, in `ShaderLayout::samplers` order: the sampler
 /// named `shadow_map` the shadow map, and texture sampler `i` (`ShaderUniformIds::
 /// texture_samplers`) the atlas of the material's texture in slot `i`. That is `None` (and an
-/// issue) when the slot is empty or its atlas doesn't exist (`atlas_exists`). A sampler that is
+/// issue) when the slot is empty, its atlas doesn't exist or is of another kind (`atlas_kind`: the
+/// sampler it is for). A sampler that is
 /// neither (which `Shader::new` doesn't allow) gets `None` too.
 pub fn sampler_sources(
     layout: &ShaderLayout,
     names: &ShaderUniformIds,
     textures: &[Option<Texture>; MAX_MATERIAL_TEXTURES],
-    atlas_exists: impl Fn(usize) -> bool,
+    atlas_kind: impl Fn(usize) -> Option<SamplerKind>,
     issues: &mut Vec<UniformIssue>,
 ) -> Vec<SamplerSource> {
     layout
@@ -503,15 +519,23 @@ pub fn sampler_sources(
             else {
                 return SamplerSource::Atlas(None);
             };
+            let kind = textures[slot].map(|t| atlas_kind(t.get_atlas()));
             let atlas = match textures[slot] {
                 None => {
                     issues.push(UniformIssue::NoTexture(slot));
                     None
                 }
-                Some(texture) if !atlas_exists(texture.get_atlas()) => {
+                Some(texture) if kind == Some(None) => {
                     issues.push(UniformIssue::UnknownAtlas {
                         slot,
                         atlas: texture.get_atlas(),
+                    });
+                    None
+                }
+                Some(_) if kind != Some(Some(s.kind)) => {
+                    issues.push(UniformIssue::WrongAtlasKind {
+                        slot,
+                        sampler: s.kind,
                     });
                     None
                 }
@@ -1021,12 +1045,40 @@ mod tests {
             &layout,
             &basic_ids(),
             &slots([texture]),
-            |a| a == 8,
+            |a| (a == 8).then_some(SamplerKind::Flat),
             &mut issues,
         );
 
         assert_eq!(issues, []);
         assert_eq!(sources, [SamplerSource::Atlas(Some(8))]);
+    }
+
+    #[test]
+    fn a_sampler_gets_only_an_atlas_of_its_kind() {
+        let layout = ShaderLayout::reflect(VERT, crate::shader::tests::CUBE_FRAG).unwrap();
+        let names = ShaderUniformNames::default()
+            .with_texture_sampler("skyMap", None)
+            .with_texture_sampler("colorMap", None)
+            .ids();
+        // Atlas 5 is a cube map, 6 isn't.
+        let kind = |a| Some(if a == 5 { SamplerKind::Cube } else { SamplerKind::Flat });
+        let sources = |sky, color, issues: &mut Vec<_>| {
+            let slots = slots([Texture::full(sky), Texture::full(color)]);
+            sampler_sources(&layout, &names, &slots, kind, issues)
+        };
+        let mut issues = Vec::new();
+        assert_eq!(
+            sources(5, 6, &mut issues),
+            [SamplerSource::Atlas(Some(5)), SamplerSource::Atlas(Some(6))]
+        );
+        assert_eq!(issues, []);
+        assert_eq!(sources(6, 5, &mut issues), [SamplerSource::Atlas(None); 2]);
+        assert_eq!(
+            issues,
+            [(0, SamplerKind::Cube), (1, SamplerKind::Flat)]
+                .map(|(slot, sampler)| UniformIssue::WrongAtlasKind { slot, sampler })
+        );
+        assert!(issues[0].to_string().contains("samplerCube"));
     }
 
     #[test]
@@ -1041,7 +1093,7 @@ mod tests {
             &layout,
             &names,
             &slots([Texture::full(5), Texture::full(6)]),
-            |_| true,
+            |_| Some(SamplerKind::Flat),
             &mut issues,
         );
         assert_eq!(issues, []);
@@ -1062,7 +1114,7 @@ mod tests {
             &layout,
             &swapped,
             &slots([Texture::full(5), Texture::full(6)]),
-            |_| true,
+            |_| Some(SamplerKind::Flat),
             &mut issues,
         );
         let i = layout
@@ -1078,7 +1130,7 @@ mod tests {
         let layout = ShaderLayout::reflect(VERT, FRAG).unwrap();
         let mut issues = Vec::new();
         assert_eq!(
-            sampler_sources(&layout, &basic_ids(), &EMPTY, |_| true, &mut issues),
+            sampler_sources(&layout, &basic_ids(), &EMPTY, |_| Some(SamplerKind::Flat), &mut issues),
             [SamplerSource::Atlas(None)]
         );
         assert_eq!(issues, [UniformIssue::NoTexture(0)]);
@@ -1089,7 +1141,7 @@ mod tests {
                 &layout,
                 &basic_ids(),
                 &slots([Texture::full(99)]),
-                |_| false,
+                |_| None,
                 &mut issues
             ),
             [SamplerSource::Atlas(None)]
@@ -1109,7 +1161,7 @@ mod tests {
             &layout,
             &names,
             &slots([Texture::full(1)]),
-            |_| true,
+            |_| Some(SamplerKind::Flat),
             &mut issues,
         );
         assert_eq!(issues, [UniformIssue::NoTexture(1)]);
@@ -1120,7 +1172,7 @@ mod tests {
         let layout = ShaderLayout::default();
         let mut issues = Vec::new();
         let names = ShaderUniformIds::default();
-        assert!(sampler_sources(&layout, &names, &EMPTY, |_| true, &mut issues).is_empty());
+        assert!(sampler_sources(&layout, &names, &EMPTY, |_| Some(SamplerKind::Flat), &mut issues).is_empty());
         assert_eq!(issues, []);
     }
 
@@ -1134,7 +1186,7 @@ mod tests {
         let mut issues = Vec::new();
         // The shader's only sampler is the shadow map: no texture needed.
         assert_eq!(
-            sampler_sources(&layout, &names, &EMPTY, |_| true, &mut issues),
+            sampler_sources(&layout, &names, &EMPTY, |_| Some(SamplerKind::Flat), &mut issues),
             [SamplerSource::ShadowMap]
         );
         assert_eq!(issues, []);

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use anyhow::{bail, Context, Result};
 
 use super::assetsprovider::AssetsProvider;
-use super::imagedecoder::decode_rgba;
+use super::imagedecoder::{decode_rgba, RgbaImage};
 use super::object::Object;
 use super::texture::Texture;
 
@@ -36,6 +36,34 @@ pub struct SceneTextureOptions {
     pub msaa: bool,
 }
 
+/// The image assets of a cube map's six faces (`Atlas::new_cube_map`), each as seen from the
+/// inside: what is in front, to the right, above and so on. At their edges the images of the
+/// sides meet upright; `up` has the front at its bottom edge and `down` at its top edge. That is
+/// how skybox pictures usually come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CubeFaces<'a> {
+    pub right: &'a str,
+    pub left: &'a str,
+    pub up: &'a str,
+    pub down: &'a str,
+    pub front: &'a str,
+    pub back: &'a str,
+}
+
+impl<'a> CubeFaces<'a> {
+    /// In the order of the image's layers: +X, -X, +Y, -Y, +Z, -Z of the shader's coordinates.
+    fn in_order(&self) -> [(&'static str, &'a str); 6] {
+        [
+            ("right", self.right),
+            ("left", self.left),
+            ("up", self.up),
+            ("down", self.down),
+            ("front", self.front),
+            ("back", self.back),
+        ]
+    }
+}
+
 /// An image that textures are cut from. Pixels are stored as 8-bit RGBA, row by row, in the
 /// atlas's `ColorSpace`, fixed when it is made.
 ///
@@ -50,6 +78,8 @@ pub struct Atlas {
     color_space: ColorSpace,
     /// Set for a scene texture (`scene_texture`): no pixels, drawn by a scene every frame.
     scene_texture: Option<SceneTextureOptions>,
+    /// Set for a cube map (`new_cube_map`): `pixels` are its six faces.
+    cube_map: bool,
     /// Named rectangles, from the metadata.
     regions: HashMap<String, AtlasRegion>,
 }
@@ -160,8 +190,89 @@ impl Atlas {
             pixels,
             color_space,
             scene_texture: None,
+            cube_map: false,
             regions: HashMap::new(),
         }
+    }
+
+    /// Loads a **cube map** from six image assets (PNG or JPEG), square and all of one size: a
+    /// picture of everything around a point, for a sky (`Node::set_sky`) or reflections. When
+    /// `name` is `None` or empty, the front's file name is used.
+    ///
+    /// Materials use it whole (`get_full_texture`), for a shader's `samplerCube`. It is sampled
+    /// by direction, of any length. Where the scene's up is +Z (as in the test app's), the front
+    /// is towards +Y and the right towards +X with:
+    ///
+    /// ```glsl
+    /// texture(sky, direction.xzy)
+    /// ```
+    ///
+    /// Where up is +Y, the front is towards -Z with `vec3(d.x, d.y, -d.z)`. (Cube maps are
+    /// left-handed: without either, the pictures are mirrored.)
+    pub fn new_cube_map(
+        assets: &dyn AssetsProvider,
+        faces: &CubeFaces,
+        name: Option<String>,
+        color_space: ColorSpace,
+    ) -> Result<Self> {
+        let name = match name {
+            Some(name) if !name.is_empty() => name,
+            _ => faces.front.rsplit('/').next().unwrap().to_string(),
+        };
+        let mut size = 0;
+        let mut pixels = Vec::new();
+        for (face, asset) in faces.in_order() {
+            let what = || format!("Cannot read cube map face `{face}`, image asset {asset}");
+            let image: RgbaImage = decode_rgba(&assets.get_asset(asset).with_context(what)?)
+                .with_context(what)?;
+            if image.width != image.height {
+                bail!(
+                    "cube map face `{face}` ({asset}) is {}x{}, not square",
+                    image.width,
+                    image.height
+                );
+            }
+            if pixels.is_empty() {
+                size = image.width;
+                pixels.reserve_exact(image.pixels.len() * 6);
+            } else if image.width != size {
+                bail!(
+                    "cube map face `{face}` ({asset}) is {} pixels wide, those before it {size}",
+                    image.width
+                );
+            }
+            pixels.extend_from_slice(&image.pixels);
+        }
+        Ok(Self::cube_map_from_rgba(Some(name), size, pixels, color_space))
+    }
+
+    /// Creates a cube map (`new_cube_map`) from 8-bit RGBA pixels: the faces right, left, up,
+    /// down, front and back one after the other, each `size * size * 4` bytes, row by row from
+    /// the top. Panics if `pixels` has the wrong length.
+    pub fn cube_map_from_rgba(
+        name: Option<String>,
+        size: u32,
+        pixels: Vec<u8>,
+        color_space: ColorSpace,
+    ) -> Self {
+        assert_eq!(pixels.len(), size as usize * size as usize * 4 * 6);
+        Self {
+            name,
+            handle: usize::MAX,
+            width: size,
+            height: size,
+            pixels,
+            color_space,
+            scene_texture: None,
+            cube_map: true,
+            regions: HashMap::new(),
+        }
+    }
+
+    /// Whether it is a cube map (`new_cube_map`), for a shader's `samplerCube`; other atlases are
+    /// for a `sampler2D`.
+    pub fn is_cube_map(&self) -> bool {
+        self.cube_map
     }
 
     /// Creates a **scene texture**: an atlas `width` x `height` pixels with no pixels of its
@@ -187,6 +298,7 @@ impl Atlas {
             pixels: Vec::new(),
             color_space: ColorSpace::Srgb,
             scene_texture: Some(options),
+            cube_map: false,
             regions: HashMap::new(),
         }
     }
@@ -199,6 +311,9 @@ impl Atlas {
     /// Replaces the named rectangles with those in `text` (see `parse_metadata`). Fails, keeping
     /// the old ones, if the text is invalid or a rectangle doesn't fit in the atlas.
     pub fn set_metadata(&mut self, text: &str) -> Result<()> {
+        if self.cube_map {
+            bail!("a cube map has no metadata: it is used whole");
+        }
         let regions = parse_metadata(text)?;
         for (name, r) in &regions {
             let fits = r.x as u64 + r.width as u64 <= self.width as u64
@@ -232,7 +347,8 @@ impl Atlas {
         self.color_space
     }
 
-    /// 8-bit RGBA pixels, row by row, `width * height * 4` bytes; empty for a scene texture.
+    /// 8-bit RGBA pixels, row by row, `width * height * 4` bytes; empty for a scene texture, and
+    /// six times as many for a cube map, face after face (`cube_map_from_rgba`).
     pub fn get_pixels(&self) -> &[u8] {
         &self.pixels
     }
@@ -340,6 +456,53 @@ mod tests {
     /// 4x2 atlas with no metadata.
     fn atlas_4x2() -> Atlas {
         Atlas::from_rgba(None, 4, 2, vec![0; 4 * 2 * 4], ColorSpace::Srgb)
+    }
+
+    #[test]
+    fn cube_map_faces_follow_each_other() {
+        use crate::assetsprovider::tests::MemoryAssetsProvider;
+        let png = |width: u32, height: u32, value: u8| {
+            let mut png = Vec::new();
+            let mut encoder = png::Encoder::new(&mut png, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let pixels = vec![value; (width * height * 4) as usize];
+            writer.write_image_data(&pixels).unwrap();
+            writer.finish().unwrap();
+            png
+        };
+        let mut assets = MemoryAssetsProvider::default();
+        for (i, name) in ["r", "l", "u", "d", "sky/f", "b"].iter().enumerate() {
+            assets.assets.insert(name.to_string(), png(2, 2, i as u8));
+        }
+        assets.assets.insert("big".to_string(), png(4, 4, 9));
+        assets.assets.insert("wide".to_string(), png(4, 2, 9));
+        let faces = CubeFaces {
+            right: "r",
+            left: "l",
+            up: "u",
+            down: "d",
+            front: "sky/f",
+            back: "b",
+        };
+        let load = |faces: &CubeFaces| Atlas::new_cube_map(&assets, faces, None, ColorSpace::Srgb);
+
+        let atlas = load(&faces).unwrap();
+        assert!(atlas.is_cube_map());
+        assert_eq!(atlas.get_name(), Some("f".to_string()));
+        assert_eq!((atlas.get_width(), atlas.get_height()), (2, 2));
+        let expected: Vec<u8> = (0..6).flat_map(|i| [i; 16]).collect();
+        assert_eq!(atlas.get_pixels(), expected);
+
+        for (faces, expected) in [
+            (CubeFaces { back: "big", ..faces }, "`back` (big) is 4 pixels wide"),
+            (CubeFaces { right: "wide", ..faces }, "`right` (wide) is 4x2, not square"),
+            (CubeFaces { up: "none", ..faces }, "`up`, image asset none"),
+        ] {
+            let error = format!("{:#}", load(&faces).err().unwrap());
+            assert!(error.contains(expected), "expected `{expected}` in: {error}");
+        }
     }
 
     #[test]

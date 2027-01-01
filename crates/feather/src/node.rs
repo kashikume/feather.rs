@@ -23,6 +23,7 @@ pub struct Node {
     culled: bool,
     pickable: bool,
     visible: bool,
+    sky: bool,
     clip: Option<Box<ClipRect>>,
     mesh: Option<usize>,
     material: Option<usize>,
@@ -92,6 +93,7 @@ impl Node {
             culled: true,
             pickable: true,
             visible: true,
+            sky: false,
             clip: None,
             mesh: None,
             material: None,
@@ -230,6 +232,17 @@ impl Node {
 
     pub fn is_pickable(&self) -> bool {
         self.pickable
+    }
+
+    /// Sets whether the node is a sky (see `sky`): its mesh is drawn infinitely far away, around
+    /// whoever looks at the scene, behind the opaque nodes. The node's global transform is then
+    /// relative to the eye. Applies to this node only, not to its children.
+    pub fn set_sky(&mut self, sky: bool) {
+        self.sky = sky;
+    }
+
+    pub fn is_sky(&self) -> bool {
+        self.sky
     }
 
     pub fn set_mesh(&mut self, mesh: usize) {

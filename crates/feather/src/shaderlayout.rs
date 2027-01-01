@@ -189,10 +189,30 @@ impl InstanceBlock {
     }
 }
 
-/// A combined image sampler (`layout(set = S, binding = B) uniform sampler2D name;`).
+/// What a sampler samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SamplerKind {
+    /// A `sampler2D`: an image or a scene texture.
+    Flat,
+    /// A `samplerCube`: a cube map (`Atlas::new_cube_map`).
+    Cube,
+}
+
+impl SamplerKind {
+    pub fn glsl_type(self) -> &'static str {
+        match self {
+            SamplerKind::Flat => "sampler2D",
+            SamplerKind::Cube => "samplerCube",
+        }
+    }
+}
+
+/// A combined image sampler (`layout(set = S, binding = B) uniform sampler2D name;`, or a
+/// `samplerCube`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SamplerBinding {
     pub name: UniformName,
+    pub kind: SamplerKind,
     pub set: u32,
     pub binding: u32,
     pub stages: ShaderStages,
@@ -216,7 +236,7 @@ pub enum UniformLocation<'a> {
 /// Uniform names are the GLSL names of block members and samplers; the block names
 /// themselves don't matter. Names must be unique across the whole shader. Supported:
 /// uniform blocks with members of the types in `UniformType`, one push constant block,
-/// `sampler2D` samplers and one instance block (`InstanceBlock`). Anything else (arrays,
+/// `sampler2D` and `samplerCube` samplers and one instance block (`InstanceBlock`). Anything else (arrays,
 /// nested structs, other storage buffers, row-major matrices, ...) makes reflection fail.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShaderLayout {
@@ -371,20 +391,26 @@ impl LayoutBuilder {
                             merge_block(&mut self.blocks, block).with_context(|| what())?;
                         }
                         DescriptorType::CombinedImageSampler() => {
-                            let is_2d = matches!(
-                                ty,
-                                Type::CombinedImageSampler(t)
-                                    if t.sampled_image_ty.dim == Dim::Dim2D
-                                        && !t.sampled_image_ty.is_array
-                            );
-                            if !is_2d {
-                                bail!("{}: only sampler2D is supported", what());
-                            }
+                            let dim = match ty {
+                                Type::CombinedImageSampler(t) if !t.sampled_image_ty.is_array => {
+                                    Some(t.sampled_image_ty.dim)
+                                }
+                                _ => None,
+                            };
+                            let kind = match dim {
+                                Some(Dim::Dim2D) => SamplerKind::Flat,
+                                Some(Dim::DimCube) => SamplerKind::Cube,
+                                _ => bail!(
+                                    "{}: only sampler2D and samplerCube are supported",
+                                    what()
+                                ),
+                            };
                             let name = name.clone().ok_or_else(|| {
                                 anyhow!("{}: sampler has no name (debug info stripped?)", what())
                             })?;
                             let sampler = SamplerBinding {
                                 name: name.into(),
+                                kind,
                                 set,
                                 binding,
                                 stages: stage,
@@ -582,6 +608,14 @@ fn merge_sampler(
                     key.1
                 );
             }
+            if existing.kind != sampler.kind {
+                bail!(
+                    "sampler `{}` is a {} in one stage and a {} in the other",
+                    sampler.name,
+                    existing.kind.glsl_type(),
+                    sampler.kind.glsl_type()
+                );
+            }
             existing.stages = existing.stages.union(sampler.stages);
         }
     }
@@ -648,6 +682,7 @@ mod tests {
             layout.samplers,
             [SamplerBinding {
                 name: "texSampler".into(),
+                kind: SamplerKind::Flat,
                 set: 0,
                 binding: 1,
                 stages: ShaderStages::FRAGMENT,
@@ -780,6 +815,7 @@ mod tests {
             layout.samplers,
             [SamplerBinding {
                 name: "albedo".into(),
+                kind: SamplerKind::Flat,
                 set: 1,
                 binding: 1,
                 stages: ShaderStages::FRAGMENT,
@@ -829,6 +865,16 @@ mod tests {
     fn writable_instance_blocks_are_refused() {
         let err = ShaderLayout::reflect(WRITABLE_INSTANCES_VERT, FRAG).unwrap_err();
         assert!(format!("{err:#}").contains("readonly"), "{err:#}");
+    }
+
+    #[test]
+    fn samplers_know_their_kind() {
+        let layout = ShaderLayout::reflect(VERT, crate::shader::tests::CUBE_FRAG).unwrap();
+        let kinds: Vec<_> = layout.samplers.iter().map(|s| (s.name.as_str(), s.kind)).collect();
+        assert_eq!(
+            kinds,
+            [("skyMap", SamplerKind::Cube), ("colorMap", SamplerKind::Flat)]
+        );
     }
 
     #[test]

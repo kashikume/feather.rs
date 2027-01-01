@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 
 use super::material::MAX_MATERIAL_TEXTURES;
 use super::object::Object;
-use super::shaderlayout::{ShaderLayout, UniformLocation, UniformType};
+use super::shaderlayout::{SamplerBinding, SamplerKind, ShaderLayout, UniformLocation, UniformType};
 use super::uniformname::UniformName;
 
 /// SPIR-V magic number (first word of every SPIR-V module).
@@ -110,6 +110,10 @@ impl ShaderUniformNames {
         if let Some(map) = &self.shadow_map {
             if !has_sampler(map) {
                 bail!("the shader has no sampler `{map}` for the shadow map");
+            }
+            let cube = |s: &SamplerBinding| s.name == map.as_str() && s.kind == SamplerKind::Cube;
+            if layout.samplers.iter().any(cube) {
+                bail!("the shadow map's sampler `{map}` must be a sampler2D");
             }
         }
         if self.texture_samplers.len() > MAX_MATERIAL_TEXTURES {
@@ -368,6 +372,9 @@ pub(crate) mod tests {
         include_bytes!(concat!(env!("OUT_DIR"), "/shaders/text.frag.spv"));
     pub(crate) const TWO_TEXTURES_FRAG: &[u8] =
         include_bytes!(concat!(env!("OUT_DIR"), "/shaders/two_textures.frag.spv"));
+    /// With a `samplerCube` `skyMap` and a `sampler2D` `colorMap`.
+    pub(crate) const CUBE_FRAG: &[u8] =
+        include_bytes!(concat!(env!("OUT_DIR"), "/shaders/cube.frag.spv"));
     const TYPES_VERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/types.vert.spv"));
     const TYPES_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/types.frag.spv"));
     /// An instanced shader: uniform blocks at bindings 0 and 2, the instance block (`model`,
@@ -385,6 +392,17 @@ pub(crate) mod tests {
     /// Names for `TYPES_VERT` + `TYPES_FRAG`: its one sampler `albedo` samples slot 0.
     fn types_names() -> ShaderUniformNames {
         ShaderUniformNames::default().with_texture_sampler("albedo", None)
+    }
+
+    #[test]
+    fn the_shadow_map_is_no_cube_map() {
+        let names = ShaderUniformNames::default().with_texture_sampler("colorMap", None);
+        let names = ShaderUniformNames {
+            shadow_map: Some("skyMap".to_string()),
+            ..names
+        };
+        let error = Shader::new(None, VERT, CUBE_FRAG, names).err().unwrap();
+        assert!(format!("{error:#}").contains("must be a sampler2D"), "{error:#}");
     }
 
     fn two_textures_names() -> ShaderUniformNames {

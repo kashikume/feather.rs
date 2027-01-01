@@ -68,6 +68,7 @@ pub mod shaderlayout;
 pub mod shadow;
 pub mod shadowpass;
 pub mod skeleton;
+pub mod sky;
 pub mod storageprovider;
 pub mod surface;
 pub mod swapchain;

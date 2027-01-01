@@ -102,13 +102,12 @@ struct Person {
 ///
 /// The scene file has two cameras: `Street`, which the demo moves along its route, and
 /// `Intersection`, fixed above a crossroads. A scene animation (`camera_cuts`) cuts between
-/// them, making each in turn the scene's active camera; the sky and the shadows follow the
+/// them, making each in turn the scene's active camera; the shadows follow the
 /// active camera.
 pub struct CityDemo {
     scene: Scene,
     /// The camera moving through the streets (`Street` in the scene file).
     street_camera: usize,
-    sky: usize,
     traffic: Traffic,
     /// Each car's node and model.
     car_nodes: Vec<(usize, cars::CarModel)>,
@@ -143,7 +142,7 @@ impl CityDemo {
         let intersection_camera = find("camera `Intersection`", scene.find_camera("Intersection"))?;
         scene.add_animation(
             Some("Camera cuts".into()),
-            camera_cuts(street_camera, intersection_camera, sky),
+            camera_cuts(street_camera, intersection_camera),
         );
 
         // Textures and their materials: (texture, shininess, specular strength, reflectivity).
@@ -178,7 +177,8 @@ impl CityDemo {
             materials.insert(name, material);
         }
 
-        // The sky: a dome around the camera, with the sun's colours.
+        // The sky: a dome, which the engine draws around the camera (`"sky"` in the scene file),
+        // with the sun's colours.
         let dome = scene.add_mesh(geometry::sky_dome(32, 16).into_mesh("Sky dome"));
         scene.node_set_mesh(sky, dome)?;
         scene
@@ -195,7 +195,6 @@ impl CityDemo {
         let mut demo = Self {
             scene,
             street_camera,
-            sky,
             traffic: Traffic {
                 lanes: Vec::new(),
                 cars: Vec::new(),
@@ -685,7 +684,7 @@ impl CityDemo {
         }
     }
 
-    /// Puts cars, people, lamps, the camera, the sky and the shadow light where they are.
+    /// Puts cars, people, lamps, the camera and the shadow light where they are.
     fn place(&mut self, time: f32) {
         for (car, &(node, model)) in self.traffic.cars.iter().zip(&self.car_nodes) {
             let lane = &self.traffic.lanes[car.lane];
@@ -749,34 +748,29 @@ impl CityDemo {
             .get_camera_mut(self.street_camera)
             .unwrap()
             .set_view(eye, target, Vec3::new(0.0, 0.0, 1.0));
-        follow_active_camera(&mut self.scene, self.sky);
+        follow_active_camera(&mut self.scene);
     }
 }
 
 /// An animation cutting from `street` to `intersection` and back, for `STREET_SHOT` and
-/// `INTERSECTION_SHOT` seconds; the sky and the shadows follow.
-fn camera_cuts(street: usize, intersection: usize, sky: usize) -> PerpetualAnimation<Scene> {
+/// `INTERSECTION_SHOT` seconds; the shadows follow.
+fn camera_cuts(street: usize, intersection: usize) -> PerpetualAnimation<Scene> {
     PerpetualAnimation::new(move |scene: &mut Scene, _, elapsed| {
         let in_street = elapsed % (STREET_SHOT + INTERSECTION_SHOT) < STREET_SHOT;
         let camera = if in_street { street } else { intersection };
         if scene.active_camera_handle() != Some(camera) && scene.set_active_camera(camera).is_ok() {
-            follow_active_camera(scene, sky);
+            follow_active_camera(scene);
         }
         ControlFlow::Continue(())
     })
 }
 
-/// Puts the sky dome around the scene's active camera and the shadows around what it sees,
-/// moving by whole texels.
-fn follow_active_camera(scene: &mut Scene, sky: usize) {
+/// Puts the shadows around what the scene's active camera sees, moving by whole texels.
+fn follow_active_camera(scene: &mut Scene) {
     let Some(camera) = scene.active_camera() else {
         return;
     };
     let (eye, target) = (camera.get_eye_position(), camera.get_target_position());
-    scene.get_node_mut(sky).unwrap().set_transform(
-        Mat4::from_translation(Vec3::new(eye.x, eye.y, eye.z)) * Mat4::from_scale(480.0),
-    );
-
     let forward = target - eye;
     let centre = eye + Vec3::new(forward.x, forward.y, 0.0).normalize() * (SHADOW_RADIUS * 0.45);
     let centre = Point3::new(centre.x, centre.y, 6.0);

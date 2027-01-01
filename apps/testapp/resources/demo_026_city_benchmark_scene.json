@@ -1229,6 +1229,7 @@
         "name": "Sky",
         "mesh": "sky_dome_mesh",
         "material": "Sky",
+        "sky": true,
         "uniforms": {
           "sunColor": {
             "vec3": [

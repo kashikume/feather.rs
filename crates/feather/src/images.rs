@@ -10,6 +10,25 @@ use super::other::{
 // Shared (Images)
 //================================================
 
+/// How many layers an image has, and how shaders see them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageLayers {
+    /// One: a `sampler2D`.
+    One,
+    /// The six faces of a cube map, in Vulkan's order (+X, -X, +Y, -Y, +Z, -Z): a `samplerCube`.
+    Cube,
+}
+
+impl ImageLayers {
+    pub fn count(self) -> u32 {
+        match self {
+            ImageLayers::One => 1,
+            ImageLayers::Cube => 6,
+        }
+    }
+}
+
+/// An image with one layer (see `create_layered_image`).
 pub unsafe fn create_image(
     instance: &Instance,
     device: &Device,
@@ -23,9 +42,43 @@ pub unsafe fn create_image(
     usage: vk::ImageUsageFlags,
     properties: vk::MemoryPropertyFlags,
 ) -> Result<(vk::Image, vk::DeviceMemory)> {
+    create_layered_image(
+        instance,
+        device,
+        physical_device,
+        width,
+        height,
+        ImageLayers::One,
+        mip_levels,
+        samples,
+        format,
+        tiling,
+        usage,
+        properties,
+    )
+}
+
+pub unsafe fn create_layered_image(
+    instance: &Instance,
+    device: &Device,
+    physical_device: vk::PhysicalDevice,
+    width: u32,
+    height: u32,
+    layers: ImageLayers,
+    mip_levels: u32,
+    samples: vk::SampleCountFlags,
+    format: vk::Format,
+    tiling: vk::ImageTiling,
+    usage: vk::ImageUsageFlags,
+    properties: vk::MemoryPropertyFlags,
+) -> Result<(vk::Image, vk::DeviceMemory)> {
     // Image
 
     let info = vk::ImageCreateInfo::builder()
+        .flags(match layers {
+            ImageLayers::One => vk::ImageCreateFlags::empty(),
+            ImageLayers::Cube => vk::ImageCreateFlags::CUBE_COMPATIBLE,
+        })
         .image_type(vk::ImageType::_2D)
         .extent(vk::Extent3D {
             width,
@@ -33,7 +86,7 @@ pub unsafe fn create_image(
             depth: 1,
         })
         .mip_levels(mip_levels)
-        .array_layers(1)
+        .array_layers(layers.count())
         .format(format)
         .tiling(tiling)
         .initial_layout(vk::ImageLayout::UNDEFINED)
@@ -92,9 +145,21 @@ pub unsafe fn create_image(
     Ok((image, image_memory))
 }
 
+/// A view of an image with one layer (see `create_layered_image_view`).
 pub unsafe fn create_image_view(
     device: &Device,
     image: vk::Image,
+    format: vk::Format,
+    aspects: vk::ImageAspectFlags,
+    mip_levels: u32,
+) -> Result<vk::ImageView> {
+    create_layered_image_view(device, image, ImageLayers::One, format, aspects, mip_levels)
+}
+
+pub unsafe fn create_layered_image_view(
+    device: &Device,
+    image: vk::Image,
+    layers: ImageLayers,
     format: vk::Format,
     aspects: vk::ImageAspectFlags,
     mip_levels: u32,
@@ -104,11 +169,14 @@ pub unsafe fn create_image_view(
         .base_mip_level(0)
         .level_count(mip_levels)
         .base_array_layer(0)
-        .layer_count(1);
+        .layer_count(layers.count());
 
     let info = vk::ImageViewCreateInfo::builder()
         .image(image)
-        .view_type(vk::ImageViewType::_2D)
+        .view_type(match layers {
+            ImageLayers::One => vk::ImageViewType::_2D,
+            ImageLayers::Cube => vk::ImageViewType::CUBE,
+        })
         .format(format)
         .subresource_range(subresource_range);
 
@@ -120,6 +188,7 @@ pub unsafe fn transition_image_layout(
     command_pool: vk::CommandPool,
     queue: vk::Queue,
     image: vk::Image,
+    layers: ImageLayers,
     _format: vk::Format,
     old_layout: vk::ImageLayout,
     new_layout: vk::ImageLayout,
@@ -149,7 +218,7 @@ pub unsafe fn transition_image_layout(
         .base_mip_level(0)
         .level_count(mip_levels)
         .base_array_layer(0)
-        .layer_count(1);
+        .layer_count(layers.count());
 
     let barrier = vk::ImageMemoryBarrier::builder()
         .old_layout(old_layout)
@@ -176,12 +245,14 @@ pub unsafe fn transition_image_layout(
     Ok(())
 }
 
+/// Copies `buffer`, which holds the layers one after the other, to mip level 0.
 pub unsafe fn copy_buffer_to_image(
     device: &Device,
     command_pool: vk::CommandPool,
     queue: vk::Queue,
     buffer: vk::Buffer,
     image: vk::Image,
+    layers: ImageLayers,
     width: u32,
     height: u32,
 ) -> Result<()> {
@@ -191,7 +262,7 @@ pub unsafe fn copy_buffer_to_image(
         .aspect_mask(vk::ImageAspectFlags::COLOR)
         .mip_level(0)
         .base_array_layer(0)
-        .layer_count(1);
+        .layer_count(layers.count());
 
     let region = vk::BufferImageCopy::builder()
         .buffer_offset(0)

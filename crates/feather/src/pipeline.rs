@@ -161,13 +161,15 @@ pub enum TargetKind {
 }
 
 /// Identifies a pipeline: a shader drawn either opaque or transparent (`Node::is_transparent`),
-/// into the window or a scene texture.
+/// as a sky or not, into the window or a scene texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PipelineKey {
     /// Handle of the shader in `Scene::shaders`.
     pub shader: usize,
     /// Alpha blending on and depth writes off.
     pub transparent: bool,
+    /// Draws skies (`Node::is_sky`): no depth writes, both sides of the triangles.
+    pub sky: bool,
     pub target: TargetKind,
 }
 
@@ -277,14 +279,14 @@ pub struct ShaderPipeline {
 }
 
 impl ShaderPipeline {
-    /// Creates the pipeline of `shader`. A `transparent` pipeline blends the shader's output
+    /// Creates the pipeline of `shader` for `key`. A `transparent` pipeline blends the shader's output
     /// over the framebuffer by its alpha (`src * a + dst * (1 - a)`) and tests depth without
     /// writing it, so transparent surfaces don't hide each other.
     pub unsafe fn create(
         device: &Device,
         target: &PipelineTarget,
         shader: &Shader,
-        transparent: bool,
+        key: PipelineKey,
     ) -> Result<Self> {
         let shader_layout = shader.get_layout();
         let mut pipeline = Self {
@@ -301,7 +303,7 @@ impl ShaderPipeline {
             descriptor_sets: HashMap::new(),
         };
         // On error, destroy whatever was created so far.
-        match pipeline.create_objects(device, target, shader, transparent) {
+        match pipeline.create_objects(device, target, shader, key) {
             Ok(()) => Ok(pipeline),
             Err(e) => {
                 pipeline.destroy(device);
@@ -315,7 +317,7 @@ impl ShaderPipeline {
         device: &Device,
         target: &PipelineTarget,
         shader: &Shader,
-        transparent: bool,
+        key: PipelineKey,
     ) -> Result<()> {
         let shader_layout = shader.get_layout();
         anyhow::ensure!(
@@ -397,7 +399,7 @@ impl ShaderPipeline {
             .push_constant_ranges(&push_constant_ranges);
         self.layout = device.create_pipeline_layout(&layout_info, None)?;
 
-        self.pipeline = create_graphics_pipeline(device, target, shader, self.layout, transparent)?;
+        self.pipeline = create_graphics_pipeline(device, target, shader, self.layout, key)?;
         Ok(())
     }
 
@@ -617,8 +619,10 @@ unsafe fn create_graphics_pipeline(
     target: &PipelineTarget,
     shader: &Shader,
     layout: vk::PipelineLayout,
-    transparent: bool,
+    key: PipelineKey,
 ) -> Result<vk::Pipeline> {
+    let PipelineKey { transparent, sky, .. } = key;
+
     // Stages
 
     let vert_shader_module = create_shader_module(device, shader.get_vertex())?;
@@ -672,7 +676,12 @@ unsafe fn create_graphics_pipeline(
         .rasterizer_discard_enable(false)
         .polygon_mode(vk::PolygonMode::FILL)
         .line_width(1.0)
-        .cull_mode(vk::CullModeFlags::BACK)
+        // A sky is seen from inside its mesh, whichever way that faces.
+        .cull_mode(if sky {
+            vk::CullModeFlags::NONE
+        } else {
+            vk::CullModeFlags::BACK
+        })
         .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
         .depth_bias_enable(false);
 
@@ -687,8 +696,13 @@ unsafe fn create_graphics_pipeline(
 
     let depth_stencil_state = vk::PipelineDepthStencilStateCreateInfo::builder()
         .depth_test_enable(true)
-        .depth_write_enable(!transparent)
-        .depth_compare_op(vk::CompareOp::LESS)
+        // Skies are all at the same depth (see `sky`), each drawn over the ones before.
+        .depth_write_enable(!transparent && !sky)
+        .depth_compare_op(if sky {
+            vk::CompareOp::LESS_OR_EQUAL
+        } else {
+            vk::CompareOp::LESS
+        })
         .depth_bounds_test_enable(false)
         .stencil_test_enable(false);
 

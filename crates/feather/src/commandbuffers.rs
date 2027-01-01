@@ -348,6 +348,7 @@ mod tests {
             pipeline_key: PipelineKey {
                 shader: 2,
                 transparent: false,
+                sky: false,
                 target: TargetKind::Window,
             },
             clear_depth: false,
@@ -428,6 +429,10 @@ mod tests {
             GpuDraw { push_constants: vec![1, 2, 3, 4], ..draw() },
             GpuDraw { dynamic_offsets: vec![0, 0, 512], ..draw() },
             clipped(10),
+            GpuDraw {
+                pipeline_key: PipelineKey { sky: true, ..draw().pipeline_key },
+                ..draw()
+            },
         ];
         for other in &others {
             assert!(!first.takes_instance_of(other, 1));

@@ -36,6 +36,7 @@ pub mod demo_034_stacks;
 pub mod demo_035_buttons;
 pub mod demo_036_display;
 pub mod demo_037_text_input;
+pub mod demo_038_skybox;
 pub mod random;
 pub mod walking;
 pub mod testapp;

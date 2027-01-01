@@ -57,7 +57,9 @@
 //!   rectangles of the bitmap, see `atlas::parse_metadata`) and an optional `color_space`:
 //!   `"srgb"` (default, colours) or `"linear"` (data such as normal maps, see `atlas::ColorSpace`). Instead of a
 //!   `bitmap`, an atlas can be a `scene_texture` with a `width`, a `height` and an optional
-//!   `msaa` (default `true`): a texture another scene is drawn into (`Atlas::scene_texture`).
+//!   `msaa` (default `true`): a texture another scene is drawn into (`Atlas::scene_texture`); or a
+//!   `cube_map` with six images, `right`, `left`, `up`, `down`, `front` and `back`
+//!   (`Atlas::new_cube_map`).
 //! - A shader's `texture_samplers` lists the samplers that sample the material's texture
 //!   slots, in slot order (at most `MAX_MATERIAL_TEXTURES`); each is a sampler name, or an
 //!   object with the `sampler` and the four `umin`, `umax`, `vmin`, `vmax` uniforms that get
@@ -86,8 +88,8 @@
 //!   `scale` (a number or `[x, y, z]`). Nodes may also set `"visible": false`,
 //!   `"transparent": true` (see `Node::set_transparent`), `"casts_shadow": true`,
 //!   `"culled": false` (see `Node::set_culled`), `"pickable": false` (see
-//!   `Node::set_pickable`) and a `clip`, a rectangle with its `min` and `max` corners `[x, y]`
-//!   (see `Node::set_clip`).
+//!   `Node::set_pickable`), `"sky": true` (see `Node::set_sky`) and a `clip`, a rectangle with
+//!   its `min` and `max` corners `[x, y]` (see `Node::set_clip`).
 //! - `shadow_light` (optional) is a directional light casting the scene's shadows
 //!   (`ShadowLight::directional`): its `direction`, the `center` (default the origin) and
 //!   `radius` of the area it covers, and an optional `map_size` in pixels (default 2048).
@@ -108,7 +110,7 @@ use cgmath::{Deg, Matrix2, Matrix3, Matrix4};
 use serde::Deserialize;
 
 use super::assetsprovider::AssetsProvider;
-use super::atlas::{Atlas, ColorSpace, SceneTextureOptions};
+use super::atlas::{Atlas, CubeFaces, ColorSpace, SceneTextureOptions};
 use super::camera::{Camera, ScreenOrigin, ScreenUnits};
 use super::clip::ClipRect;
 use super::material::MAX_MATERIAL_TEXTURES;
@@ -212,15 +214,29 @@ struct ShadowLightEntry {
 #[serde(deny_unknown_fields)]
 struct AtlasEntry {
     name: String,
-    /// PNG or JPEG asset. Exactly one of `bitmap` and `scene_texture` must be given.
+    /// PNG or JPEG asset. Exactly one of `bitmap`, `scene_texture` and `cube_map` must be given.
     bitmap: Option<String>,
     /// A texture a scene is drawn into (`Atlas::scene_texture`).
     scene_texture: Option<SceneTextureEntry>,
+    /// Six images of everything around a point (`Atlas::new_cube_map`).
+    cube_map: Option<CubeMapEntry>,
     /// `.atlas` asset naming rectangles of the bitmap.
     metadata: Option<String>,
     /// sRGB colours (default) or linear data.
     #[serde(default)]
     color_space: ColorSpaceEntry,
+}
+
+/// PNG or JPEG assets, square and of one size (`CubeFaces`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CubeMapEntry {
+    right: String,
+    left: String,
+    up: String,
+    down: String,
+    front: String,
+    back: String,
 }
 
 #[derive(Deserialize)]
@@ -415,6 +431,9 @@ struct NodeEntry {
     culled: bool,
     #[serde(default = "default_pickable")]
     pickable: bool,
+    /// Drawn infinitely far away, around the eye (`Node::set_sky`).
+    #[serde(default)]
+    sky: bool,
     clip: Option<ClipEntry>,
     #[serde(default)]
     uniforms: BTreeMap<String, UniformEntry>,
@@ -508,15 +527,15 @@ impl Scene {
 
         let mut atlases = HashMap::new();
         for entry in &file.atlases {
-            let handle = (|| match (&entry.bitmap, &entry.scene_texture) {
-                (Some(bitmap), None) => scene.create_atlas_from_image(
+            let handle = (|| match (&entry.bitmap, &entry.scene_texture, &entry.cube_map) {
+                (Some(bitmap), None, None) => scene.create_atlas_from_image(
                     assets,
                     bitmap,
                     entry.metadata.as_deref(),
                     Some(entry.name.clone()),
                     entry.color_space.into(),
                 ),
-                (None, Some(texture)) => {
+                (None, Some(texture), None) => {
                     if entry.metadata.is_some() || entry.color_space != ColorSpaceEntry::Srgb {
                         bail!("a scene texture has no `metadata` and is always sRGB");
                     }
@@ -532,7 +551,26 @@ impl Scene {
                         },
                     )))
                 }
-                _ => bail!("give exactly one of `bitmap` and `scene_texture`"),
+                (None, None, Some(cube)) => {
+                    if entry.metadata.is_some() {
+                        bail!("a cube map has no `metadata`");
+                    }
+                    let faces = CubeFaces {
+                        right: &cube.right,
+                        left: &cube.left,
+                        up: &cube.up,
+                        down: &cube.down,
+                        front: &cube.front,
+                        back: &cube.back,
+                    };
+                    Ok(scene.add_atlas(Atlas::new_cube_map(
+                        assets,
+                        &faces,
+                        Some(entry.name.clone()),
+                        entry.color_space.into(),
+                    )?))
+                }
+                _ => bail!("give exactly one of `bitmap`, `scene_texture` and `cube_map`"),
             })()
             .with_context(|| format!("atlas `{}`", entry.name))?;
             atlases.insert(entry.name.as_str(), handle);
@@ -863,6 +901,7 @@ fn setup_node(scene: &mut Scene, handle: usize, entry: &NodeEntry, names: &Names
         node.set_casts_shadow(entry.casts_shadow);
         node.set_culled(entry.culled);
         node.set_pickable(entry.pickable);
+        node.set_sky(entry.sky);
         node.set_clip(
             entry
                 .clip
@@ -1294,6 +1333,48 @@ mod tests {
     }
 
     #[test]
+    fn loads_a_skybox() {
+        let mut assets = assets();
+        let face = Atlas::from_rgba(None, 2, 2, vec![7; 16], ColorSpace::Srgb);
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 2, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(face.get_pixels()).unwrap();
+        writer.finish().unwrap();
+        assets.assets.insert("face.png".to_string(), png);
+        let json = |right: &str, extra: &str| {
+            format!(
+                r#"{{ "atlases": [{{ "name": "Sky", {extra} "cube_map": {{
+                        "right": "{right}", "left": "face.png", "up": "face.png",
+                        "down": "face.png", "front": "face.png", "back": "face.png" }} }}],
+                     "meshes": [{{ "name": "Cube", "cuboid": {{}} }}],
+                     "root": {{ "children": [
+                        {{ "name": "Sky", "mesh": "Cube", "sky": true }}, {{ "name": "Other" }}
+                     ] }} }}"#
+            )
+        };
+        let scene = Scene::from_json(&assets, &json("face.png", "")).unwrap();
+        let sky = scene.atlases.get_by_name("Sky").unwrap();
+        assert!(sky.is_cube_map());
+        assert_eq!(sky.get_width(), 2);
+        let node = |name| scene.get_node(scene.find_node(name).unwrap()).unwrap();
+        assert!(node("Sky").is_sky());
+        assert!(!node("Other").is_sky());
+
+        for (json, expected) in [
+            (json("atlas.png", ""), "atlas `Sky`: cube map face `right` (atlas.png) is 4x2"),
+            (json("none.png", ""), "face `right`, image asset none.png"),
+            (json("face.png", r#""metadata": "atlas.atlas","#), "a cube map has no `metadata`"),
+            (json("face.png", r#""bitmap": "atlas.png","#), "give exactly one"),
+        ] {
+            let error = format!("{:#}", Scene::from_json(&assets, &json).err().unwrap());
+            assert!(error.contains(expected), "expected `{expected}` in: {error}");
+        }
+    }
+
+    #[test]
     fn loads_scene_textures() {
         let json = r#"{
             "atlases": [
@@ -1318,7 +1399,7 @@ mod tests {
         for (json, expected) in [
             (
                 r#"{ "atlases": [{ "name": "A" }], "root": {} }"#,
-                "atlas `A`: give exactly one of `bitmap` and `scene_texture`",
+                "atlas `A`: give exactly one of `bitmap`, `scene_texture` and `cube_map`",
             ),
             (
                 r#"{ "atlases": [{ "name": "A", "bitmap": "atlas.png",

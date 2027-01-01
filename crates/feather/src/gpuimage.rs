@@ -8,7 +8,8 @@ use vulkanalia::prelude::v1_0::*;
 use super::atlas::ColorSpace;
 use super::buffers::create_buffer;
 use super::images::{
-    copy_buffer_to_image, create_image, create_image_view, transition_image_layout,
+    copy_buffer_to_image, create_layered_image, create_layered_image_view,
+    transition_image_layout, ImageLayers,
 };
 use super::other::{begin_single_time_commands, end_single_time_commands};
 use super::physicaldevice::DeviceFeatures;
@@ -41,21 +42,30 @@ pub struct GpuImage {
 }
 
 impl GpuImage {
-    /// Uploads `pixels` (8-bit RGBA, row by row, `width * height * 4` bytes) in `color_space`
-    /// (see `image_format`).
+    /// Uploads `pixels` (8-bit RGBA, row by row, `width * height * 4` bytes for each of the
+    /// `layers`, one after the other) in `color_space` (see `image_format`).
     pub unsafe fn upload_rgba(
         ctx: &UploadContext,
         width: u32,
         height: u32,
+        layers: ImageLayers,
         pixels: &[u8],
         color_space: ColorSpace,
     ) -> Result<Self> {
         let format = image_format(color_space);
-        if width == 0 || height == 0 || pixels.len() != width as usize * height as usize * 4 {
+        let expected = width as usize * height as usize * layers.count() as usize * 4;
+        if width == 0 || height == 0 || pixels.len() != expected {
             bail!(
-                "invalid RGBA image: {width}x{height} with {} bytes",
+                "invalid RGBA image: {width}x{height}, {layers:?}, with {} bytes",
                 pixels.len()
             );
+        }
+        if layers == ImageLayers::Cube {
+            let properties = ctx.instance.get_physical_device_properties(ctx.physical_device);
+            let max = properties.limits.max_image_dimension_cube;
+            if width != height || width > max {
+                bail!("a cube map of {width}x{height}: faces must be square, at most {max}");
+            }
         }
         let device = ctx.device;
         let size = pixels.len() as u64;
@@ -86,7 +96,15 @@ impl GpuImage {
             let memory = device.map_memory(staging_memory, 0, size, vk::MemoryMapFlags::empty())?;
             memcpy(pixels.as_ptr(), memory.cast(), pixels.len());
             device.unmap_memory(staging_memory);
-            Self::create_from_staging(ctx, staging_buffer, width, height, mip_levels, format)
+            Self::create_from_staging(
+                ctx,
+                staging_buffer,
+                width,
+                height,
+                layers,
+                mip_levels,
+                format,
+            )
         })();
         device.destroy_buffer(staging_buffer, None);
         device.free_memory(staging_memory, None);
@@ -98,16 +116,18 @@ impl GpuImage {
         staging_buffer: vk::Buffer,
         width: u32,
         height: u32,
+        layers: ImageLayers,
         mip_levels: u32,
         format: vk::Format,
     ) -> Result<Self> {
         let device = ctx.device;
-        let (image, memory) = create_image(
+        let (image, memory) = create_layered_image(
             ctx.instance,
             device,
             ctx.physical_device,
             width,
             height,
+            layers,
             mip_levels,
             vk::SampleCountFlags::_1,
             format,
@@ -130,6 +150,7 @@ impl GpuImage {
                 ctx.command_pool,
                 ctx.queue,
                 image,
+                layers,
                 format,
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
@@ -141,26 +162,29 @@ impl GpuImage {
                 ctx.queue,
                 staging_buffer,
                 image,
+                layers,
                 width,
                 height,
             )?;
             if mip_levels > 1 {
-                generate_mipmaps(ctx, image, width, height, mip_levels)?;
+                generate_mipmaps(ctx, image, layers, width, height, mip_levels)?;
             } else {
                 transition_image_layout(
                     device,
                     ctx.command_pool,
                     ctx.queue,
                     image,
+                    layers,
                     format,
                     vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                     vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
                     mip_levels,
                 )?;
             }
-            gpu_image.view = create_image_view(
+            gpu_image.view = create_layered_image_view(
                 device,
                 image,
+                layers,
                 format,
                 vk::ImageAspectFlags::COLOR,
                 mip_levels,
@@ -191,6 +215,7 @@ impl GpuImage {
 unsafe fn generate_mipmaps(
     ctx: &UploadContext,
     image: vk::Image,
+    layers: ImageLayers,
     width: u32,
     height: u32,
     mip_levels: u32,
@@ -201,7 +226,7 @@ unsafe fn generate_mipmaps(
     let subresource = vk::ImageSubresourceRange::builder()
         .aspect_mask(vk::ImageAspectFlags::COLOR)
         .base_array_layer(0)
-        .layer_count(1)
+        .layer_count(layers.count())
         .level_count(1);
 
     let mut barrier = vk::ImageMemoryBarrier::builder()
@@ -232,12 +257,12 @@ unsafe fn generate_mipmaps(
 
         let next_width = (mip_width / 2).max(1);
         let next_height = (mip_height / 2).max(1);
-        let layers = |level| {
+        let subresource = |level| {
             vk::ImageSubresourceLayers::builder()
                 .aspect_mask(vk::ImageAspectFlags::COLOR)
                 .mip_level(level)
                 .base_array_layer(0)
-                .layer_count(1)
+                .layer_count(layers.count())
         };
         let blit = vk::ImageBlit::builder()
             .src_offsets([
@@ -248,7 +273,7 @@ unsafe fn generate_mipmaps(
                     z: 1,
                 },
             ])
-            .src_subresource(layers(i - 1))
+            .src_subresource(subresource(i - 1))
             .dst_offsets([
                 vk::Offset3D { x: 0, y: 0, z: 0 },
                 vk::Offset3D {
@@ -257,7 +282,7 @@ unsafe fn generate_mipmaps(
                     z: 1,
                 },
             ])
-            .dst_subresource(layers(i));
+            .dst_subresource(subresource(i));
         device.cmd_blit_image(
             command_buffer,
             image,

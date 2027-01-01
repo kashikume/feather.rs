@@ -52,8 +52,11 @@ What works today:
   shader (four `float` uniforms named for its sampler)
 - Atlases built from `.atlist` image lists by the atlas creator during the build, and font
   atlases rendered from Windows fonts described in `.font` files
-- Transparent nodes, alpha-blended; draws sorted: opaque nodes by shader, then transparent nodes
-  back to front
+- Transparent nodes, alpha-blended; draws sorted: opaque nodes by shader, then skies, then
+  transparent nodes back to front
+- Skies: a node drawn around the eye, infinitely far away (`Node::set_sky`, or `sky` in a scene
+  file), with any shader; and cube maps (`Atlas::new_cube_map`), for a sky of six pictures and for
+  what reflects it, see [Sky](#sky)
 - Text from font atlases made by the font creator: laid out (alignment including justified,
   several lines, word wrapping, in the XY or XZ plane) into one mesh per text or a node per character, updated when the text changes
   (`TextBuilder`, `Text`)
@@ -189,6 +192,7 @@ goes to the demo alone.
 | 35   | Buttons     | Every look of a `Button` side by side: normal, under the pointer, pressed, on and disabled. A toolbar of icons and a menu made from one table of commands, which says in every frame what each one's text and icon are, whether it is on and whether it can be clicked; the menu's texts start at the same place with and without an icon. `Enable the next` enables and disables the button beside it, and `Po polsku` changes the language, which the buttons' sizes follow. Below them contents at the left, in the middle, at the right, and a text too long for its button. See [Buttons](#buttons) |
 | 36   | Display     | What the engine tells of the screen: the scale factor and the safe area's insets in numbers, the safe area outlined (what is outside it is red), and a square of 48 dp in each of its corners. Its units are density-independent pixels. See [The screen](#the-screen) |
 | 37   | Text input  | A line of text typed with a physical or an on-screen keyboard: click or tap it. It shows the cursor, the selection and what the on-screen keyboard is composing (underlined), and stays above that keyboard; buttons start, stop, clear, replace and select; the latest events are listed. While it types, the arrows and `H` are its own. See [Text input](#text-input) |
+| 38   | Skybox      | A sky from six pictures (a cube map) around a plate with a chrome ball that reflects it, a pane of coloured glass it shows through, and a mirror that shows the sky behind the camera. Drag to go round the ball and to look up and down; it rests while nothing is dragged. The pictures are made by `tools/scripts/make_sky.py`. See [Sky](#sky) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -623,6 +627,7 @@ crates/
                      shadow lights, and the shadow pass drawing casters into shadow maps
     mirror.rs        mirrors: how a glass reflects the scene
     lod.rs           levels of detail: which mesh is drawn at which distance
+    sky.rs           skies: the matrices that put a node around the eye, infinitely far away
     scenetexture.rs  scene textures on the GPU: drawing texture scenes into them, and mipmaps
     instance.rs, physicaldevice.rs, logicaldevice.rs, swapchain.rs, pipeline.rs, ...
                      Vulkan object wrappers
@@ -1020,7 +1025,8 @@ file) is blended over what is behind it, using the alpha its shader outputs. Eac
 engine sorts the draws (`scene::sort_for_rendering`):
 
 1. opaque nodes, grouped by shader, so the pipeline changes as rarely as possible;
-2. transparent nodes, from the farthest to the nearest (by the distance of each node's origin
+2. skies (see [Sky](#sky));
+3. transparent nodes, from the farthest to the nearest (by the distance of each node's origin
    along the camera's view direction), so each one is blended over everything behind it.
 
 Draws that sort equal keep the hierarchy's order: depth first, a parent before its children,
@@ -1030,6 +1036,47 @@ run.
 Transparent nodes are drawn with a second pipeline of their shader: blending on, and the depth
 test on but depth writes off, so they are hidden by opaque objects in front of them but don't hide
 each other. The vases demos (6 and 17) use this for their glass vases.
+
+### Sky
+
+A node marked as a sky (`Node::set_sky(true)`, or `"sky": true` in a scene file) is drawn all
+around the eye and infinitely far away. The app doesn't move it, and neither its mesh's size nor
+the camera's near and far planes matter:
+
+```json
+"atlases":   [{ "name": "Sky", "cube_map": { "right": "sky_right.jpg", "left": "sky_left.jpg",
+                "up": "sky_up.jpg", "down": "sky_down.jpg",
+                "front": "sky_front.jpg", "back": "sky_back.jpg" } }],
+"meshes":    [{ "name": "Box", "cuboid": {} }],
+"materials": [{ "name": "Sky", "shader": "Sky", "texture": { "atlas": "Sky" } }],
+...
+{ "name": "Sky", "mesh": "Box", "material": "Sky", "sky": true }
+```
+
+Its material is an ordinary one. Here it samples a [cube map](#cube-maps); a shader can as well
+compute the colour from the direction, as the cities' do (demos 14, 15 and 26):
+
+```glsl
+gl_Position = camera.proj * camera.view * pcs.model * vec4(inPosition, 1.0);
+fragDirection = inPosition;                                 // the vertex shader
+outColor = vec4(texture(sky, fragDirection.xzy).rgb, 1.0);  // the fragment shader, Z up
+```
+
+- The engine gives a sky's shader other matrices under the same names: the view without the
+  camera's position, and a projection that puts everything just before the largest depth. So the
+  node's transform is relative to the eye, and turning the node turns the sky.
+- It is drawn after the opaque nodes, so what they cover isn't shaded, and before the transparent
+  ones, which are blended over it. Several skies are drawn in the order of the tree; transparent
+  ones are blended (stars over a gradient, say).
+- Both sides of its triangles are drawn, so an ordinary cuboid or sphere will do.
+- It is never culled and has no levels of detail, casts no shadow, and isn't picked. The mark
+  isn't inherited by the node's children.
+- Mirrors and scene textures show it as their own eye sees it.
+- **Perspective cameras only**: with an orthographic one the sky isn't drawn, which is logged
+  once. And it covers the whole picture, so with several scenes it belongs in the first.
+
+Demo 38 shows one, with a chrome ball and a mirror that reflect it. Plan, with what was
+considered instead: [doc/todo/skybox-plan.md](doc/todo/skybox-plan.md).
 
 ### Instancing
 
@@ -1290,7 +1337,8 @@ A `RayHit` has the `node`, its `mesh` and which `triangle` of it, the `distance`
 
 - **What can be hit**: visible nodes with a mesh, transparent ones too, where the last
   `update_nodes` put them (the last frame, usually). `Node::set_pickable(false)`, or
-  `"pickable": false` in a scene file, leaves a node out (not its children), e.g. a sky or a floor.
+  `"pickable": false` in a scene file, leaves a node out (not its children), e.g. a floor. Skies are always
+  left out.
 - **A simpler shape to click**: a node with a mesh and **no material** isn't drawn, but can be
   hit. Give a grille a cuboid like that as a child, and make its bars not pickable. The hit names
   the cuboid's node; `Node::get_parent` leads to the grille.
@@ -1813,6 +1861,39 @@ A normal map goes in its own slot, from a `Linear` atlas. Meshes have no tangent
 builds the tangent frame from screen-space derivatives (see
 [doc/scene-format.md](doc/scene-format.md#normal-maps) and demo 22).
 
+#### Cube maps
+
+A cube map is an atlas of six square pictures of one size, the inside of a cube's faces
+(`"cube_map"` in a scene file, or `Atlas::new_cube_map` and `Atlas::cube_map_from_rgba`). The
+shader declares a `samplerCube` and samples it with a direction, for a [sky](#sky) or for
+something that reflects one:
+
+```glsl
+layout(binding = 1) uniform samplerCube sky;
+...
+vec3 reflected = texture(sky, reflect(incoming, normal).xzy).rgb;
+```
+
+- **Directions**: seen from the inside, `front` is +Y, `right` +X and `up` +Z. The lower edge of
+  `up` and the upper one of `down` are at `front`. Cube maps themselves have Y up and are
+  left-handed, so with Z up the shader swaps `y` and `z` (`.xzy`); with Y up (front -Z) it takes
+  `vec3(d.x, d.y, -d.z)`.
+- It is used whole: no `metadata`.
+- An atlas that isn't a cube map in the slot of a `samplerCube`, or a cube map in that of a
+  `sampler2D`, shows magenta, and a warning is logged.
+- With a 60° field of view on 1080 pixels, one pixel of a face falls on one of the screen at a
+  size of about 1870. On the GPU, with mipmaps, faces of 512 take 8 MB, 1024 32 MB, 2048 128 MB.
+
+Demo 38's pictures are made by a script, which runs in Blender (5.3 was used) for its numpy and
+JPEG writer, and takes under a minute:
+
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python tools\scripts\make_sky.py -- apps\testapp\resources
+```
+
+With `--labels` at the end it makes faces with letters on them instead, to check which is where;
+give it another directory then.
+
 When drawing, the engine adds the node's global transform, the camera's view and projection and
 the edges of each of the material's textures under the names given to `create_shader`, then writes every value into the shader's uniform
 blocks and push constants by name, at the offsets read from the shader's SPIR-V. A uniform with
@@ -1847,11 +1928,11 @@ so the scene file holds no binary data. The viking room:
 
 | Item | Fields |
 | ---- | ------ |
-| atlas | `name`, `bitmap` (PNG or JPEG), optional `metadata` (`.atlas`), optional `color_space` (`"srgb"`, the default, or `"linear"`) |
+| atlas | `name`, and `cube_map` (six images, see [Cube maps](#cube-maps)), `scene_texture` (see [Scenes in textures](#scenes-in-textures)) or `bitmap` (PNG or JPEG) with optional `metadata` (`.atlas`), optional `color_space` (`"srgb"`, the default, or `"linear"`) |
 | mesh | `name`, and one of `file` (OBJ), `cuboid` (optional `x`, `y`, `z` as `[min, max]`; `{}` is a 1×1×1 cube), `plane` (optional `x`, `y` as `[min, max]` and `segments` `[columns, rows]`), `sphere` (optional `radius`, `segments`, `rings`; `{}` is a ball of diameter 1) or `ribbon` (an array of pairs of points, each with `left`, `right`, `left_uv`, `right_uv`) |
 | shader | `name`, `vertex`, `fragment` (SPIR-V), optional `model_uniform`, `view_uniform`, `projection_uniform`, `texture_samplers` (required when the shader samples textures: sampler names in slot order, or `{ "sampler", "umin", "umax", "vmin", "vmax" }` objects) |
 | material | `name`, `shader`, optional `texture` (`{ "atlas": ..., "name": ... }`; without `name` the whole atlas) or `textures` (up to four, slot by slot, `null` for an empty slot), optional `uniforms` |
-| node | all optional: `name`, `mesh`, `material`, `transform`, `visible`, `transparent`, `uniforms`, `children` |
+| node | all optional: `name`, `mesh`, `material`, `transform`, `visible`, `transparent`, `sky`, `uniforms`, `children` |
 
 - Names must be unique within each list. Nodes are found with `Scene::find_node(name)`.
 - Uniform values are written as `{ "<glsl type>": value }`: `float`, `int`, `uint`, `bool`,

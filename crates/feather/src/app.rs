@@ -96,6 +96,8 @@ use super::featherapp::{
 use super::framebuffers::create_framebuffers;
 use super::frameclock::FrameClock;
 use super::gpuimage::{create_texture_sampler, GpuImage, UploadContext};
+use super::images::ImageLayers;
+use super::shaderlayout::SamplerKind;
 use super::gpumeshbuffer::GpuMeshBuffer;
 use super::gputimer::GpuTimer;
 use super::instance::create_instance;
@@ -117,11 +119,13 @@ use super::pipeline::{
 use super::queuefamilyindices::QueueFamilyIndices;
 use super::rest::{Rest, Step};
 use super::retired::{Retired, RetiredQueue};
+use super::camera::Projection;
 use super::scene::{
     repeated_draws, sort_for_rendering, Culling, Scene, INSTANCING_HINT_COUNT,
     INSTANCING_HINT_INTERVAL,
 };
 use super::scenetexture::{SceneTextureGpu, TexturePass};
+use super::sky::{sky_projection, sky_view};
 use super::shadowpass::{
     shadow_draws, ShadowCaster, ShadowMap, ShadowMesh, ShadowPass, ShadowRenderer,
 };
@@ -381,6 +385,7 @@ impl App {
             scene_texture_sampler: vk::Sampler::default(),
             blank_mirror: None,
             fallback_texture: None,
+            fallback_cube: None,
             shadow_renderer: None,
             fallback_shadow_map: None,
             frame_uniforms: Vec::new(),
@@ -436,13 +441,23 @@ impl App {
             &upload,
             1,
             1,
+            ImageLayers::One,
             &[255, 0, 255, 255],
+            ColorSpace::Srgb,
+        )?);
+        data.fallback_cube = Some(GpuImage::upload_rgba(
+            &upload,
+            1,
+            1,
+            ImageLayers::Cube,
+            &[255, 0, 255, 255].repeat(6),
             ColorSpace::Srgb,
         )?);
         data.blank_mirror = Some(GpuImage::upload_rgba(
             &upload,
             1,
             1,
+            ImageLayers::One,
             &[56, 58, 60, 255],
             ColorSpace::Srgb,
         )?);
@@ -450,6 +465,7 @@ impl App {
             &upload,
             1,
             1,
+            ImageLayers::One,
             &[255, 255, 255, 255],
             ColorSpace::Srgb,
         )?);
@@ -961,6 +977,7 @@ impl App {
                 )
             }
         };
+        let perspective = camera.get_projection_kind() == Projection::Perspective;
         let scene = &*scene;
 
         // Pipelines of shaders that no longer exist. They may still be used by frames in
@@ -994,6 +1011,7 @@ impl App {
         stats.culled = culling.culled_count();
 
         let fallback_view = data.fallback_texture.as_ref().unwrap().view;
+        let fallback_cube_view = data.fallback_cube.as_ref().unwrap().view;
         let blank_mirror_view = data.blank_mirror.as_ref().unwrap().view;
 
         // Shadows: the casters, drawn from the light into the scene's shadow map. Shaders
@@ -1042,6 +1060,19 @@ impl App {
             .into_iter()
             .filter(|item| item.in_view && Some(item.node) != glass)
             .collect();
+        // Skies need a perspective: an orthographic camera looks in one direction only.
+        if !perspective {
+            let count = items.len();
+            items.retain(|item| !item.sky);
+            if items.len() != count && !gpu.warned_sky_camera {
+                log::warn!(
+                    "Scene {slot:?}: its sky isn't drawn, as its camera is orthographic"
+                );
+                gpu.warned_sky_camera = true;
+            }
+        } else {
+            gpu.warned_sky_camera = false;
+        }
         let started = Instant::now();
         sort_for_rendering(&mut items, &view, |shader| {
             instancing
@@ -1075,6 +1106,9 @@ impl App {
         // Blocks that read only the frame's and the material's values, packed once for the
         // scene's draws.
         let mut shared = SharedBlocks::default();
+        // Those of skies, whose matrices differ.
+        let mut sky_shared = SharedBlocks::default();
+        let (sky_view, sky_proj) = (sky_view(&view), sky_projection(&proj));
         // The instances of the last draw, while it is an instanced shader's.
         let mut group: Option<InstanceGroup> = None;
         let close = |group: &mut Option<InstanceGroup>,
@@ -1090,6 +1124,7 @@ impl App {
             let key = PipelineKey {
                 shader: item.shader,
                 transparent: item.transparent,
+                sky: item.sky,
                 target: target.kind,
             };
             issues.clear();
@@ -1100,7 +1135,7 @@ impl App {
                 let shader = scene.get_shader(item.shader).unwrap();
                 if !gpu.shader_pipelines.contains_key(&key) {
                     let started = Instant::now();
-                    match ShaderPipeline::create(&self.device, target, shader, key.transparent) {
+                    match ShaderPipeline::create(&self.device, target, shader, key) {
                         Ok(pipeline) => {
                             log::debug!(
                                 "Pipeline created in {:.1} ms: shader {}{}",
@@ -1133,12 +1168,19 @@ impl App {
                     shader.get_layout(),
                     shader.get_uniform_ids(),
                     slots,
-                    |a| scene.get_atlas(a).is_some(),
+                    |a| {
+                        Some(if scene.get_atlas(a)?.is_cube_map() {
+                            SamplerKind::Cube
+                        } else {
+                            SamplerKind::Flat
+                        })
+                    },
                     &mut issues,
                 );
                 let textures = sources
                     .iter()
-                    .map(|source| match source {
+                    .zip(&shader.get_layout().samplers)
+                    .map(|(source, sampler)| match source {
                         SamplerSource::ShadowMap => (shadow_view, shadow_sampler),
                         SamplerSource::Atlas(atlas) => atlas
                             .and_then(|a| {
@@ -1152,7 +1194,13 @@ impl App {
                                 let mirror = scene.mirrors().any(|m| m.get_atlas() == a);
                                 mirror.then_some((blank_mirror_view, data.texture_sampler))
                             })
-                            .unwrap_or((fallback_view, data.texture_sampler)),
+                            .unwrap_or((
+                                match sampler.kind {
+                                    SamplerKind::Flat => fallback_view,
+                                    SamplerKind::Cube => fallback_cube_view,
+                                },
+                                data.texture_sampler,
+                            )),
                     })
                     .collect();
                 last = Some(LastItem {
@@ -1166,8 +1214,8 @@ impl App {
                     engine: engine_uniforms(
                         shader.get_uniform_ids(),
                         item.model,
-                        view,
-                        proj,
+                        if item.sky { sky_view } else { view },
+                        if item.sky { sky_proj } else { proj },
                         shadow_matrix,
                         slots,
                     ),
@@ -1189,7 +1237,7 @@ impl App {
                 node: node.dynamic_uniforms(),
             };
             let mut sharing = Sharing {
-                blocks: &mut shared,
+                blocks: if item.sky { &mut sky_shared } else { &mut shared },
                 shader: item.shader,
                 material: item.material,
                 per_node: shader.get_uniform_ids().model.as_slice(),
@@ -1564,6 +1612,11 @@ impl App {
                 &upload,
                 atlas.get_width(),
                 atlas.get_height(),
+                if atlas.is_cube_map() {
+                    ImageLayers::Cube
+                } else {
+                    ImageLayers::One
+                },
                 atlas.get_pixels(),
                 atlas.get_color_space(),
             ) {
@@ -1854,6 +1907,9 @@ impl App {
         self.device.destroy_render_pass(self.data.render_pass, None);
         self.device.destroy_pipeline_cache(self.data.pipeline_cache, None);
         if let Some(fallback) = self.data.fallback_texture.take() {
+            fallback.destroy(&self.device);
+        }
+        if let Some(fallback) = self.data.fallback_cube.take() {
             fallback.destroy(&self.device);
         }
         if let Some(blank) = self.data.blank_mirror.take() {

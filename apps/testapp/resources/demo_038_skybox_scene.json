@@ -1,0 +1,132 @@
+{
+  "atlases": [
+    { "name": "Sky", "cube_map": {
+      "right": "sky_right.jpg", "left": "sky_left.jpg",
+      "up": "sky_up.jpg", "down": "sky_down.jpg",
+      "front": "sky_front.jpg", "back": "sky_back.jpg" } },
+    { "name": "Reflection", "scene_texture": { "width": 800, "height": 1200 } }
+  ],
+  "meshes": [
+    { "name": "Box", "cuboid": {} },
+    { "name": "Ball", "sphere": { "radius": 0.9, "segments": 96, "rings": 48 } },
+    { "name": "Glass", "plane": { "x": [-0.8, 0.8], "y": [0, 2.4] } }
+  ],
+  "shaders": [
+    {
+      "name": "Sky",
+      "vertex": "demo_038_skybox_shader.vert.spv",
+      "fragment": "demo_038_skybox_shader.frag.spv",
+      "model_uniform": "model",
+      "view_uniform": "view",
+      "projection_uniform": "proj",
+      "texture_samplers": ["sky"]
+    },
+    {
+      "name": "Chrome",
+      "vertex": "demo_038_skybox_reflecting_shader.vert.spv",
+      "fragment": "demo_038_skybox_chrome_shader.frag.spv",
+      "model_uniform": "model",
+      "view_uniform": "view",
+      "projection_uniform": "proj",
+      "texture_samplers": ["sky"]
+    },
+    {
+      "name": "Pane",
+      "vertex": "demo_038_skybox_reflecting_shader.vert.spv",
+      "fragment": "demo_038_skybox_pane_shader.frag.spv",
+      "model_uniform": "model",
+      "view_uniform": "view",
+      "projection_uniform": "proj",
+      "texture_samplers": ["sky"]
+    },
+    {
+      "name": "Painted",
+      "vertex": "demo_018_walker_shader.vert.spv",
+      "fragment": "demo_028_mirror_painted_shader.frag.spv",
+      "model_uniform": "model",
+      "view_uniform": "view",
+      "projection_uniform": "proj",
+      "shadow_matrix_uniform": "lightViewProj",
+      "shadow_map_sampler": "shadowMap"
+    },
+    {
+      "name": "Mirror",
+      "vertex": "demo_028_mirror_glass_shader.vert.spv",
+      "fragment": "demo_028_mirror_glass_shader.frag.spv",
+      "model_uniform": "model",
+      "view_uniform": "view",
+      "projection_uniform": "proj",
+      "texture_samplers": ["reflection"]
+    }
+  ],
+  "materials": [
+    { "name": "Sky", "shader": "Sky", "texture": { "atlas": "Sky" } },
+    {
+      "name": "Chrome",
+      "shader": "Chrome",
+      "texture": { "atlas": "Sky" },
+      "uniforms": {
+        "tint": { "vec3": [0.86, 0.87, 0.88] },
+        "floorColor": { "vec3": [0.36, 0.33, 0.28] },
+        "floorHalfSize": { "float": 4.5 }
+      }
+    },
+    {
+      "name": "Pane",
+      "shader": "Pane",
+      "texture": { "atlas": "Sky" },
+      "uniforms": { "tint": { "vec3": [0.75, 0.25, 0.06] }, "transparency": { "float": 0.6 } }
+    },
+    {
+      "name": "Paint",
+      "shader": "Painted",
+      "uniforms": { "color": { "vec3": [0.5, 0.5, 0.5] }, "shininess": { "float": 30.0 }, "specularStrength": { "float": 0.1 } }
+    },
+    {
+      "name": "Mirror",
+      "shader": "Mirror",
+      "texture": { "atlas": "Reflection" },
+      "uniforms": { "size": { "vec2": [1.6, 2.4] }, "tint": { "vec3": [0.90, 0.96, 0.93] } }
+    }
+  ],
+  "shadow_light": { "direction": [-0.75, -0.45, -0.5], "center": [0, 0, 0.8], "radius": 7.0 },
+  "cameras": [
+    {
+      "name": "Camera",
+      "perspective": { "fov": 60 },
+      "eye": [0, -7, 1.7],
+      "target": [0, 0, 1.2],
+      "up": [0, 0, 1],
+      "near": 0.1,
+      "far": 30
+    }
+  ],
+  "root": {
+    "name": "Scene root",
+    "children": [
+      { "name": "Sky", "mesh": "Box", "material": "Sky", "sky": true },
+      { "name": "Ball", "mesh": "Ball", "material": "Chrome",
+        "transform": { "translation": [0, 0, 1.3] }, "casts_shadow": true },
+      { "name": "Pane", "mesh": "Box", "material": "Pane", "transparent": true,
+        "transform": { "translation": [2.6, 0.6, 1.3], "rotation": [0, 0, -20], "scale": [1.6, 0.04, 2.4] } },
+      { "name": "Mirror glass", "mesh": "Glass", "material": "Mirror",
+        "transform": { "translation": [-2.6, 0.6, 0.1], "rotation": [90, 0, 20] } },
+      {
+        "name": "Lit",
+        "uniforms": { "light": { "vec3": [0.75, 0.45, 0.5] } },
+        "children": [
+          { "name": "Floor", "mesh": "Box", "material": "Paint",
+            "transform": { "translation": [0, 0, -0.15], "scale": [9, 9, 0.3] },
+            "uniforms": { "color": { "vec3": [0.50, 0.46, 0.39] } }, "casts_shadow": true },
+          { "name": "Pedestal", "mesh": "Box", "material": "Paint",
+            "transform": { "translation": [0, 0, 0.21], "scale": [0.8, 0.8, 0.42] },
+            "uniforms": { "color": { "vec3": [0.16, 0.18, 0.22] } }, "casts_shadow": true },
+          { "name": "Mirror's back", "mesh": "Box", "material": "Paint",
+            "transform": { "translation": [-2.6185, 0.6507, 1.3], "rotation": [0, 0, 20], "scale": [1.72, 0.1, 2.52] },
+            "uniforms": { "color": { "vec3": [0.3, 0.14, 0.05] } }, "casts_shadow": true }
+        ]
+      }
+    ]
+  },
+  "mirrors": [{ "node": "Mirror glass", "atlas": "Reflection" }]
+}

@@ -49,6 +49,7 @@
       {
         "name": "Sky",
         "material": "Sky",
+        "sky": true,
         "uniforms": {
           "sunColor": { "vec3": [1.6, 1.45, 1.2] },
           "skyColor": { "vec3": [0.14, 0.32, 0.72] },

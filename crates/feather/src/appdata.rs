@@ -72,6 +72,8 @@ pub struct AppData {
     pub blank_mirror: Option<GpuImage>,
     /// 1x1 magenta image bound to samplers without a valid texture.
     pub fallback_texture: Option<GpuImage>,
+    /// The same as a cube map, for `samplerCube`s.
+    pub fallback_cube: Option<GpuImage>,
     /// The shadow pass's render pass, pipeline and sampler.
     pub shadow_renderer: Option<ShadowRenderer>,
     /// 1x1 white image bound to shadow map samplers of scenes without a shadow light: lit
@@ -102,7 +104,7 @@ pub struct AppData {
 /// The GPU state of one rendered scene.
 #[derive(Default)]
 pub struct SceneGpuState {
-    /// Pipelines of the scene's shaders, by shader handle, transparency and kind of target (a
+    /// Pipelines of the scene's shaders, by shader handle, transparency, sky or not, and kind of target (a
     /// scene may be drawn into the window and into textures in one frame). Created when first
     /// needed; destroyed when the window's format changes.
     pub shader_pipelines: HashMap<PipelineKey, ShaderPipeline>,
@@ -128,6 +130,9 @@ pub struct SceneGpuState {
     pub shadow_map: Option<ShadowMap>,
     /// Whether the scene not having a camera was logged (once until it has one again).
     pub warned_no_camera: bool,
+    /// Whether a sky not being drawn through an orthographic camera was logged (once until
+    /// it is drawn).
+    pub warned_sky_camera: bool,
     /// The scene's scene textures (`Atlas::scene_texture`), by atlas handle, while it is one
     /// of the window's scenes.
     pub scene_textures: HashMap<usize, SceneTextureGpu>,

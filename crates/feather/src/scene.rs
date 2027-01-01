@@ -39,6 +39,9 @@ pub struct DrawItem {
     /// Whether the node is transparent (`Node::is_transparent`): blended, and drawn after the
     /// opaque nodes, back to front.
     pub transparent: bool,
+    /// Whether the node is a sky (`Node::is_sky`): drawn between the opaque and the transparent
+    /// nodes, with matrices of its own (see `sky`).
+    pub sky: bool,
     /// Whether the node casts a shadow (`Node::casts_shadow`) and, when culling, may be in the
     /// shadow light's view: whether to draw it into the shadow map.
     pub casts_shadow: bool,
@@ -118,7 +121,8 @@ impl Culling {
 ///    mesh, so nodes with the same mesh come one after the other (other shaders' nodes keep
 ///    their order within a mesh buffer: visiting them in mesh order costs cache misses), and
 ///    then by clip;
-/// 2. transparent items, from the farthest to the nearest, so each is blended over everything
+/// 2. skies, in the order given: the opaque items hide them, and a sky covers those before it;
+/// 3. transparent items, from the farthest to the nearest, so each is blended over everything
 ///    behind it.
 ///
 /// Distances are measured along the view direction of `view` (the camera's view matrix) to each
@@ -131,10 +135,12 @@ pub fn sort_for_rendering(
     instanced: impl Fn(usize) -> bool,
 ) {
     let key = |item: &DrawItem| {
-        if item.transparent {
+        if item.sky {
+            (1u8, 0, 0, 0, 0)
+        } else if item.transparent {
             // Distance in front of the camera (it looks down -Z in view space), farthest first.
             let depth = -(view * item.model.w).z;
-            (1u8, !ordered_bits(depth) as usize, 0, 0, 0)
+            (2u8, !ordered_bits(depth) as usize, 0, 0, 0)
         } else {
             let mesh = if instanced(item.shader) {
                 item.first_index
@@ -146,7 +152,7 @@ pub fn sort_for_rendering(
     };
     if items.iter().any(|item| item.clip.is_some()) {
         items.sort_by_cached_key(|item| {
-            let together = !item.transparent && instanced(item.shader);
+            let together = !item.transparent && !item.sky && instanced(item.shader);
             (key(item), item.clip.filter(|_| together))
         });
     } else {
@@ -664,7 +670,8 @@ impl Scene {
     ///
     /// With `culling`, each item says whether its mesh may be in the camera's view (`in_view`)
     /// and whether it casts a shadow that may be in the light's view (`casts_shadow`); nodes
-    /// that are neither aren't listed. Nodes with `Node::set_culled(false)` are never culled.
+    /// that are neither aren't listed. Nodes with `Node::set_culled(false)` and skies
+    /// (`Node::set_sky`) are never culled; skies cast no shadow.
     /// Without `culling`, every item is `in_view`.
     ///
     /// With levels of detail (`Culling::with_lod`), a far node's item has the range of the level
@@ -714,9 +721,10 @@ impl Scene {
             let model = node.get_global_transform().unwrap_or(node.get_transform());
             // Nothing is seen through an empty clip, also of a node that is never culled.
             let mut in_view = clip.is_none_or(|c| !c.pixels.is_empty());
-            let mut casts_shadow = node.casts_shadow();
+            let sky = node.is_sky();
+            let mut casts_shadow = node.casts_shadow() && !sky;
             if let Some(culling) = culling {
-                if let Some(bounds) = mesh.get_bounds().filter(|_| node.is_culled()) {
+                if let Some(bounds) = mesh.get_bounds().filter(|_| node.is_culled() && !sky) {
                     // Through its clip the camera sees a part of what it sees.
                     let camera = clip.and_then(|c| c.frustum.as_ref());
                     let camera = camera.unwrap_or(&culling.camera);
@@ -732,7 +740,7 @@ impl Scene {
                 }
             }
             // The mesh itself, or its level of detail at this distance.
-            let level = match culling.and_then(|c| c.lod.as_ref()) {
+            let level = match culling.and_then(|c| c.lod.as_ref()).filter(|_| !sky) {
                 Some(view) => match mesh.level_seen(view, &model) {
                     Some(level) if level != mesh.get_handle() => self.meshes.get(level),
                     Some(_) => Some(mesh),
@@ -746,6 +754,7 @@ impl Scene {
             items.push(DrawItem {
                 node: handle,
                 transparent: node.is_transparent(),
+                sky,
                 casts_shadow,
                 in_view,
                 material: material.get_handle(),
@@ -2480,6 +2489,7 @@ mod tests {
             DrawItem {
                 node: a,
                 transparent: false,
+                sky: false,
                 casts_shadow: false,
                 in_view: true,
                 material,
@@ -2497,6 +2507,7 @@ mod tests {
             DrawItem {
                 node: b,
                 transparent: false,
+                sky: false,
                 casts_shadow: false,
                 in_view: true,
                 material,
@@ -2740,6 +2751,7 @@ mod tests {
         DrawItem {
             node,
             transparent,
+            sky: false,
             casts_shadow: false,
             in_view: true,
             material: 0,
@@ -2751,6 +2763,47 @@ mod tests {
             vertex_offset: 0,
             clip: None,
         }
+    }
+
+    #[test]
+    fn skies_come_between_opaque_and_transparent_in_the_order_given() {
+        let sky = |node, shader, transparent| DrawItem {
+            sky: true,
+            ..item_at(node, shader, transparent, 0.0)
+        };
+        let mut items = vec![
+            item_at(1, 5, true, 0.0),
+            sky(2, 9, false),
+            sky(3, 0, true),
+            sky(4, 4, false),
+            item_at(5, 7, false, 0.0),
+            item_at(6, 1, false, 0.0),
+        ];
+        sort_for_rendering(&mut items, &Mat4::identity(), |_| true);
+        let order: Vec<_> = items.iter().map(|i| i.node).collect();
+        assert_eq!(order, [6, 5, 2, 3, 4, 1]);
+    }
+
+    #[test]
+    fn skies_are_always_drawn_and_cast_no_shadow() {
+        let mut scene = Scene::new();
+        let node = scene.create_root_node(None);
+        let mesh = scene.add_mesh(test_mesh(3, 3));
+        let (_, material) = test_material(&mut scene);
+        scene.node_set_mesh(node, mesh).unwrap();
+        scene.node_set_material(node, material).unwrap();
+        let n = scene.get_node_mut(node).unwrap();
+        n.set_transform(translation(500.0, 0.0, 0.0));
+        n.set_casts_shadow(true);
+        scene.build_missing_mesh_buffers().unwrap();
+        scene.update_nodes();
+        // Outside both views.
+        let culling = Culling::new(&Mat4::identity(), Some(&Mat4::identity()));
+        assert!(scene.draw_items(Some(&culling)).is_empty());
+        scene.get_node_mut(node).unwrap().set_sky(true);
+        let items = scene.draw_items(Some(&culling));
+        assert_eq!(items.len(), 1);
+        assert!(items[0].sky && items[0].in_view && !items[0].casts_shadow);
     }
 
     #[test]

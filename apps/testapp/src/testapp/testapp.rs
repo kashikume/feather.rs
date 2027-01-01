@@ -57,6 +57,7 @@ use super::demo_034_stacks::StacksDemo;
 use super::demo_035_buttons::ButtonsDemo;
 use super::demo_036_display::DisplayDemo;
 use super::demo_037_text_input::TextInputDemo;
+use super::demo_038_skybox::SkyboxDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -403,6 +404,10 @@ pub const DEMOS: &[DemoInfo] = &[
     DemoInfo {
         name: "Text input",
         create: |cx| Ok(Box::new(TextInputDemo::new(cx.assets)?)),
+    },
+    DemoInfo {
+        name: "Skybox",
+        create: |cx| Ok(Box::new(SkyboxDemo::new(cx.assets)?)),
     },
 ];
 
@@ -973,7 +978,7 @@ mod tests {
 
     #[test]
     fn demos_that_stand_still_rest() {
-        for index in [2, 21, 29, 33, 34, 35, 36] {
+        for index in [2, 21, 29, 33, 34, 35, 36, 38] {
             let mut app = test_app(Some(index)).unwrap();
             app.on_resized(1280, 720).unwrap();
             // Long enough for the HUD's frame rate to be shown, if it were counted.
@@ -4216,6 +4221,34 @@ mod tests {
         demo.on_text_input(&TextInput::Action).unwrap();
         assert!(!demo.wants_keys());
         assert_eq!(demo.state().0.composing, None);
+    }
+
+    #[test]
+    fn skybox_demo_turns_while_dragged() {
+        fn look(demo: &mut Box<dyn Demo>) -> feather::math::Vec3 {
+            let camera = demo.scene().active_camera().unwrap();
+            camera.get_target_position() - camera.get_eye_position()
+        }
+        let mut demo = demo(38);
+        demo.on_resized(1600, 900).unwrap();
+        let scene = demo.scene();
+        assert!(scene.get_node(scene.find_node("Sky").unwrap()).unwrap().is_sky());
+        let start = look(&mut demo);
+        demo.on_mouse_moved(300.0, 300.0).unwrap();
+        assert_eq!(look(&mut demo), start);
+
+        // The picture goes with the pointer: dragged to the right, the camera turns left.
+        demo.on_mouse_button(MouseButton::Left, true, 300.0, 300.0).unwrap();
+        demo.on_mouse_moved(1200.0, 300.0).unwrap();
+        assert!(look(&mut demo).x < -0.99, "{:?}", look(&mut demo));
+        // Dragged down, it looks up, but never quite straight up.
+        demo.on_mouse_moved(1200.0, 9000.0).unwrap();
+        assert!((0.99..0.999).contains(&look(&mut demo).z));
+
+        demo.on_mouse_button(MouseButton::Left, false, 1200.0, 9000.0).unwrap();
+        let end = look(&mut demo);
+        demo.on_mouse_moved(0.0, 0.0).unwrap();
+        assert_eq!(look(&mut demo), end);
     }
 
     #[test]

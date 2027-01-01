@@ -6,7 +6,7 @@
 //! nearest box, until the next box starts beyond the nearest hit.
 //!
 //! What can be hit: every visible node (with visible ancestors) that has a mesh, but for those
-//! with `Node::set_pickable(false)`. Transparent nodes too. A node with a mesh and no material
+//! with `Node::set_pickable(false)` and skies (`Node::set_sky`). Transparent nodes too. A node with a mesh and no material
 //! isn't drawn, but it can be hit: a simple shape standing in for one that is hard to hit, like
 //! a grille.
 //!
@@ -210,7 +210,7 @@ impl Scene {
                 continue;
             };
             stack.extend(node.get_children().iter().rev());
-            if !node.is_pickable() {
+            if !node.is_pickable() || node.is_sky() {
                 continue;
             }
             let Some(mesh_handle) = node.get_mesh() else {
@@ -549,6 +549,11 @@ mod tests {
         assert_eq!(found(&scene), Some(node));
         scene.get_node_mut(node).unwrap().set_transparent(true);
         assert_eq!(found(&scene), Some(node));
+
+        // A sky isn't hit, its child still is.
+        scene.get_node_mut(node).unwrap().set_sky(true);
+        assert_ne!(hit(&scene, &down(0.2, 0.2)).map(|h| h.node), Some(node));
+        scene.get_node_mut(node).unwrap().set_sky(false);
 
         // Not pickable, its child still is; hidden, or under a hidden node, neither.
         scene.get_node_mut(node).unwrap().set_pickable(false);
