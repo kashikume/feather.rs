@@ -151,7 +151,7 @@ impl Dialogs {
     ///
     /// The file is there when the answer comes: a new, empty one, or one the user agreed to
     /// replace, still with its contents. Its name can be another than suggested: the user may
-    /// change it, on Android also the extension, and Android adds "(1)" to one that is taken.
+    /// change it, on Android also some extensions, and Android adds "(1)" to one that is taken.
     pub fn save_file(&mut self, suggested_name: &str, filter: &FileFilter) -> DialogId {
         let mut name = suggested_name.to_string();
         if let Some(extension) = filter.extensions.first() {

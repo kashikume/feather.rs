@@ -1,6 +1,6 @@
 # File dialogs, and the files they give
 
-> Archived on 2026-12-31: done, but for the phone, which is in the open Android items
+> Archived on 2026-12-31: done. What is left to try on a phone is in the open Android items
 > ([../todo/android-plan.md](../todo/android-plan.md)).
 
 Goal: **an app asks the user for a file to open, a place to save one, or a folder, on Windows and
@@ -75,7 +75,22 @@ On Windows, release builds of demo 32, its real dialogs driven by a script:
   shorter and longer; a deleted file was shown as missing.
 - Listing 1000 files in 20 folders: 1.9 ms (a debug build).
 
-Tests: 18 for the crate, one for the demo.
+On a phone (Galaxy S25, 2027-01-01), demo 32:
 
-**Not checked**: anything on a phone. The APK builds and exports the native method. By ear and by eye:
-the sound and the movement while a dialog is open. A power cut while writing.
+- The first version forgot the question as soon as the picker opened: no answer came, and every later
+  question was `AlreadyOpen`. Fixed; the question is kept in `pending.rs` now, which has a test.
+- Open, save and folder, each chosen and cancelled, several in a row; a file of the wrong kind; names
+  with Polish letters.
+- Writing the saved file shorter and longer. Saving under a taken name, and making a file with one,
+  twice: `a (1).txt`. It was `a.txt (1)` before new files got the type Android has for their extension.
+- After ending the app the saved file and the folder opened again; a deleted file was `Gone`.
+- The process killed while the picker was open: the app started as always, and the next dialog worked.
+- Listing 1007 files in 3 folders: 0.44 s.
+- OneDrive: a file opened (0.5 s), written and opened again after the app ended. What was written
+  was on a computer 5 seconds later; an earlier write took minutes. It isn't offered when
+  saving or choosing a folder.
+
+Tests: 19 for the crate, one for the demo.
+
+**Not checked**: access after restarting the phone. By ear and by eye: the sound and the movement while
+a dialog is open. A power cut while writing.

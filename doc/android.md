@@ -1005,9 +1005,8 @@ the rest is in the crate. **The manifest needs nothing**, no storage permission 
    private external fun nativeActivityResult(requestCode: Int, resultCode: Int, data: Intent?)
    ```
 
-> **Not tried on a device yet.** Checked so far: the unit tests, that the APK builds, and that its
-> library exports the native method. What to try is in
-> [todo/android-plan.md](todo/android-plan.md).
+Tried on a Galaxy S25 (2027-01-01); what is left to try is in
+[todo/android-plan.md](todo/android-plan.md).
 
 How it behaves here:
 
@@ -1021,12 +1020,14 @@ How it behaves here:
   handle kept as text should open after the app ended and after the phone restarted. A provider may
   offer only reading, or only until the restart. Android keeps at most 512 grants for an app and
   drops the oldest silently: `give_up_access` frees one.
-- **Deleted, or no access**: Android drops a file's grant with the file, so a deleted file can be
-  `NoAccess` instead of `Gone`. Files in a chosen folder have the folder's grant.
+- **Deleted, or no access**: a file deleted on the phone is `Gone`. Where Android drops a file's grant
+  with the file, it can be `NoAccess` instead. Files in a chosen folder have the folder's grant.
 - **Writing** empties the file, then writes it: Android has no safe replacing. A crash in between
   leaves it empty or cut short. A cloud's app uploads it later.
-- **Folders in the cloud**: whether a provider's folders can be chosen is up to its app. A list still
-  being fetched is waited for, up to 10 seconds; then `FolderListing::complete` is false.
+- **The cloud**: what can be done there is up to the provider's app. **OneDrive** offers its files to
+  open, which can be written and still open after the app ended; it offers no place to save a new file
+  and no folders (seen 2027-01-01). A library of songs so has to be a folder on the phone. A list
+  still being fetched is waited for, up to 10 seconds; then `FolderListing::complete` is false.
 - **Slow**: a provider may have to download a file. Read, write and list on a worker thread; the
   crate attaches it to the JVM.
 

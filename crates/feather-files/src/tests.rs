@@ -1,8 +1,9 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use super::dialogs::Shared;
+use super::dialogs::{Question, Shared};
 use super::filter::any_matches;
 use super::*;
 
@@ -388,4 +389,41 @@ fn java_exceptions() {
     assert_eq!(error(illegal, inside), gone);
     assert_eq!(error(illegal, "bad mode"), other);
     assert_eq!(error("java.io.IOException", "no connection"), other);
+}
+
+/// A picker that has opened is still waiting for its result; one that hasn't is answered.
+#[test]
+fn an_open_picker_waits_for_its_result() {
+    use super::pending::{Pending, PendingQuestion};
+    let shared = Arc::new(Shared::default());
+    let pickers = PendingQuestion::new();
+    let ask = |request| {
+        let (id, show) = shared.ask();
+        assert!(show);
+        pickers.set(Pending {
+            request,
+            id,
+            question: Question::Folder,
+            shared: shared.clone(),
+        });
+        id
+    };
+
+    // Twice: the first one must not be in the second one's way.
+    for request in [7, 8] {
+        let id = ask(request);
+        pickers.started(request, Ok(()));
+        assert!(shared.is_open());
+        assert!(pickers.take(request + 100).is_none());
+        let pending = pickers.take(request).expect("the question is kept");
+        assert_eq!(pending.question, Question::Folder);
+        pending.shared.answer(pending.id, Answer::Cancelled);
+        assert_eq!(shared.take(), Some((id, Answer::Cancelled)));
+        assert!(!shared.is_open());
+    }
+
+    let id = ask(9);
+    pickers.started(9, Err("no picker".into()));
+    assert!(matches!(shared.take(), Some((i, Answer::Failed(_))) if i == id));
+    assert!(pickers.take(9).is_none() && !shared.is_open());
 }

@@ -11,7 +11,7 @@ use std::mem::ManuallyDrop;
 use std::os::fd::{FromRawFd, RawFd};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use android_activity::AndroidApp;
@@ -25,6 +25,7 @@ use super::document;
 use super::error::FileError;
 use super::filter::any_matches;
 use super::handle::{FolderListing, Place, UserFile, UserFolder};
+use super::pending::{Pending, PendingQuestion};
 
 type Result<T> = std::result::Result<T, FileError>;
 
@@ -43,8 +44,7 @@ const TYPE: &str = "mime_type";
 const SIZE: &str = "_size";
 const MODIFIED: &str = "last_modified";
 const FOLDER_TYPE: &str = "vnd.android.document/directory";
-/// What a file is called when the provider doesn't care for its extension: the name is kept as
-/// it is given.
+/// The type of a file whose extension Android doesn't know.
 const ANY_BINARY: &str = "application/octet-stream";
 
 /// A cloud provider may give what it knows of a folder at once and fetch the rest
@@ -56,19 +56,7 @@ const LOADING_TIMEOUT: Duration = Duration::from_secs(10);
 // The dialogs.
 
 /// The question a picker is open for.
-struct Pending {
-    request: i32,
-    id: DialogId,
-    question: Question,
-    shared: Arc<Shared>,
-}
-
-static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
-
-fn take_pending(request: i32) -> Option<Pending> {
-    let mut pending = PENDING.lock().unwrap_or_else(PoisonError::into_inner);
-    pending.take_if(|p| p.request == request)
-}
+static PENDING: PendingQuestion = PendingQuestion::new();
 
 fn failed(e: impl ToString) -> Answer {
     Answer::Failed(DialogError::Other(e.to_string()))
@@ -87,7 +75,7 @@ fn next_request() -> i32 {
 /// Starts the picker for `question`, on Android's main thread.
 pub(crate) fn show(app: &AndroidApp, id: DialogId, question: Question, shared: Arc<Shared>) {
     let request = next_request();
-    *PENDING.lock().unwrap_or_else(PoisonError::into_inner) = Some(Pending {
+    PENDING.set(Pending {
         request,
         id,
         question: question.clone(),
@@ -102,10 +90,7 @@ pub(crate) fn show(app: &AndroidApp, id: DialogId, question: Question, shared: A
             };
             start_picker(env, &activity, request, &question)
         });
-        if let (Err(e), Some(pending)) = (started, take_pending(request)) {
-            let error = failed(format!("can't open the file picker: {}", describe(&e)));
-            pending.shared.answer(pending.id, error);
-        }
+        PENDING.started(request, started.map_err(|e| describe(&e)));
     }));
 }
 
@@ -144,8 +129,8 @@ fn start_picker(
         // Every file: there is no MIME type for most extensions, and a filter would grey the
         // files out.
         let kind = match question {
-            Question::Save { .. } => ANY_BINARY,
-            _ => "*/*",
+            Question::Save { name, .. } => mime_type(env, name)?,
+            _ => "*/*".into(),
         };
         let kind = env.new_string(kind)?;
         env.call_method(
@@ -194,7 +179,7 @@ pub unsafe fn activity_result(
         question,
         shared,
         ..
-    }) = take_pending(request_code)
+    }) = PENDING.take(request_code)
     else {
         return;
     };
@@ -349,7 +334,8 @@ pub(crate) fn create(folder: &str, wanted: &str) -> Result<UserFile> {
     let parent = document::folder_document(folder).ok_or_else(not_a_folder)?;
     let uri = with_resolver(wanted, |env, resolver| {
         let parent = parse_uri(env, &parent)?;
-        let kind = env.new_string(ANY_BINARY)?;
+        let kind = mime_type(env, wanted)?;
+        let kind = env.new_string(kind)?;
         let name = env.new_string(wanted)?;
         let class = env.find_class(jni_str!("android/provider/DocumentsContract"))?;
         let uri = env
@@ -738,6 +724,31 @@ fn parse_uri<'local>(env: &mut Env<'local>, uri: &str) -> jni::errors::Result<JO
 }
 
 /// The text of a Java `String`; `None` for null.
+/// The type Android has for a new file's extension. With another type the provider takes the
+/// extension for a part of the name: a taken `a.txt` would become `a.txt (1)`.
+fn mime_type(env: &mut Env, name: &str) -> jni::errors::Result<String> {
+    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
+    let extension = env.new_string(extension.to_lowercase())?;
+    let class = env.find_class(jni_str!("android/webkit/MimeTypeMap"))?;
+    let map = env
+        .call_static_method(
+            class,
+            jni_str!("getSingleton"),
+            jni_sig!("()Landroid/webkit/MimeTypeMap;"),
+            &[],
+        )?
+        .l()?;
+    let kind = env
+        .call_method(
+            &map,
+            jni_str!("getMimeTypeFromExtension"),
+            jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+            &[JValue::Object(&extension)],
+        )?
+        .l()?;
+    Ok(to_string(env, kind)?.unwrap_or_else(|| ANY_BINARY.into()))
+}
+
 fn to_string(env: &mut Env, text: JObject) -> jni::errors::Result<Option<String>> {
     if text.is_null() {
         return Ok(None);

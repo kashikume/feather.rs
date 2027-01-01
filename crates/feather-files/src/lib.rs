@@ -44,6 +44,8 @@ mod filter;
 mod handle;
 mod local;
 mod name;
+#[cfg(any(target_os = "android", test))]
+mod pending;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
