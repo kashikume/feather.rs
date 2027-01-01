@@ -1,5 +1,5 @@
 //! The hud: a scene of its own holding a tree of widgets, laid out in the window and fed the
-//! mouse.
+//! mouse. The keyboard's part of it is in `focus.rs`.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -13,6 +13,7 @@ use feather::math::Vec2;
 use feather::meshbuilderplane::MeshBuilderPlane;
 use feather::scene::Scene;
 
+use crate::focus::Focus;
 use crate::rect::Rect;
 use crate::scroll::{Samples, Scroll, X, Y};
 use crate::scrollgrid::ScrollGrid;
@@ -79,7 +80,7 @@ impl Store {
         self.slot(id)?.widget.as_deref()
     }
 
-    fn get_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+    pub(crate) fn get_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
         self.slot_mut(id)?.widget.as_deref_mut()
     }
 
@@ -110,11 +111,11 @@ impl Store {
         self.slots.iter_mut().flatten().map(forget).collect()
     }
 
-    fn is_shown(&self, id: WidgetId) -> bool {
+    pub(crate) fn is_shown(&self, id: WidgetId) -> bool {
         self.get(id).is_some_and(|w| w.base().shown())
     }
 
-    fn scroll(&self, id: WidgetId) -> Option<&Scroll> {
+    pub(crate) fn scroll(&self, id: WidgetId) -> Option<&Scroll> {
         self.get(id)?.as_scroll()
     }
 }
@@ -132,6 +133,9 @@ struct Press {
     start: [f32; 2],
     last: [f32; 2],
     samples: Samples,
+    /// It is a click once it ends, if it doesn't scroll until then: only then it moves the keyboard
+    /// focus. A mouse's that can't scroll has done so at once.
+    clicks_at_end: bool,
 }
 
 /// A UI drawn over the app's scenes, in a scene of its own (`scene`), which the app draws
@@ -152,6 +156,10 @@ struct Press {
 /// to move what moves by itself and lay the widgets out again if anything changed (`update` does
 /// only the latter: enough for a hud without scrolling areas).
 ///
+/// So it is with the keyboard: `key_pressed`, `key_repeated` and `key_released` return whether the UI
+/// took the key, and `text_input` takes what the user types. One widget has the keyboard focus
+/// (`set_focus`), shown by a frame (`set_focus_ring`).
+///
 /// In a scrolling area (`ScrollArea`, `ScrollGrid`), a press by finger goes to the widget under it
 /// as anywhere else. Once the finger has moved further than the area's `Scroll::set_drag_distance`,
 /// the hud cancels the widget's press and scrolls instead. Of areas in each other, the innermost
@@ -160,15 +168,15 @@ struct Press {
 ///
 /// UI units are window pixels divided by the scale (`set_scale`).
 pub struct Hud {
-    scene: Scene,
+    pub(crate) scene: Scene,
     root_node: usize,
     camera: usize,
-    square: usize,
-    store: Store,
-    root: Option<WidgetId>,
+    pub(crate) square: usize,
+    pub(crate) store: Store,
+    pub(crate) root: Option<WidgetId>,
     scale: f32,
     window: (u32, u32),
-    dirty: bool,
+    pub(crate) dirty: bool,
     press: Option<Press>,
     /// Set by a widget taking a press that no area may take over (`EventContext::keep_press`).
     keep_press: bool,
@@ -182,6 +190,8 @@ pub struct Hud {
     /// The areas that move by themselves.
     flinging: Vec<WidgetId>,
     events: Vec<UiEvent>,
+    /// The keyboard's.
+    pub(crate) focus: Focus,
 }
 
 impl Hud {
@@ -214,6 +224,7 @@ impl Hud {
             time: None,
             flinging: Vec::new(),
             events: Vec::new(),
+            focus: Focus::default(),
         })
     }
 
@@ -245,6 +256,9 @@ impl Hud {
     /// tree. Handles to it no longer work.
     pub fn remove(&mut self, id: impl Into<WidgetId>) -> Result<()> {
         let id = id.into();
+        if self.focus.widget == Some(id) {
+            self.give_focus(None)?;
+        }
         let Some(slot) = self.store.remove(id) else {
             return Ok(());
         };
@@ -347,6 +361,10 @@ impl Hud {
                 self.hover()?;
             }
         }
+        if self.check_focus()? {
+            self.layout()?;
+        }
+        self.tell_keyboard();
         Ok(())
     }
 
@@ -407,7 +425,7 @@ impl Hud {
         };
         let mut spare = self.get(grid).map(|g| g.spare()).unwrap_or_default();
         if !self.events.is_empty() {
-            spare.retain(|&widget| !self.has_events(widget));
+            spare.retain(|&widget| !self.has_events_of(widget));
         }
         for (item, own) in missing {
             let reused = own.or_else(|| spare.pop());
@@ -438,13 +456,21 @@ impl Hud {
         grid.item_of(of)
     }
 
+    /// Whether `take_events` has any.
+    pub fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     /// Whether an event of `widget` or one inside of it waits for the app.
-    fn has_events(&self, widget: WidgetId) -> bool {
+    fn has_events_of(&self, widget: WidgetId) -> bool {
         let tree = self.tree(widget);
         self.events.iter().any(|e| {
             let (UiEvent::Clicked { widget }
             | UiEvent::ValueChanged { widget, .. }
-            | UiEvent::Scrolled { widget, .. }) = e;
+            | UiEvent::Scrolled { widget, .. }
+            | UiEvent::ItemActivated { widget, .. }
+            | UiEvent::TextChanged { widget }
+            | UiEvent::Confirmed { widget }) = e;
             tree.contains(widget)
         })
     }
@@ -612,6 +638,9 @@ impl Hud {
     /// nothing that takes it, is left to the app.)
     ///
     /// On an area that moves by itself, the press only stops it: it isn't one on what is under it.
+    ///
+    /// A click on a `TextField` gives it the keyboard focus, any other takes the focus away. By mouse
+    /// that is when the button goes down, by finger when it lifts without having scrolled.
     pub fn mouse_down(&mut self, x: f32, y: f32) -> Result<bool> {
         self.update()?;
         if self.press.is_some() {
@@ -661,7 +690,10 @@ impl Hud {
                 })?;
                 match area {
                     Some(path) => path,
-                    None => return Ok(false),
+                    None => {
+                        self.give_focus(None)?;
+                        return Ok(false);
+                    }
                 }
             }
         };
@@ -669,7 +701,12 @@ impl Hud {
             let drags = |id: &WidgetId| self.store.scroll(*id).is_some_and(|s| s.drags(kind));
             press.areas = path.into_iter().filter(drags).collect();
         }
+        press.clicks_at_end = kind == PointerKind::Touch || !press.areas.is_empty();
+        let clicked = (!press.clicks_at_end).then_some(press.widget);
         self.press = Some(press);
+        if let Some(widget) = clicked {
+            self.click_focus(widget, x, y)?;
+        }
         Ok(true)
     }
 
@@ -698,7 +735,15 @@ impl Hud {
                 self.flinging.push(area);
             }
         } else if let Some(widget) = press.widget {
+            // Before the widget tells of its click: what the app does then comes last.
+            if press.clicks_at_end && self.is_over(widget, ui_x, ui_y) {
+                self.click_focus(Some(widget), ui_x, ui_y)?;
+            }
             self.with_event(widget, |w, cx| w.mouse_up(ui_x, ui_y, cx))?;
+        }
+        if press.clicks_at_end && press.scrolling.is_none() && press.widget.is_none() {
+            // On nothing, in an area.
+            self.click_focus(None, ui_x, ui_y)?;
         }
         if self.pointer_kind == PointerKind::Touch {
             // A lifted finger is nowhere.
@@ -765,6 +810,11 @@ impl Hud {
         self.press.is_some()
     }
 
+    fn is_over(&self, id: WidgetId, x: f32, y: f32) -> bool {
+        let base = self.store.get(id).map(|w| w.base());
+        base.is_some_and(|b| b.shown() && b.rect().contains(x, y) && b.shows(x, y))
+    }
+
     fn stop_flings(&mut self) {
         for area in std::mem::take(&mut self.flinging) {
             if let Some(scroll) = self.store.get_mut(area).and_then(|w| w.as_scroll_mut()) {
@@ -793,14 +843,15 @@ impl Hud {
             }
         }
         let Some(root) = self.root else {
-            return Ok(());
+            return self.place_ring();
         };
         for id in self.tree(root).into_iter().rev() {
             self.with_layout(id, |w, cx| w.measure(cx))?;
         }
         let (width, height) = self.size();
         let space = Rect::new(0.0, 0.0, width, height);
-        self.arrange(root, space, None, true, &mut HashSet::new())
+        self.arrange(root, space, None, true, &mut HashSet::new())?;
+        self.place_ring()
     }
 
     /// Gives widget `id` its place in `space`, clipped to `clip`, then its children theirs.
@@ -867,7 +918,7 @@ impl Hud {
 
     /// The root's tree, parents before children (each child after its earlier siblings'
     /// trees).
-    fn tree(&self, root: WidgetId) -> Vec<WidgetId> {
+    pub(crate) fn tree(&self, root: WidgetId) -> Vec<WidgetId> {
         self.walk(root, |_| true)
     }
 
@@ -1001,7 +1052,7 @@ impl Hud {
 
     /// Calls `f` with what `area` scrolls with. If that moves it, the app hears of it and the
     /// widgets are laid out again.
-    fn with_scroll<R>(
+    pub(crate) fn with_scroll<R>(
         &mut self,
         area: WidgetId,
         f: impl FnOnce(&mut Scroll) -> R,

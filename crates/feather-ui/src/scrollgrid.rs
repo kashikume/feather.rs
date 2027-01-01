@@ -1,11 +1,13 @@
 use std::ops::Range;
 
 use anyhow::Result;
+use winit::keyboard::KeyCode;
 
+use crate::focus::KeyInput;
 use crate::rect::Rect;
 use crate::scroll::{scrolling_builder, scrolling_widget, DragScroll, Scroll};
 use crate::scrollbar::Scrollbar;
-use crate::widget::{EventContext, LayoutContext, Widget, WidgetBase, WidgetId};
+use crate::widget::{EventContext, LayoutContext, UiEvent, Widget, WidgetBase, WidgetId};
 
 /// How many rows above and below the view have widgets too: an input that scrolls comes before
 /// the frame that fills the rows it brought into view.
@@ -100,6 +102,11 @@ struct Grid {
 /// When the width or the number of items changes, the item at the top of the view stays there, as
 /// far as there is content below it. So tell the grid *where* items came and went (`insert_items`,
 /// `remove_items`).
+///
+/// With the keyboard the grid is one stop of Tab. While it has the focus the arrows go from item to
+/// item (`focused_item`), also to those out of view, and Enter reports the item
+/// (`UiEvent::ItemActivated`). Left and Right only where several items stand in a row. Tab then goes to
+/// the widgets inside that item, and after them past the grid.
 pub struct ScrollGrid {
     base: WidgetBase,
     scroll: Scroll,
@@ -113,6 +120,9 @@ pub struct ScrollGrid {
     /// Whether they all have one that is up to date.
     filled: bool,
     show_item: Option<usize>,
+    /// The item the keyboard works on, once there was one, and whether the grid has the focus.
+    current: Option<usize>,
+    focused: bool,
 }
 
 impl ScrollGrid {
@@ -134,6 +144,8 @@ impl ScrollGrid {
             wanted: 0..0,
             filled: true,
             show_item: None,
+            current: None,
+            focused: false,
         }
     }
 
@@ -179,6 +191,7 @@ impl ScrollGrid {
         if at < self.items.count && at <= self.anchor.item {
             self.anchor.item += count;
         }
+        self.current = self.current.map(|i| if i >= at { i + count } else { i });
         self.items.count += count;
         for slot in &mut self.slots {
             slot.item = slot.item.map(|i| if i >= at { i + count } else { i });
@@ -198,6 +211,9 @@ impl ScrollGrid {
         let moved = |i: usize| i - (i.clamp(range.start, range.end) - range.start);
         self.anchor.item = moved(self.anchor.item);
         self.items.count -= range.len();
+        // The last one, if none came after them.
+        let last = self.items.count.checked_sub(1);
+        self.current = self.current.and_then(|i| Some(moved(i).min(last?)));
         for slot in &mut self.slots {
             slot.item = slot.item.filter(|i| !range.contains(i)).map(moved);
         }
@@ -210,6 +226,7 @@ impl ScrollGrid {
     pub fn reset(&mut self, count: usize) {
         self.before_change();
         self.items.count = count;
+        self.current = None;
         for slot in &mut self.slots {
             slot.item = None;
         }
@@ -231,6 +248,38 @@ impl ScrollGrid {
     pub fn show_item(&mut self, item: usize) {
         self.scroll.stop();
         self.show_item = Some(item);
+    }
+
+    /// The item the arrows go on from and Enter reports: the last one they went to, else the first
+    /// in view. `None` if there are no items.
+    pub fn focused_item(&self) -> Option<usize> {
+        let last = self.items.count.checked_sub(1)?;
+        Some(
+            self.current
+                .unwrap_or_else(|| self.first_in_view())
+                .min(last),
+        )
+    }
+
+    /// Makes `item` the one the keyboard works on. It gives the grid no focus (`Hud::set_focus`), and
+    /// doesn't scroll (`show_item`).
+    pub fn set_focused_item(&mut self, item: usize) {
+        self.current = (item < self.items.count).then_some(item);
+    }
+
+    /// The first item wholly in view, or else the first one in view.
+    fn first_in_view(&self) -> usize {
+        let view = self.items_in_view();
+        let (Some(grid), position) = (self.grid, self.scroll.position().1) else {
+            return 0;
+        };
+        let cut = self.items.rect(view.start, grid).top < position - 1.0;
+        let next = view.start + grid.columns;
+        if cut && next < view.end {
+            next
+        } else {
+            view.start
+        }
     }
 
     /// The items at least partly in view, as of the last layout.
@@ -355,6 +404,55 @@ impl ScrollGrid {
 impl Widget for ScrollGrid {
     scrolling_widget!();
 
+    fn takes_focus(&self) -> bool {
+        self.items.count > 0
+    }
+
+    /// The item's, whether it has a widget or not.
+    fn focus_rect(&self) -> Rect {
+        let (Some(grid), Some(item)) = (self.grid, self.focused_item()) else {
+            return self.base.rect();
+        };
+        let (rect, view) = (self.items.rect(item, grid), self.scroll.view());
+        let top = view.top + rect.top - self.scroll.position().1;
+        Rect::from_size(view.left + rect.left, top, rect.width(), rect.height())
+    }
+
+    fn focus_changed(&mut self, focused: bool, _cx: &mut EventContext) -> Result<()> {
+        self.focused = focused;
+        if focused {
+            self.current = self.focused_item();
+        }
+        Ok(())
+    }
+
+    fn key_pressed(&mut self, input: &KeyInput, cx: &mut EventContext) -> Result<bool> {
+        let Some(item) = self.focused_item().filter(|_| !input.has_modifier()) else {
+            return Ok(false);
+        };
+        let (columns, count) = (self.columns(), self.items.count);
+        let last_row = (count - 1) / columns;
+        let to = match input.key {
+            KeyCode::Enter | KeyCode::NumpadEnter => {
+                if !input.repeat {
+                    let widget = cx.id();
+                    cx.emit(UiEvent::ItemActivated { widget, item });
+                }
+                return Ok(true);
+            }
+            KeyCode::ArrowUp => item.checked_sub(columns).unwrap_or(item),
+            // The last row may be shorter.
+            KeyCode::ArrowDown if item / columns < last_row => (item + columns).min(count - 1),
+            KeyCode::ArrowDown => item,
+            KeyCode::ArrowLeft if columns > 1 => item.saturating_sub(1),
+            KeyCode::ArrowRight if columns > 1 => (item + 1).min(count - 1),
+            _ => return Ok(false),
+        };
+        self.current = Some(to);
+        cx.request_layout();
+        Ok(true)
+    }
+
     /// Also widgets out of view, which don't get a place and so aren't shown.
     fn children(&self) -> Vec<WidgetId> {
         self.widgets().collect()
@@ -392,6 +490,10 @@ impl Widget for ScrollGrid {
             self.anchor.short = short;
         }
 
+        if self.focused {
+            // After a reset: it is to stay when the grid is scrolled.
+            self.current = self.focused_item();
+        }
         let wanted = self.items_near(ROWS_AROUND);
         if wanted != self.wanted {
             self.wanted = wanted;

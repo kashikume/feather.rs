@@ -272,7 +272,7 @@ impl SoundDemo {
                     }
                 }
                 UiEvent::ValueChanged { value, .. } => self.phrase.seek(value),
-                UiEvent::Scrolled { .. } => {}
+                _ => {}
             }
         }
     }

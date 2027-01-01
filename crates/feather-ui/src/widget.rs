@@ -1,6 +1,6 @@
 //! What every widget has: the `Widget` trait, its common state (`WidgetBase`), handles
-//! (`WidgetId`) and what the hud gives widgets while laying them out or handling the mouse
-//! (`LayoutContext`, `EventContext`).
+//! (`WidgetId`) and what the hud gives widgets while laying them out or handling the mouse and the
+//! keyboard (`LayoutContext`, `EventContext`).
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -11,7 +11,9 @@ use std::marker::PhantomData;
 use anyhow::{anyhow, Result};
 use feather::math::{Mat4, Vec3};
 use feather::scene::Scene;
+use feather::textinput::{ActionKey, TextInput, TextState};
 
+use crate::focus::KeyInput;
 use crate::hud::Store;
 use crate::rect::Rect;
 use crate::scroll::Scroll;
@@ -330,10 +332,11 @@ impl<T: ?Sized> fmt::Debug for WidgetId<T> {
     }
 }
 
-/// Something that happened to a widget because of the mouse; read with `Hud::take_events`.
+/// Something that happened to a widget because of the mouse or the keyboard; read with `Hud::take_events`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UiEvent {
-    /// A button was clicked: pressed and released over it, and enabled all the time.
+    /// A button was clicked: pressed and released over it, and enabled all the time. Or Enter or Space
+    /// was pressed while it had the focus.
     Clicked { widget: WidgetId },
     /// The user changed a scrollbar's value (not reported when the app sets it).
     ValueChanged { widget: WidgetId, value: f64 },
@@ -341,10 +344,19 @@ pub enum UiEvent {
     /// is moved left (`x`) and up (`y`). By the user, or because its size or its content changed;
     /// not reported when the app sets it.
     Scrolled { widget: WidgetId, x: f32, y: f32 },
+    /// Enter was pressed on an item of a `ScrollGrid` that has the focus. (A click on an item is one on
+    /// its widgets.)
+    ItemActivated { widget: WidgetId, item: usize },
+    /// The user changed the text of a `TextField` (not reported when the app does). Until the app
+    /// takes the events, several changes in a row are one.
+    TextChanged { widget: WidgetId },
+    /// The user confirmed the text of a `TextField`, with Enter or the on-screen keyboard's action
+    /// key. It keeps the focus.
+    Confirmed { widget: WidgetId },
 }
 
 /// A widget: a part of the UI with a rectangle, drawn with nodes in the hud's scene, that can
-/// take mouse input. Layouts are widgets that place other widgets (`children`).
+/// take mouse and keyboard input. Layouts are widgets that place other widgets (`children`).
 ///
 /// The hud lays widgets out in two passes, from its root widget down: `measure` (children
 /// before their parent) lets widgets work out their preferred size, then `arrange` (parents
@@ -454,6 +466,56 @@ pub trait Widget: Any + Send + Sync {
         _cx: &mut EventContext,
     ) -> Result<bool> {
         Ok(false)
+    }
+
+    /// Whether the widget can have the keyboard focus now: Tab then stops at it, and it gets keys
+    /// (`key_pressed`) while it has it. A widget for which this becomes false loses the focus. The hud
+    /// draws the frame that shows it (`Hud::set_focus_ring`).
+    fn takes_focus(&self) -> bool {
+        false
+    }
+
+    /// The widgets this one places in the order Tab goes through them, for layouts: as the user reads
+    /// them. By default that of `children`.
+    fn focus_order(&self) -> Vec<WidgetId> {
+        self.children()
+    }
+
+    /// What the frame showing the focus goes around and what is scrolled into view, in the hud's
+    /// units: the widget, or the part of it the keys work on.
+    fn focus_rect(&self) -> Rect {
+        self.base().rect()
+    }
+
+    /// The widget got the focus or lost it.
+    fn focus_changed(&mut self, _focused: bool, _cx: &mut EventContext) -> Result<()> {
+        Ok(())
+    }
+
+    /// The widget, which took the press, was clicked or tapped at `(x, y)`. Returns whether that gives
+    /// it the focus. By default not, and the click takes the focus from whoever has it: keys like Space
+    /// are to stay the app's after a click on a button.
+    fn clicked(&mut self, _x: f32, _y: f32, _cx: &mut EventContext) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// A key was pressed, or repeats, while the widget has the focus. Returns whether the widget takes
+    /// it; else it is the hud's (Tab, Esc) or the app's. What a widget took the press of, it also gets
+    /// the repeats of; what it returns for those doesn't matter.
+    fn key_pressed(&mut self, _input: &KeyInput, _cx: &mut EventContext) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// The text the widget lets the user edit, and what the on-screen keyboard's action key says. For
+    /// one that returns a text, the hud has text input on (`feather::textinput`) while it has the focus,
+    /// and tells the on-screen keyboard of every change.
+    fn text_to_edit(&self) -> Option<(&TextState, ActionKey)> {
+        None
+    }
+
+    /// The user typed something, for a focused widget with a `text_to_edit`.
+    fn text_input(&mut self, _input: &TextInput, _cx: &mut EventContext) -> Result<()> {
+        Ok(())
     }
 
     /// Sets the preferred size (`WidgetBase::set_size`), for building widgets.
@@ -611,7 +673,7 @@ impl LayoutContext<'_> {
     }
 }
 
-/// What a widget gets while handling the mouse.
+/// What a widget gets while handling the mouse and the keyboard.
 pub struct EventContext<'a> {
     pub(crate) scene: &'a mut Scene,
     pub(crate) anchor: usize,
@@ -649,6 +711,13 @@ impl EventContext<'_> {
     /// Reports an event to the app (`Hud::take_events`).
     pub fn emit(&mut self, event: UiEvent) {
         self.events.push(event);
+    }
+
+    /// `emit`, but not again right after the same event, which the app hasn't taken yet.
+    pub(crate) fn emit_once(&mut self, event: UiEvent) {
+        if self.events.last() != Some(&event) {
+            self.events.push(event);
+        }
     }
 
     /// Asks the hud to lay the widgets out again before they are next drawn, e.g. after the

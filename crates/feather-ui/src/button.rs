@@ -6,7 +6,9 @@ use feather::math::{Vec2, Vec4};
 use feather::scene::Scene;
 use feather::text::TextSize;
 use feather::uniform::UniformValue;
+use winit::keyboard::KeyCode;
 
+use crate::focus::KeyInput;
 use crate::hud::Hud;
 use crate::label::{Label, TEXT_Z};
 use crate::rect::Rect;
@@ -81,6 +83,8 @@ impl ButtonLook {
 /// releasing it elsewhere doesn't, so a press can be taken back by moving away. A disabled button
 /// takes the press too, so that it doesn't go to what is behind, but does nothing. Whether a
 /// button is on is up to the app: a click doesn't change it.
+///
+/// Tab gives an enabled button the focus; Enter and Space then click it. A click doesn't.
 ///
 /// In every frame, set the states through the hud: `Hud::set_button_enabled`,
 /// `Hud::set_button_on`, `Hud::set_button_text` and `Hud::set_button_icon` do nothing when nothing
@@ -384,29 +388,41 @@ impl Button {
 
     /// Cuts off what of `label`, which is at `(x, y)`, is outside the button's room.
     fn cut(&self, label: &Label, x: f32, y: f32, cx: &mut LayoutContext) -> Result<()> {
-        let (rect, size) = (self.base.rect(), label.text_size());
-        let (left, right) = (self.padding[0], rect.width() - self.padding[0]);
-        // Only then, as texts in different clips aren't drawn together.
-        let outside = x < left - TOLERANCE
-            || x + size.width > right + TOLERANCE
-            || y < -TOLERANCE
-            || y + size.height > rect.height() + TOLERANCE;
-        let clip = outside.then(|| {
-            ClipRect::new(
-                Vec2::new(left - x, y - rect.height()),
-                Vec2::new(right - x, y),
-            )
-        });
-        let Some(node) = label.text_node() else {
-            return Ok(());
-        };
-        if let Some(node) = cx.scene().get_node_mut(node) {
-            if node.get_clip() != clip {
-                node.set_clip(clip);
-            }
-        }
-        Ok(())
+        let (rect, padding) = (self.base.rect(), self.padding[0]);
+        let room = Rect::new(padding, 0.0, rect.width() - padding, rect.height());
+        cut_label(label, x, y, room, cx)
     }
+}
+
+/// Cuts off what of `label`, which is at `(x, y)` in a widget, is outside of `room` there.
+pub(crate) fn cut_label(
+    label: &Label,
+    x: f32,
+    y: f32,
+    room: Rect,
+    cx: &mut LayoutContext,
+) -> Result<()> {
+    let size = label.text_size();
+    // Only then, as texts in different clips aren't drawn together.
+    let outside = x < room.left - TOLERANCE
+        || x + size.width > room.right + TOLERANCE
+        || y < room.top - TOLERANCE
+        || y + size.height > room.bottom + TOLERANCE;
+    let clip = outside.then(|| {
+        ClipRect::new(
+            Vec2::new(room.left - x, y - room.bottom),
+            Vec2::new(room.right - x, y - room.top),
+        )
+    });
+    let Some(node) = label.text_node() else {
+        return Ok(());
+    };
+    if let Some(node) = cx.scene().get_node_mut(node) {
+        if node.get_clip() != clip {
+            node.set_clip(clip);
+        }
+    }
+    Ok(())
 }
 
 /// The size of a button's contents, and where they are in it.
@@ -419,7 +435,7 @@ struct Contents {
 }
 
 /// Gives the text of `label` a colour of its own, or that of its material.
-fn set_color(scene: &mut Scene, label: Option<&Label>, color: Option<Vec4>) {
+pub(crate) fn set_color(scene: &mut Scene, label: Option<&Label>, color: Option<Vec4>) {
     let node = label.and_then(|l| l.text_node());
     let Some(node) = node.and_then(|n| scene.get_node_mut(n)) else {
         return;
@@ -535,6 +551,25 @@ impl Widget for Button {
         }
         self.show_state(cx.scene())
     }
+
+    fn takes_focus(&self) -> bool {
+        self.enabled
+    }
+
+    fn key_pressed(&mut self, input: &KeyInput, cx: &mut EventContext) -> Result<bool> {
+        let clicks = matches!(
+            input.key,
+            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space
+        );
+        if !clicks || input.has_modifier() {
+            return Ok(false);
+        }
+        if !input.repeat {
+            let widget = cx.id();
+            cx.emit(UiEvent::Clicked { widget });
+        }
+        Ok(true)
+    }
 }
 
 /// What an app sets on its buttons in every frame, e.g. from a table of commands. Setting what is
@@ -545,7 +580,9 @@ impl Hud {
         if self.get(button).is_none_or(|b| b.enabled == enabled) {
             return Ok(());
         }
-        self.change_state(button, |b| b.set_enabled(enabled))
+        self.change_state(button, |b| b.set_enabled(enabled))?;
+        self.check_focus()?;
+        Ok(())
     }
 
     /// Switches a button on or off (`Button::set_on`), at once and without a layout.

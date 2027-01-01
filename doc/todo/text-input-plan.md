@@ -47,7 +47,7 @@ Polish letters included. guitarprompter.rs needs it for the library's search and
 (`doc/todo/engine-requests.md` there, number 5).
 
 This is the input layer only. The text field (cursor, selection, clipboard, drawing) and keyboard focus in
-`feather-ui` come later and are built on it.
+`feather-ui` come later and are built on it: [keyboard-focus-plan.md](keyboard-focus-plan.md).
 
 ## What C++ does
 

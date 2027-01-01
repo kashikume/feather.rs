@@ -266,6 +266,27 @@ impl Scroll {
         }
     }
 
+    /// How far to move so that `rect` (in the hud's units, as of the last layout) is in view; zero if
+    /// it is.
+    pub(crate) fn way_to(&self, rect: Rect) -> [f32; 2] {
+        let spans = [
+            (rect.left - self.view.left, rect.width(), self.view.width()),
+            (rect.top - self.view.top, rect.height(), self.view.height()),
+        ];
+        [X, Y].map(|axis| {
+            let (start, size, view) = spans[axis];
+            let position = self.position[axis];
+            let start = start + position;
+            let to = showing(position, start, start + size, view).clamp(0.0, self.max[axis]);
+            let way = to - position;
+            if way.abs() > FITS {
+                way
+            } else {
+                0.0
+            }
+        })
+    }
+
     /// How far a turn of the wheel with the pointer at `(x, y)` moves, across and down. With
     /// `sideways`, a wheel that turns up and down scrolls an area that only goes across.
     pub(crate) fn wheel(&self, lines: [f32; 2], x: f32, y: f32, sideways: bool) -> [f32; 2] {
@@ -397,7 +418,7 @@ impl Scroll {
                 (show.top, show.bottom, self.view.height()),
             ];
             for (position, (start, end, view)) in self.position.iter_mut().zip(spans) {
-                *position = position.max(end - view).min(start);
+                *position = showing(*position, start, end, view);
             }
             self.set_by_app = true;
         }
@@ -528,6 +549,12 @@ impl Scroll {
     pub(crate) fn laid_out(&mut self) {
         self.set_by_app = false;
     }
+}
+
+/// The position nearest to `position` that shows `start..end` in a view of size `view`; its beginning
+/// if it doesn't fit.
+fn showing(position: f32, start: f32, end: f32, view: f32) -> f32 {
+    position.max(end - view).min(start)
 }
 
 /// Where a finger was at the last frames' times, to know how fast it lets go. Moves come between

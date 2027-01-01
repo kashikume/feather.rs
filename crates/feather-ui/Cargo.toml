@@ -9,6 +9,7 @@ feather.workspace = true
 anyhow.workspace = true
 cgmath.workspace = true
 log.workspace = true
+winit.workspace = true
 
 [build-dependencies]
 feather-build.workspace = true

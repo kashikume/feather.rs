@@ -4184,24 +4184,36 @@ mod tests {
     fn text_input_demo_edits_its_line() {
         use super::super::demo_037_text_input::TextInputDemo;
         use feather::textinput::TextState;
+        use feather_ui::{Rect, Widget};
+        fn state(demo: &mut TextInputDemo) -> TextState {
+            let (hud, field) = demo.hud();
+            hud.get(field).unwrap().state().clone()
+        }
+        /// The field and its cursor, in UI units.
+        fn field(demo: &mut TextInputDemo) -> (Rect, Rect) {
+            let (hud, field) = demo.hud();
+            let field = hud.get(field).unwrap();
+            (field.base().rect(), field.cursor_rect())
+        }
         let mut demo = TextInputDemo::new(&SourceAssets).unwrap();
         demo.on_resized(2340, 1080).unwrap();
-        // A click in the field starts typing, with the cursor where it was clicked.
-        let (field, _) = demo.field();
-        let y = (field.top + field.bottom) / 2.0;
+        let scale = 1080.0 / 768.0;
+        // A click in the field starts typing.
+        let (rect, _) = field(&mut demo);
+        let (x, y) = (rect.right - 1.0, (rect.top + rect.bottom) / 2.0);
         assert!(!demo.wants_keys());
-        demo.on_mouse_button(MouseButton::Left, true, field.right - 1.0, y)
-            .unwrap();
+        demo.on_mouse_button(MouseButton::Left, true, x * scale, y * scale).unwrap();
+        demo.on_mouse_button(MouseButton::Left, false, x * scale, y * scale).unwrap();
         assert!(demo.wants_keys());
-        assert_eq!(demo.state().0.selection, 8..8);
 
+        demo.on_text_input(&TextInput::Typed("ab")).unwrap();
         demo.on_text_input(&TextInput::Typed("ł😀")).unwrap();
-        assert_eq!(demo.state().0.text, "Tap hereł😀");
+        assert_eq!(state(&mut demo), TextState::new("abł😀"));
         demo.on_key_pressed(KeyCode::Backspace).unwrap();
         demo.on_key_repeated(KeyCode::Backspace).unwrap();
-        demo.on_key_repeated(KeyCode::ArrowLeft).unwrap();
+        demo.on_key_pressed(KeyCode::ArrowLeft).unwrap();
         demo.on_key_pressed(KeyCode::Delete).unwrap();
-        assert_eq!(demo.state().0, &TextState::new("Tap her"));
+        assert_eq!(state(&mut demo), TextState::new("a"));
 
         // The on-screen keyboard's text; then its area, and a text wider than the field.
         let edited = TextState {
@@ -4210,17 +4222,48 @@ mod tests {
             composing: Some(796..800),
         };
         demo.on_text_input(&TextInput::Edited(&edited)).unwrap();
-        assert_eq!(demo.state().0, &edited);
+        assert_eq!(state(&mut demo), edited);
         demo.on_keyboard_area_changed(600).unwrap();
-        let (field, cursor) = demo.field();
-        assert!(field.bottom <= 480.0 && field.top > 0.0, "{field:?}");
-        assert!(cursor > field.left && cursor < field.right, "{cursor}");
+        let (rect, cursor) = field(&mut demo);
+        assert!(rect.bottom * scale <= 480.0 && rect.top > 0.0, "{rect:?}");
+        assert!(cursor.left > rect.left && cursor.right < rect.right, "{cursor:?}");
         demo.on_keyboard_area_changed(0).unwrap();
-        assert!(demo.field().0.bottom > 800.0);
+        assert!(field(&mut demo).0.bottom * scale > 800.0);
 
         demo.on_text_input(&TextInput::Action).unwrap();
         assert!(!demo.wants_keys());
-        assert_eq!(demo.state().0.composing, None);
+        assert_eq!(state(&mut demo).composing, None);
+        // By keyboard to the first button, which gives the focus to the field.
+        demo.on_key_pressed(KeyCode::Tab).unwrap();
+        assert!(!demo.wants_keys());
+        demo.on_key_pressed(KeyCode::Enter).unwrap();
+        assert!(demo.wants_keys());
+    }
+
+    #[test]
+    fn cards_are_marked_with_the_keyboard() {
+        use super::super::demo_033_cards::CardsDemo;
+        let mut demo = CardsDemo::with_cards(&SourceAssets, 1000).unwrap();
+        demo.on_resized(1600, 900).unwrap();
+        assert!(!demo.wants_keys());
+        demo.on_key_pressed(KeyCode::Tab).unwrap();
+        assert!(demo.wants_keys());
+        demo.on_key_pressed(KeyCode::ArrowDown).unwrap();
+        for _ in 0..20 {
+            demo.on_key_repeated(KeyCode::ArrowDown).unwrap();
+        }
+        demo.on_key_pressed(KeyCode::Enter).unwrap();
+        demo.update(0.1).unwrap();
+        let grid = demo.parts().0;
+        let item = demo.hud().get(grid).unwrap().focused_item().unwrap();
+        assert!(item > 20);
+        let (_, button) = demo.card(item);
+        let label = demo.hud().get(button).unwrap().get_label().unwrap();
+        assert_eq!(label.text(), "Unmark");
+        // On to the card's own button, where the arrows are the app's again.
+        demo.on_key_pressed(KeyCode::Tab).unwrap();
+        assert_eq!(demo.hud().focus(), Some(button.into()));
+        assert!(!demo.wants_keys());
     }
 
     #[test]

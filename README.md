@@ -187,11 +187,11 @@ goes to the demo alone.
 | 30   | Sound       | A guitar phrase playing over and over, with a line moving over its waveform where it is heard; a click on the waveform goes there. `-` and `+` slow it down to 20 % without changing its pitch, `L` turns a low pass on, `Space` pauses it. `1`–`4` play short sounds over it and over each other. Every key has a button too. Below, the mixer's numbers: voices, clipped samples, the longest mix and how much of its time it took, underruns. The sounds are made by `tools/make_sounds.py`. See [Sound](#sound) |
 | 31   | Ribbons     | Strips built from pairs of points (`MeshBuilderRibbon`), textured and lit: on a board five like the tails Guitar Prompter gives to long notes (straight, a bend, a vibrato, a tremolo and a slide), and above them a waving pennant that ends in a point, its mesh built again for every frame. The arrow heads of the texture (made by `tools/scripts/make_ribbon_texture.py`) point from the first pair to the last |
 | 32   | Files       | The system's file dialogs and the files they give. Buttons, or `1`–`8`: open a file, choose where to save one, choose a folder; play a sound, read again, write the saved file (in turn longer and shorter), make a file in the folder, forget everything. The text shows each file's name, size and beginning, and the folder's files, subfolders included, with the time it took. What was chosen is opened again at the next start. The marker on top moves on, and the sound plays, while a dialog is open on Windows. See [Files the user chooses](#files-the-user-chooses) |
-| 33   | Cards       | A list of 1000 cards, as many in a row as have room, each with a text and a button that marks it: only the cards in view have widgets (`ScrollGrid`). Beside it a small board of 64 buttons that scrolls both ways (`ScrollArea`). Drag either with a finger and let go, turn the wheel, or use the scrollbars; a tap on a button clicks it, a finger that moves on from there scrolls. Buttons add a card on top, remove the first in view, go to card 500, and let the mouse drag too. See [Scrolling](#scrolling) |
+| 33   | Cards       | A list of 1000 cards, as many in a row as have room, each with a text and a button that marks it: only the cards in view have widgets (`ScrollGrid`). Beside it a small board of 64 buttons that scrolls both ways (`ScrollArea`). Drag either with a finger and let go, turn the wheel, or use the scrollbars; a tap on a button clicks it, a finger that moves on from there scrolls. Buttons add a card on top, remove the first in view, go to card 500, and let the mouse drag too. With the keyboard: Tab goes to the cards, the arrows from card to card, and Enter marks one. See [Scrolling](#scrolling) |
 | 34   | Stacks      | Layouts that place any number of widgets (`Stack`), in each other: a row of buttons, a row of three parts that share its width as 1 : 2 : 3, a form, and cards as wide as their titles that wrap again when the window is resized, in an area that scrolls as far as they go. A card's button puts it first; the buttons at the top add and remove cards and hide every third. See [Stacks](#stacks) |
 | 35   | Buttons     | Every look of a `Button` side by side: normal, under the pointer, pressed, on and disabled. A toolbar of icons and a menu made from one table of commands, which says in every frame what each one's text and icon are, whether it is on and whether it can be clicked; the menu's texts start at the same place with and without an icon. `Enable the next` enables and disables the button beside it, and `Po polsku` changes the language, which the buttons' sizes follow. Below them contents at the left, in the middle, at the right, and a text too long for its button. See [Buttons](#buttons) |
 | 36   | Display     | What the engine tells of the screen: the scale factor and the safe area's insets in numbers, the safe area outlined (what is outside it is red), and a square of 48 dp in each of its corners. Its units are density-independent pixels. See [The screen](#the-screen) |
-| 37   | Text input  | A line of text typed with a physical or an on-screen keyboard: click or tap it. It shows the cursor, the selection and what the on-screen keyboard is composing (underlined), and stays above that keyboard; buttons start, stop, clear, replace and select; the latest events are listed. While it types, the arrows and `H` are its own. See [Text input](#text-input) |
+| 37   | Text input  | A `TextField`, typed into with a physical or an on-screen keyboard: click or tap it, or press Tab. It shows the cursor, the selection and what the on-screen keyboard is composing (underlined), and stays above that keyboard; buttons start, stop, clear, replace, select and disable; the latest events are listed, each key with who took it, the UI or the app. While it types, the arrows and `H` are its own. See [Text fields](#text-fields) |
 | 38   | Skybox      | A sky from six pictures (a cube map) around a plate with a chrome ball that reflects it, a pane of coloured glass it shows through, and a mirror that shows the sky behind the camera. Drag to go round the ball and to look up and down; it rests while nothing is dragged. The pictures are made by `tools/scripts/make_sky.py`. See [Sky](#sky) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
@@ -891,7 +891,8 @@ fn on_text_input(&mut self, input: &TextInput) -> Result<()> {
   size, and the app moves what it hides. 0 when it is hidden or floats.
 
 `start`, `set` and `stop` can be called from any callback and any thread, and wake an app that rests. They are the
-input alone: a text field (drawing, selecting with the mouse, the clipboard) is not in `feather-ui` yet.
+input alone. `feather-ui` has a text field built on it, which does all of the above: see
+[Text fields](#text-fields).
 
 Not supported: input methods on Windows, as for Chinese and Japanese (they are switched off), and Alt with digits on the
 number pad. On Android such keyboards work through composing like any other; not tried.
@@ -1464,6 +1465,7 @@ hud.set_root(Some(root.into()));
 // on_update: hud.advance(time)?;  (lays the widgets out when something changed, moves what is flung)
 // on_pointer_kind: hud.set_pointer_kind(kind);
 // on_mouse_*: if !hud.mouse_down(x, y)? { /* the app's own handling */ }
+// on_key_*: if !hud.key_pressed(key)? { /* the app's shortcuts */ }
 for event in hud.take_events() {
     if event == (UiEvent::Clicked { widget: next.into() }) { /* ... */ }
 }
@@ -1474,7 +1476,7 @@ for event in hud.take_events() {
   `Spacer`, `Label` (a `Text` as big as it is), `Button` (a text, an icon or both, on, off
   or disabled, a `Clicked` event when released over it, see [Buttons](#buttons)), `Scrollbar` (vertical or horizontal: range, page,
   value, knob dragging, paging clicks, wheel, `ValueChanged` events, hiding itself when there is
-  nothing to scroll), `ScrollArea` and `ScrollGrid` (see [Scrolling](#scrolling)). Apps can write their own by implementing `Widget`, like the test app's
+  nothing to scroll), `TextField` (see [Text fields](#text-fields)), `ScrollArea` and `ScrollGrid` (see [Scrolling](#scrolling)). Apps can write their own by implementing `Widget`, like the test app's
   info panel and demo 21's list.
 - **Layout**: each widget has a preferred size, an alignment per axis (`Fill`, `Start`,
   `Center`, `End`), a margin and a visibility (`Automatic`, `Gone`, `Invisible`, `Visible`). The
@@ -1493,6 +1495,78 @@ for event in hud.take_events() {
 - **Hover follows the layout**: widgets hear `mouse_move` again after they were laid out, so what is
   scrolled under a pointer that stands still lights up, and what is scrolled away goes dark. An app
   must pass `on_mouse_left` on (`Hud::mouse_left`), or the hud takes the pointer to be still there.
+
+#### Keyboard focus
+
+One widget has the keyboard focus. The app passes its keys on; what the hud doesn't take is a shortcut:
+
+```rust
+hud.set_focus_ring(focus_material, 2.0)?;      // once; without it the focus isn't seen
+
+fn on_key_pressed(&mut self, key: KeyCode) -> Result<()> {
+    if !self.hud.key_pressed(key)? { self.shortcut(key); }
+    Ok(())
+}
+// The same with on_key_repeated and hud.key_repeated, on_key_released and hud.key_released,
+// and for text fields: on_text_input: self.hud.text_input(input)?;
+
+hud.set_focus(search)?;                        // also clear_focus, focus, move_focus
+```
+
+- **Pass on every key**, also Shift, Ctrl and Alt alone, and the releases. Whoever took the press of a key has it until it
+  is let go: an Enter that closed a field doesn't become the app's while it is held.
+- **Tab and Shift + Tab** go through the widgets that are shown and enabled, and scroll them into view (reported as
+  `Scrolled`). The order is that of the layouts, a `LayoutNswe`'s being north, west, center, east, south. **Enter and
+  Space** click the focused button, **Esc** takes the focus away.
+- **A click never gives a button the focus**, so Space stays the app's after one. Only text fields get it by click or tap;
+  a click anywhere else takes it away. To have it back after a click on, say, a button that clears the field, call `set_focus`.
+- **Arrows** don't move between widgets. In a `ScrollGrid` they go from item to item, also to those without a widget yet, and
+  Enter reports `UiEvent::ItemActivated`. Left and Right only if several items stand in a row. The grid is one stop of Tab;
+  the next ones are the widgets inside the current item (`focused_item`), not those of the other items.
+- **The frame** is drawn by the hud just inside the focused widget, or around the grid's item, the same for all widgets.
+- **A widget that is removed, hidden or disabled** loses the focus. Scrolled out of view it keeps it, but in a
+  `ScrollGrid` its item may lose its widget, and the focus with it.
+- **Widgets of your own** say `takes_focus` and handle `key_pressed`. `focus_rect` puts the frame around a part of them;
+  a layout whose children aren't in reading order has a `focus_order`.
+
+#### Text fields
+
+A `TextField` is one line of text with a cursor. It moves sideways when the text is wider.
+
+```rust
+let search = hud.add(
+    TextField::new(text, text_material)                       // a TextBuilder, as for a Label
+        .material(normal)
+        .material_for(TextFieldLook::Focused, focused)
+        .material_for(TextFieldLook::Disabled, disabled)
+        .cursor_material(cursor).selection_material(selection).composing_material(line)
+        .hint(Label::new(hint_text, hint_material, "Search"))
+        .padding(8.0, 6.0)
+        .action(ActionKey::Search),
+)?;
+
+for event in hud.take_events() {
+    match event {
+        UiEvent::TextChanged { .. } => filter(hud.get(search).unwrap().text()),
+        UiEvent::Confirmed { .. } => hud.clear_focus()?,      // also hides the on-screen keyboard
+        _ => {}
+    }
+}
+```
+
+- **The focus switches text input** (`textinput`) on and off; the app never calls `textinput` for it. A tap on the field that
+  has the focus shows a keyboard the user has hidden.
+- **Keys**: it takes those that type, with Shift and AltGr too, and Backspace, Delete, Left, Right, Home, End and Enter. F keys,
+  Up, Down, and letters with Ctrl or Alt are the app's. The right Alt counts as AltGr on every layout.
+- **A shortcut that gives it the focus** isn't typed into it.
+- **Confirming**, with Enter or the on-screen keyboard's action key, keeps the focus.
+- **The app's text**: `text`, `set_text`, `clear`, `select_all`, and `Hud::set_field_text` and `set_field_enabled`, which
+  do nothing when nothing changes. Not reported as `TextChanged`.
+- **A finger** that begins on it scrolls the area it is in; only a tap gives it the focus.
+- **Above the on-screen keyboard**: the app makes room (`on_keyboard_area_changed`). If the field is in an area that got smaller
+  by that, `Hud::show_focus` scrolls it into view again.
+
+Not supported: selecting with the mouse or Shift, the clipboard, moving by words.
 
 #### Buttons
 

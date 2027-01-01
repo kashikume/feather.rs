@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Result};
 use winit::event::MouseButton;
+use winit::keyboard::KeyCode;
 
 use feather::assetsprovider::AssetsProvider;
 use feather::featherapp::{NextFrame, PointerKind};
@@ -82,6 +83,8 @@ struct Card {
 ///
 /// Drag them with a finger and let go, turn the wheel over them, or use the scrollbars. A tap on
 /// a card's button marks the card; a finger that moves on from there scrolls.
+///
+/// With the keyboard: Tab goes to the cards, the arrows from card to card, and Enter marks one.
 pub struct CardsDemo {
     hud: Hud,
     grid: WidgetId<ScrollGrid>,
@@ -166,7 +169,10 @@ impl CardsDemo {
             bar
         };
 
+        let focus = material("Focus")?;
+
         let mut hud = Hud::new(scene)?;
+        hud.set_focus_ring(focus, 3.0)?;
         let grid = ScrollGrid::new(count, CARD_WIDTH, CARD_HEIGHT)
             .gap(CARD_GAP)
             .vertical_bar(bar(Scrollbar::vertical()))
@@ -256,8 +262,10 @@ impl CardsDemo {
     fn show(&mut self) -> Result<()> {
         self.hud.update()?;
         for event in self.hud.take_events() {
-            if let UiEvent::Clicked { widget } = event {
-                self.clicked(widget);
+            match event {
+                UiEvent::Clicked { widget } => self.clicked(widget),
+                UiEvent::ItemActivated { item, .. } => self.mark(item),
+                _ => {}
             }
         }
         self.fill()?;
@@ -280,17 +288,21 @@ impl CardsDemo {
 
     fn clicked(&mut self, widget: WidgetId) {
         if let Some(item) = self.hud.item_of(self.grid, widget) {
-            let song = &mut self.songs[item];
-            song.marked = !song.marked;
-            let what = if song.marked { "Marked" } else { "Unmarked" };
-            self.last = format!("{what} {}", song.title);
-            self.hud.get_mut(self.grid).unwrap().refresh_item(item);
+            self.mark(item);
         } else if let Some(tile) = self.tiles.iter().position(|&t| t == widget) {
             let (row, column) = (tile / TILES, tile % TILES);
             self.last = format!("Tile {}{}", (b'A' + row as u8) as char, column + 1);
         } else if let Some(&(_, action)) = self.buttons.iter().find(|b| b.0 == widget) {
             self.act(action);
         }
+    }
+
+    fn mark(&mut self, item: usize) {
+        let song = &mut self.songs[item];
+        song.marked = !song.marked;
+        let what = if song.marked { "Marked" } else { "Unmarked" };
+        self.last = format!("{what} {}", song.title);
+        self.hud.get_mut(self.grid).unwrap().refresh_item(item);
     }
 
     fn act(&mut self, action: Action) {
@@ -418,6 +430,26 @@ impl Demo for CardsDemo {
             self.hud.set_scale(height as f32 / UI_HEIGHT);
         }
         self.show()
+    }
+
+    /// The arrows, while they go from card to card.
+    fn wants_keys(&self) -> bool {
+        self.hud.focus() == Some(self.grid.into())
+    }
+
+    fn on_key_pressed(&mut self, key: KeyCode) -> Result<()> {
+        self.hud.key_pressed(key)?;
+        Ok(())
+    }
+
+    fn on_key_repeated(&mut self, key: KeyCode) -> Result<()> {
+        self.hud.key_repeated(key)?;
+        Ok(())
+    }
+
+    fn on_key_released(&mut self, key: KeyCode) -> Result<()> {
+        self.hud.key_released(key)?;
+        Ok(())
     }
 
     fn on_pointer_kind(&mut self, kind: PointerKind) -> Result<()> {

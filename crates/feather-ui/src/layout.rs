@@ -124,6 +124,13 @@ impl Widget for LayoutNswe {
         self.slots.iter().flatten().copied().collect()
     }
 
+    /// From the top down, and from left to right.
+    fn focus_order(&self) -> Vec<WidgetId> {
+        use Slot::*;
+        let order = [North, West, Center, East, South];
+        order.into_iter().filter_map(|s| self.get(s)).collect()
+    }
+
     fn arrange(&mut self, cx: &mut LayoutContext) -> Result<Vec<(WidgetId, Rect)>> {
         let width = |id| {
             let widget = cx.widget(id).filter(|w| w.takes_space());

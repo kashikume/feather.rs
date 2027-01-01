@@ -27,6 +27,16 @@
   ],
   "materials": [
     {
+      "name": "Focus",
+      "shader": "Panel",
+      "uniforms": { "color": { "vec4": [0.3, 0.65, 1.0, 1.0] } }
+    },
+    {
+      "name": "Field off",
+      "shader": "Panel",
+      "uniforms": { "color": { "vec4": [0.06, 0.06, 0.065, 1.0] } }
+    },
+    {
       "name": "Field",
       "shader": "Panel",
       "uniforms": { "color": { "vec4": [0.02, 0.03, 0.06, 1.0] } }

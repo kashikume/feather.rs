@@ -47,6 +47,8 @@ hand: so this says what the app does with a gesture, not how it feels.
   glass's corners, as screenshots don't show them.
 - **Text input** ([text-input-plan.md](text-input-plan.md)), demo 37, was checked with injected taps and keys. Left: suggestions,
   autocorrection, swiping and composing; a real keyboard; a floating on-screen one.
+- **Keyboard focus and the text field** ([keyboard-focus-plan.md](keyboard-focus-plan.md)), demos 33 and 37, only build so far.
+  Left: all of it on the phone.
 - **Resting** ([resting-plan.md](resting-plan.md)), demos 33 and 35 were checked with injected touches. Left: rotating
   while at rest; whether the first touch after a long rest feels late; the battery and the temperature over 10
   minutes, at rest and not, without the charger.
