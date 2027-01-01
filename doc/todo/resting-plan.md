@@ -180,3 +180,5 @@ frames are drawn (the system's counter gave nothing), and how the first touch af
   sound starts. The idea: close the output only after a longer silence, say 10 s, so that a short pause still
   ends at once and only a long one costs the time to open it again. That plan begins with measuring this time
   on the Galaxy S25, also with Bluetooth headphones: that it can be heard is an assumption so far.
+  Written: [audio-resting-plan.md](audio-resting-plan.md). It proposes to stop the output, as C++ did, instead
+  of closing it.
