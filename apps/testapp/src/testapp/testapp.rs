@@ -51,6 +51,7 @@ use super::demo_030_sound::SoundDemo;
 use super::demo_031_ribbons::RibbonsDemo;
 use super::demo_032_files::FilesDemo;
 use super::demo_033_cards::CardsDemo;
+use super::demo_034_stacks::StacksDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -351,6 +352,10 @@ pub const DEMOS: &[DemoInfo] = &[
     DemoInfo {
         name: "Cards",
         create: |cx| Ok(Box::new(CardsDemo::new(cx.assets)?)),
+    },
+    DemoInfo {
+        name: "Stacks",
+        create: |cx| Ok(Box::new(StacksDemo::new(cx.assets)?)),
     },
 ];
 
@@ -3742,6 +3747,75 @@ mod tests {
         demo.on_mouse_cancelled().unwrap();
         let (x, y) = demo.hud().get(small).unwrap().scroll().position();
         assert!(x > 80.0 && y > 80.0, "{x} {y}");
+    }
+
+    #[test]
+    fn stacks_demo_wraps_and_changes_its_cards() {
+        use super::super::demo_034_stacks::{Action, StacksDemo};
+        use feather_ui::{Rect, Widget, WidgetId};
+        let mut demo = StacksDemo::new(&SourceAssets).unwrap();
+        fn rect(demo: &mut StacksDemo, id: impl Into<WidgetId>) -> Rect {
+            demo.hud().widget(id).unwrap().base().rect()
+        }
+        fn click(demo: &mut StacksDemo, id: impl Into<WidgetId>) {
+            let rect = rect(demo, id);
+            let (x, y) = (
+                (rect.left + rect.right) / 2.0,
+                (rect.top + rect.bottom) / 2.0,
+            );
+            for pressed in [true, false] {
+                demo.on_mouse_button(MouseButton::Left, pressed, x, y)
+                    .unwrap();
+            }
+            demo.update(0.1).unwrap();
+        }
+        // How many lines the cards are in, and whether they end inside the list.
+        fn lines(demo: &mut StacksDemo) -> usize {
+            let list = rect(demo, demo.cards());
+            let mut tops = Vec::new();
+            for (card, _) in demo.shown_cards() {
+                let card = rect(demo, card);
+                assert!(card.right <= list.right + 0.01 && card.bottom <= list.bottom + 0.01);
+                if tops.last() != Some(&card.top) {
+                    tops.push(card.top);
+                }
+            }
+            tops.len()
+        }
+
+        demo.on_resized(2000, 768).unwrap();
+        let wide = lines(&mut demo);
+        demo.on_resized(1000, 768).unwrap();
+        let narrow = lines(&mut demo);
+        assert!(wide < narrow, "{wide} {narrow}");
+
+        // The parts share the row as 1 : 2 : 3, without a gap.
+        let [a, b, c] = demo.parts().map(|p| rect(&mut demo, p));
+        assert_eq!((a.right, b.right), (b.left, c.left));
+        assert!((b.width() - 2.0 * a.width()).abs() < 0.01);
+        assert!((c.width() - 3.0 * a.width()).abs() < 0.01);
+
+        // A card's button puts it first.
+        let count = demo.shown_cards().len();
+        let (card, button) = demo.shown_cards()[1];
+        click(&mut demo, button);
+        assert_eq!(demo.shown_cards()[0].0, card);
+
+        let button = demo.button(Action::Hide);
+        click(&mut demo, button);
+        assert!(demo.shown_cards().len() < count);
+        assert!(lines(&mut demo) < narrow);
+        click(&mut demo, button);
+        assert_eq!(demo.shown_cards().len(), count);
+
+        let button = demo.button(Action::Add);
+        click(&mut demo, button);
+        assert_eq!(demo.shown_cards().len(), count + 1);
+        let button = demo.button(Action::Remove);
+        click(&mut demo, button);
+        click(&mut demo, button);
+        assert_eq!(demo.shown_cards().len(), count - 1);
+        lines(&mut demo);
     }
 
     /// Not a test: times the CPU's work for a frame of demo 33, at rest and while a finger drags

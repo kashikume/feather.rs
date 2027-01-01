@@ -7,9 +7,10 @@ use crate::widget::{EventContext, LayoutContext, Widget, WidgetBase, WidgetId};
 
 /// A view of a widget that may be larger than it, moved by finger, wheel and scrollbars.
 ///
-/// The widget is as large as it prefers to be (`WidgetBase::width` and `height`, with its
-/// margins), and at least as large as the view; in a direction the area doesn't scroll, exactly as
-/// large as the view. It is cut at the view's edges, for the mouse too.
+/// The widget is as large as it prefers to be (with its margins), and at least as large as the view;
+/// in a direction the area doesn't scroll, exactly as large as the view. Its height is the one it
+/// prefers at the width it gets (`Widget::height_at`), so a `Stack` that wraps can be scrolled up and
+/// down. It is cut at the view's edges, for the mouse too.
 ///
 /// The whole widget is laid out whenever something changes, also what is out of view. For a long
 /// list use `ScrollGrid`.
@@ -76,9 +77,9 @@ impl Widget for ScrollArea {
 
     fn arrange(&mut self, cx: &mut LayoutContext) -> Result<Vec<(WidgetId, Rect)>> {
         let content = self.content.and_then(|id| cx.widget(id));
-        let (width, height) = match content {
-            Some(w) if w.takes_space() => (w.base().outer_width(), w.base().outer_height()),
-            _ => (0.0, 0.0),
+        let width = match content {
+            Some(w) if w.takes_space() => w.base().outer_width(),
+            _ => 0.0,
         };
         let axes = self.axes;
         let size = |view_width: f32, view_height: f32| {
@@ -89,16 +90,18 @@ impl Widget for ScrollArea {
                     view
                 }
             };
-            (
-                along(axes.0, width, view_width),
-                along(axes.1, height, view_height),
-            )
+            let width = along(axes.0, width, view_width);
+            let height = match self.content {
+                Some(content) if axes.1 => cx.outer_height_at(content, width),
+                _ => 0.0,
+            };
+            (width, along(axes.1, height, view_height))
         };
         let rect = self.base.rect();
         self.scroll.fit(rect, size);
-        self.scroll.settle(rect, cx)?;
         let view = self.scroll.view();
         let (width, height) = size(view.width(), view.height());
+        self.scroll.settle(rect, cx)?;
         let (x, y) = self.scroll.position();
         let place = Rect::from_size(view.left - x, view.top - y, width, height);
         Ok(self.content.map(|id| (id, place)).into_iter().collect())

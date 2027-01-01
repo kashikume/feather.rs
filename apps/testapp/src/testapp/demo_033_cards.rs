@@ -9,7 +9,7 @@ use feather::text::{create_text_material, TextBuilder, TextMethod};
 use feather_ui::widget::quad_transform;
 use feather_ui::{
     Align, Button, DragScroll, Hud, Label, LayoutContext, LayoutNswe, Rect, ScrollArea, ScrollGrid,
-    Scrollbar, Slot, Spacer, UiEvent, Widget, WidgetBase, WidgetId,
+    Scrollbar, Slot, Spacer, Stack, UiEvent, Widget, WidgetBase, WidgetId,
 };
 
 use super::testapp::Demo;
@@ -192,26 +192,17 @@ impl CardsDemo {
         let small = ScrollArea::both(board)
             .vertical_bar(bar(Scrollbar::vertical()))
             .horizontal_bar(bar(Scrollbar::horizontal()));
-        let small = hud.add(small)?;
+        let small = hud.add(small.with_size(SMALL_SIZE, SMALL_SIZE))?;
 
         let mut buttons = Vec::new();
-        for (action, text) in BUTTONS {
-            buttons.push((hud.add(look.button(text))?, action));
-        }
         // At the right, as the app's HUD covers the left corner.
-        let side = Panel::new(None, |width, _| {
-            let button = |i: usize| {
-                let top = SMALL_SIZE + MARGIN + i as f32 * (BUTTON_HEIGHT + 8.0);
-                Rect::from_size(0.0, top, width, BUTTON_HEIGHT)
-            };
-            let mut places = vec![Rect::from_size(0.0, 0.0, width, SMALL_SIZE)];
-            places.extend((0..BUTTONS.len()).map(button));
-            places
-        });
-        let mut held = vec![small.untyped()];
-        held.extend(buttons.iter().map(|b| b.0.untyped()));
-        let side = side.holding(held).with_size(SMALL_SIZE, 0.0);
-        let side = hud.add(side.with_margin(MARGIN))?;
+        let mut side = Stack::column().gap(8.0).with(small).with_margin(MARGIN);
+        for (action, text) in BUTTONS {
+            let button = hud.add(look.button(text).with_size(0.0, BUTTON_HEIGHT))?;
+            buttons.push((button, action));
+            side.add(button);
+        }
+        let side = hud.add(side)?;
 
         let status = look.label("").with_align(Align::Start, Align::Start);
         let status = hud.add(status.with_margin(MARGIN))?;

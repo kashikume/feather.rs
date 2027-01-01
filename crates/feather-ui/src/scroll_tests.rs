@@ -207,7 +207,8 @@ fn a_release_far_away_without_a_move_before_it_is_no_click() {
 }
 
 fn board(f: &Fixture, area: WidgetId<ScrollArea>) -> WidgetId<Board> {
-    WidgetId::new(f.hud.get(area).unwrap().content().unwrap().index())
+    let content = f.hud.get(area).unwrap().content().unwrap();
+    WidgetId::new(content.index(), content.serial())
 }
 
 #[test]

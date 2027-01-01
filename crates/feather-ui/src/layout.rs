@@ -22,7 +22,7 @@ const SLOTS: [Slot; 5] = [
 ];
 
 /// A layout with five slots: west and east get their widget's width (with its margins) and
-/// north and south its height; center gets what is left.
+/// north and south its height, at the width they have; center gets what is left.
 ///
 /// ```text
 ///         | north  |
@@ -36,6 +36,8 @@ const SLOTS: [Slot; 5] = [
 /// so the corners stay empty (as in C++ featherui's `layout_nswe`). To use a corner, nest a
 /// layout in the center of another. Slot widgets that take no space (`Visibility::Gone`) give
 /// it to the center.
+///
+/// It doesn't measure its widgets: its preferred size is the one it was given (`with_size`).
 #[derive(Default)]
 pub struct LayoutNswe {
     base: WidgetBase,
@@ -69,23 +71,28 @@ impl LayoutNswe {
         rect: Rect,
         size: impl Fn(WidgetId) -> Option<(f32, f32)>,
     ) -> Vec<(WidgetId, Rect)> {
-        let taken = |slot: Slot| self.get(slot).and_then(&size);
-        let mut center = rect;
-        if let Some((width, _)) = taken(Slot::West) {
-            center.left += width;
-        }
-        if let Some((width, _)) = taken(Slot::East) {
-            center.right -= width;
-        }
-        if let Some((_, height)) = taken(Slot::North) {
-            center.top += height;
-        }
-        if let Some((_, height)) = taken(Slot::South) {
-            center.bottom -= height;
-        }
+        let width = |id| size(id).map_or(0.0, |(width, _)| width);
+        let height = |id, _| size(id).map_or(0.0, |(_, height)| height);
+        self.places(rect, width, height)
+    }
+
+    /// `slot_rects`, where `height` is told the width of the slot. Both give 0 for a widget that
+    /// takes no space.
+    fn places(
+        &self,
+        rect: Rect,
+        width: impl Fn(WidgetId) -> f32,
+        height: impl Fn(WidgetId, f32) -> f32,
+    ) -> Vec<(WidgetId, Rect)> {
         // Not enough room: the sides overlap rather than the center turning inside out.
+        let mut center = rect;
+        center.left += self.get(Slot::West).map_or(0.0, &width);
+        center.right -= self.get(Slot::East).map_or(0.0, &width);
         center.right = center.right.max(center.left);
-        center.bottom = center.bottom.max(center.top);
+        let height = |slot| self.get(slot).map_or(0.0, |id| height(id, center.width()));
+        let (north, south) = (height(Slot::North), height(Slot::South));
+        center.top += north;
+        center.bottom = (center.bottom - south).max(center.top);
 
         SLOTS
             .iter()
@@ -118,13 +125,12 @@ impl Widget for LayoutNswe {
     }
 
     fn arrange(&mut self, cx: &mut LayoutContext) -> Result<Vec<(WidgetId, Rect)>> {
-        Ok(self.slot_rects(self.base.rect(), |id| {
-            let widget = cx.widget(id)?;
-            let base = widget.base();
-            widget
-                .takes_space()
-                .then(|| (base.outer_width(), base.outer_height()))
-        }))
+        let width = |id| {
+            let widget = cx.widget(id).filter(|w| w.takes_space());
+            widget.map_or(0.0, |w| w.base().outer_width())
+        };
+        let height = |id, width| cx.outer_height_at(id, width);
+        Ok(self.places(self.base.rect(), width, height))
     }
 }
 
@@ -166,9 +172,7 @@ mod tests {
 
     #[test]
     fn five_slots_share_the_space() {
-        let [n, s, e, w, c] = [0, 1, 2, 3, 4]
-            .map(WidgetId::<Spacer>::new)
-            .map(|i| i.untyped());
+        let [n, s, e, w, c] = [0, 1, 2, 3, 4].map(|i| WidgetId::<Spacer>::new(i, 0).untyped());
         let layout = LayoutNswe::new()
             .with(Slot::North, n)
             .with(Slot::South, s)
@@ -197,8 +201,8 @@ mod tests {
     #[test]
     fn empty_and_gone_slots_leave_their_space_to_the_center() {
         let (e, c) = (
-            WidgetId::<Spacer>::new(0).untyped(),
-            WidgetId::<Spacer>::new(1).untyped(),
+            WidgetId::<Spacer>::new(0, 0).untyped(),
+            WidgetId::<Spacer>::new(1, 0).untyped(),
         );
         let layout = LayoutNswe::new().with(Slot::East, e).with(Slot::Center, c);
         // East takes space, nothing else is there: north and south are full width.
@@ -222,8 +226,8 @@ mod tests {
     #[test]
     fn too_wide_sides_overlap_instead_of_inverting_the_center() {
         let (e, w) = (
-            WidgetId::<Spacer>::new(0).untyped(),
-            WidgetId::<Spacer>::new(1).untyped(),
+            WidgetId::<Spacer>::new(0, 0).untyped(),
+            WidgetId::<Spacer>::new(1, 0).untyped(),
         );
         let layout = LayoutNswe::new().with(Slot::East, e).with(Slot::West, w);
         let rects = rects(&layout, &[(e, Some((70.0, 0.0))), (w, Some((70.0, 0.0)))]);

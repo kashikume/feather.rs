@@ -26,6 +26,9 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
   touch that stops a fling; the board in both directions; a pinch while scrolling; a gesture the
   system takes over (from the screen's edge); rotating; the frame rate
   ([done-scroll-area-plan.md](../archive/done-scroll-area-plan.md)).
+- **Stacks**, in demo 34: the cards wrap again after rotating the phone, the list scrolls to the last
+  one, by finger; a tap on a card's button; demo 33's buttons and demo 26's menu, which are stacks
+  now ([done-stacks-plan.md](../archive/done-stacks-plan.md)).
 - **Demo 26**: the menu by a long press; the free camera by drag and pinch; the pictures on the
   billboards, the vehicles' interiors, the rooms behind the windows and the people, up close.
 - **Demo 28** (mirrors): runs, and the pass's GPU and CPU time.

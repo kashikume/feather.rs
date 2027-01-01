@@ -3,6 +3,7 @@
 //! (`LayoutContext`, `EventContext`).
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
@@ -205,9 +206,18 @@ impl WidgetBase {
     /// The rectangle the widget takes in `space`: the space without the margin, then the
     /// preferred size placed by the alignment.
     pub fn place(&self, space: Rect) -> Rect {
+        self.place_with(space, |_| self.height)
+    }
+
+    /// `place`, for a widget as high as `height` says for the width it gets.
+    pub(crate) fn place_with(&self, space: Rect, height: impl FnOnce(f32) -> f32) -> Rect {
         let inner = space.shrink(self.margin);
         let (left, right) = self.align_x.place(inner.left, inner.right, self.width);
-        let (top, bottom) = self.align_y.place(inner.top, inner.bottom, self.height);
+        let height = match self.align_y {
+            Align::Fill => 0.0,
+            _ => height(right - left),
+        };
+        let (top, bottom) = self.align_y.place(inner.top, inner.bottom, height);
         Rect::new(left, top, right, bottom)
     }
 
@@ -225,15 +235,20 @@ impl WidgetBase {
 /// A handle to a widget in a `Hud`. `T` is the widget's type, so `Hud::get` returns it
 /// without a cast; `WidgetId` alone (`WidgetId<dyn Widget>`) is any widget, as layouts and
 /// events hold them. Handles of any types compare equal when they name the same widget.
+///
+/// A handle to a removed widget names none, also when another has taken its place in the hud.
 pub struct WidgetId<T: ?Sized = dyn Widget> {
     index: usize,
+    /// Tells widgets apart that had the same index one after another.
+    serial: u32,
     _type: PhantomData<fn() -> *const T>,
 }
 
 impl<T: ?Sized> WidgetId<T> {
-    pub(crate) fn new(index: usize) -> Self {
+    pub(crate) fn new(index: usize, serial: u32) -> Self {
         Self {
             index,
+            serial,
             _type: PhantomData,
         }
     }
@@ -242,9 +257,13 @@ impl<T: ?Sized> WidgetId<T> {
         self.index
     }
 
+    pub(crate) fn serial(self) -> u32 {
+        self.serial
+    }
+
     /// The same handle, for any widget type.
     pub fn untyped(self) -> WidgetId {
-        WidgetId::new(self.index)
+        WidgetId::new(self.index, self.serial)
     }
 }
 
@@ -264,7 +283,7 @@ impl<T: ?Sized> Copy for WidgetId<T> {}
 
 impl<T: ?Sized, U: ?Sized> PartialEq<WidgetId<U>> for WidgetId<T> {
     fn eq(&self, other: &WidgetId<U>) -> bool {
-        self.index == other.index
+        self.index == other.index && self.serial == other.serial
     }
 }
 
@@ -301,7 +320,9 @@ pub enum UiEvent {
 /// The hud lays widgets out in two passes, from its root widget down: `measure` (children
 /// before their parent) lets widgets work out their preferred size, then `arrange` (parents
 /// before their children) gives each its rectangle (`WidgetBase::rect`) and lets it place its
-/// nodes, and layouts say where their children go.
+/// nodes, and layouts say where their children go. By then widths are known: a layout that needs
+/// the height of a child asks for it at the width the child gets (`LayoutContext::outer_height_at`,
+/// which comes to `height_at`).
 ///
 /// Positions are in UI units from the hud's top left corner, Y down. Each widget has a node
 /// of its own (`LayoutContext::anchor`) at the top left corner of its rectangle, which the hud
@@ -341,6 +362,16 @@ pub trait Widget: Any + Send + Sync {
     /// measured first.
     fn measure(&mut self, _cx: &mut LayoutContext) -> Result<()> {
         Ok(())
+    }
+
+    /// The height the widget prefers when it is `width` wide (both without its margin). Asked after
+    /// everything was measured, and maybe several times in a layout, with different widths.
+    ///
+    /// By default the preferred height, whatever the width. Only a widget whose height follows from
+    /// its width needs its own, like a `Stack` that wraps, and one that holds such a widget and is as
+    /// high as it: it passes the question on (`LayoutContext::outer_height_at`).
+    fn height_at(&self, _width: f32, _cx: &LayoutContext) -> f32 {
+        self.base().height()
     }
 
     /// Places the widget's nodes in its rectangle (`WidgetBase::rect`, already set), and
@@ -462,6 +493,8 @@ pub struct LayoutContext<'a> {
     pub(crate) anchor: usize,
     pub(crate) square: usize,
     pub(crate) store: &'a Store,
+    /// The widgets being asked for their height, each by the one before.
+    pub(crate) asked: RefCell<Vec<WidgetId>>,
 }
 
 impl LayoutContext<'_> {
@@ -485,6 +518,26 @@ impl LayoutContext<'_> {
     /// Another widget (not the one being laid out), e.g. a layout's child.
     pub fn widget(&self, id: WidgetId) -> Option<&dyn Widget> {
         self.store.get(id)
+    }
+
+    /// The height widget `id` prefers, with its margins, in a space `width` wide: what a layout
+    /// gives a child that is to be as high as it likes. Zero if it takes no space or isn't in the
+    /// hud.
+    pub fn outer_height_at(&self, id: WidgetId, width: f32) -> f32 {
+        let Some(widget) = self.widget(id).filter(|w| w.takes_space()) else {
+            return 0.0;
+        };
+        // A widget that is, by mistake, in itself would ask forever.
+        if self.asked.borrow().contains(&id) {
+            return 0.0;
+        }
+        self.asked.borrow_mut().push(id);
+        let base = widget.base();
+        let inner = (width - 2.0 * base.margin).max(0.0);
+        let (left, right) = base.align_x.place(0.0, inner, base.width);
+        let height = widget.height_at(right - left, self);
+        self.asked.borrow_mut().pop();
+        height + 2.0 * base.margin
     }
 
     /// Creates a transparent node under the widget's anchor drawing the square mesh with
@@ -631,9 +684,10 @@ mod tests {
     #[test]
     fn handles_of_any_type_compare_by_widget() {
         struct A;
-        let a: WidgetId<A> = WidgetId::new(3);
+        let a: WidgetId<A> = WidgetId::new(3, 7);
         let any: WidgetId = a.untyped();
         assert_eq!(a, any);
-        assert_ne!(any, WidgetId::<A>::new(4));
+        assert_ne!(any, WidgetId::<A>::new(4, 7));
+        assert_ne!(any, WidgetId::<A>::new(3, 8));
     }
 }

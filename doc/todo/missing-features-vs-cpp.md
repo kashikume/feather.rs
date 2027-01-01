@@ -98,8 +98,6 @@ Features feather.rs already covers are listed in
   corners.
 - **Buttons that fade in**: the test app's side buttons could show only while the pointer is
   near their edge, with a scene animation on their `alpha`.
-- **A vertical stack layout**, so panels like the test app's `InfoPanel` can be built from
-  labels instead of being a widget of their own.
 - **Widgets in scene files**: a `"ui"` section describing the layout, like cameras and nodes.
 - **Keyboard focus**.
 - **Removing a `Label`** leaves its one-mesh text's mesh in the scene (widgets are dropped

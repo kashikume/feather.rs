@@ -180,6 +180,7 @@ goes to the demo alone.
 | 31   | Ribbons     | Strips built from pairs of points (`MeshBuilderRibbon`), textured and lit: on a board five like the tails Guitar Prompter gives to long notes (straight, a bend, a vibrato, a tremolo and a slide), and above them a waving pennant that ends in a point, its mesh built again for every frame. The arrow heads of the texture (made by `tools/scripts/make_ribbon_texture.py`) point from the first pair to the last |
 | 32   | Files       | The system's file dialogs and the files they give. Buttons, or `1`–`8`: open a file, choose where to save one, choose a folder; play a sound, read again, write the saved file (in turn longer and shorter), make a file in the folder, forget everything. The text shows each file's name, size and beginning, and the folder's files, subfolders included, with the time it took. What was chosen is opened again at the next start. The marker on top moves on, and the sound plays, while a dialog is open on Windows. See [Files the user chooses](#files-the-user-chooses) |
 | 33   | Cards       | A list of 1000 cards, as many in a row as have room, each with a text and a button that marks it: only the cards in view have widgets (`ScrollGrid`). Beside it a small board of 64 buttons that scrolls both ways (`ScrollArea`). Drag either with a finger and let go, turn the wheel, or use the scrollbars; a tap on a button clicks it, a finger that moves on from there scrolls. Buttons add a card on top, remove the first in view, go to card 500, and let the mouse drag too. See [Scrolling](#scrolling) |
+| 34   | Stacks      | Layouts that place any number of widgets (`Stack`), in each other: a row of buttons, a row of three parts that share its width as 1 : 2 : 3, a form, and cards as wide as their titles that wrap again when the window is resized, in an area that scrolls as far as they go. A card's button puts it first; the buttons at the top add and remove cards and hide every third. See [Stacks](#stacks) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -1212,14 +1213,16 @@ for event in hud.take_events() {
 ```
 
 - **Widgets**: `LayoutNswe` (north, south, east, west and center slots; nest layouts to use the
-  corners), `Spacer`, `Label` (a `Text` as big as it is), `Button` (a material per state, a
+  corners), `Stack` (any number of widgets in a row, a column or lines, see [Stacks](#stacks)),
+  `Spacer`, `Label` (a `Text` as big as it is), `Button` (a material per state, a
   `Clicked` event when released over it), `Scrollbar` (vertical or horizontal: range, page,
   value, knob dragging, paging clicks, wheel, `ValueChanged` events, hiding itself when there is
   nothing to scroll), `ScrollArea` and `ScrollGrid` (see [Scrolling](#scrolling)). Apps can write their own by implementing `Widget`, like the test app's
   info panel and demo 21's list.
 - **Layout**: each widget has a preferred size, an alignment per axis (`Fill`, `Start`,
   `Center`, `End`), a margin and a visibility (`Automatic`, `Gone`, `Invisible`, `Visible`). The
-  hud measures the tree (children first), then arranges it (parents first).
+  hud measures the tree (children first), then arranges it (parents first). A widget whose height
+  follows from its width says so in `Widget::height_at`.
 - **Units**: window pixels divided by the scale (`Hud::set_scale`); Y goes down, as for the
   mouse. Every widget has a node at its top left corner; its own nodes go under it.
 - **Mouse**: a press goes to the innermost visible widget under the pointer that takes it, which
@@ -1233,6 +1236,49 @@ for event in hud.take_events() {
 - **Hover follows the layout**: widgets hear `mouse_move` again after they were laid out, so what is
   scrolled under a pointer that stands still lights up, and what is scrolled away goes dark. An app
   must pass `on_mouse_left` on (`Hud::mouse_left`), or the hud takes the pointer to be still there.
+
+#### Stacks
+
+A `Stack` places any number of widgets in order: in a `row`, in a `column`, or in a `wrapping_row`,
+which goes on in the next line.
+
+```rust
+let bar = hud.add(Stack::row().gap(8.0).with(back).with_weight(title, 1.0).with(menu))?;
+let cards = hud.add(Stack::wrapping_row().gap(12.0))?;
+let list = hud.add(ScrollArea::vertical(cards))?;
+let page = hud.add(Stack::column().with(bar).with_weight(list, 1.0))?;
+
+hud.get_mut(cards).unwrap().add(card);      // also insert, remove, move_to, set_weight, clear
+```
+
+- **Along the stack** a widget has its preferred size, with its margin. Those with a weight share what
+  the others and the gaps leave, by their weights; their own size doesn't count then. Neighbours meet
+  exactly. A `Spacer` with a weight pushes what follows to the end.
+- **Across it** a widget is placed by its alignment in the whole stack, or in its line: `Fill` makes it
+  as high as the row.
+- **`Gone`** takes neither space nor gap; `Invisible` keeps both. A widget removed from the hud is
+  skipped.
+- **Too little space**: widgets keep their size and go past the end, and those with a weight get
+  nothing. `with_clips(true)` cuts them at the stack's edge.
+- **A wrapping row** puts as many in a line as fit at their preferred width; one wider than the line
+  has its own. `line_gap` is the space between the lines, if it isn't `gap`. Each line is a row of its
+  own: widgets with a weight share what is left in it.
+- **Its own size** comes from what it holds, so `with_size` has no effect on a stack. To give a widget a
+  space of a fixed size, put it in a `LayoutNswe` `with_size`.
+
+**Height from width.** A wrapping row prefers to be one line. How high it is when it is narrower is
+asked when its width is known: by stacks, by `LayoutNswe` for north and south, by `ScrollArea`, and by
+the hud for a widget that doesn't fill its height. So in a column it just takes the lines it needs, and
+what is below moves. In a *row* give it a weight: otherwise it gets the width of its one line.
+
+Widgets of an app's own go on working: `Widget::height_at(width, cx)` gives the preferred height unless
+they say otherwise. One that holds a wrapping row and is to grow with it passes the question on:
+
+```rust
+fn height_at(&self, width: f32, cx: &LayoutContext) -> f32 {
+    cx.outer_height_at(self.content, width)
+}
+```
 
 #### Scrolling
 

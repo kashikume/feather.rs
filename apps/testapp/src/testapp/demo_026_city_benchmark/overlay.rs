@@ -17,8 +17,8 @@ use feather::scene::Scene;
 use feather::text::{create_text_material, TextBuilder};
 use feather_ui::widget::quad_transform;
 use feather_ui::{
-    Align, Button, Hud, Label, LayoutContext, LayoutNswe, Rect, Slot, UiEvent, Visibility, Widget,
-    WidgetBase, WidgetId,
+    Align, Button, Hud, Label, LayoutContext, LayoutNswe, Rect, Slot, Stack, UiEvent, Visibility,
+    Widget, WidgetBase, WidgetId,
 };
 
 /// The overlay is laid out as if the window were this many pixels high (as the test app's HUD).
@@ -81,7 +81,7 @@ impl MenuItem {
 pub struct Overlay {
     hud: Hud,
     panel: WidgetId<StatusPanel>,
-    menu: WidgetId<LayoutNswe>,
+    menu: WidgetId<Stack>,
     buttons: Vec<WidgetId<Button>>,
     menu_open: bool,
 }
@@ -144,20 +144,13 @@ impl Overlay {
                 .with_margin(3.0);
             buttons.push(hud.add(button)?);
         }
-        // A column: each button in the north of a layout whose centre has the next ones.
-        let mut column: Option<WidgetId> = None;
-        for &button in buttons.iter().rev() {
-            let mut layout = LayoutNswe::new().with(Slot::North, button);
-            if let Some(below) = column {
-                layout = layout.with(Slot::Center, below);
-            }
-            column = Some(hud.add(layout)?.into());
-        }
         // Closed until a long press.
-        let mut menu = LayoutNswe::new()
-            .with(Slot::Center, column.unwrap())
-            .with_margin(MENU_TOP);
-        menu.base_mut().set_visibility(Visibility::Gone);
+        let mut menu = Stack::column()
+            .with_margin(MENU_TOP)
+            .with_visibility(Visibility::Gone);
+        for &button in &buttons {
+            menu.add(button);
+        }
         let menu = hud.add(menu)?;
         let root = LayoutNswe::new()
             .with(Slot::North, panel)

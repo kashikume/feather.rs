@@ -2,6 +2,7 @@
 //! mouse.
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 use anyhow::Result;
@@ -22,6 +23,8 @@ use crate::widget::{position_transform, EventContext, LayoutContext, UiEvent, Wi
 struct Slot {
     widget: Option<Box<dyn Widget>>,
     node: usize,
+    /// The one in the widget's handles.
+    serial: u32,
 }
 
 /// The hud's widgets, by handle.
@@ -29,15 +32,20 @@ struct Slot {
 pub(crate) struct Store {
     slots: Vec<Option<Slot>>,
     free: Vec<usize>,
+    /// How many widgets were ever added.
+    added: u32,
 }
 
 impl Store {
-    fn add(&mut self, widget: Box<dyn Widget>, node: usize) -> usize {
+    fn add(&mut self, widget: Box<dyn Widget>, node: usize) -> WidgetId {
+        let serial = self.added;
+        self.added = self.added.wrapping_add(1);
         let slot = Some(Slot {
             widget: Some(widget),
             node,
+            serial,
         });
-        match self.free.pop() {
+        let index = match self.free.pop() {
             Some(index) => {
                 self.slots[index] = slot;
                 index
@@ -46,39 +54,47 @@ impl Store {
                 self.slots.push(slot);
                 self.slots.len() - 1
             }
-        }
+        };
+        WidgetId::new(index, serial)
+    }
+
+    fn slot(&self, id: WidgetId) -> Option<&Slot> {
+        let slot = self.slots.get(id.index())?.as_ref()?;
+        (slot.serial == id.serial()).then_some(slot)
+    }
+
+    fn slot_mut(&mut self, id: WidgetId) -> Option<&mut Slot> {
+        let slot = self.slots.get_mut(id.index())?.as_mut()?;
+        (slot.serial == id.serial()).then_some(slot)
     }
 
     fn remove(&mut self, id: WidgetId) -> Option<Slot> {
-        let slot = self.slots.get_mut(id.index())?.take()?;
+        self.slot(id)?;
+        let slot = self.slots[id.index()].take()?;
         self.free.push(id.index());
         Some(slot)
     }
 
     pub(crate) fn get(&self, id: WidgetId) -> Option<&dyn Widget> {
-        self.slots.get(id.index())?.as_ref()?.widget.as_deref()
+        self.slot(id)?.widget.as_deref()
     }
 
     fn get_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
-        self.slots
-            .get_mut(id.index())?
-            .as_mut()?
-            .widget
-            .as_deref_mut()
+        self.slot_mut(id)?.widget.as_deref_mut()
     }
 
     fn node(&self, id: WidgetId) -> Option<usize> {
-        Some(self.slots.get(id.index())?.as_ref()?.node)
+        Some(self.slot(id)?.node)
     }
 
     /// Takes the widget out, with its node, so it can be called while the others are read.
     fn take(&mut self, id: WidgetId) -> Option<(Box<dyn Widget>, usize)> {
-        let slot = self.slots.get_mut(id.index())?.as_mut()?;
+        let slot = self.slot_mut(id)?;
         Some((slot.widget.take()?, slot.node))
     }
 
     fn put_back(&mut self, id: WidgetId, widget: Box<dyn Widget>) {
-        if let Some(Some(slot)) = self.slots.get_mut(id.index()) {
+        if let Some(slot) = self.slot_mut(id) {
             slot.widget = Some(widget);
         }
     }
@@ -221,7 +237,8 @@ impl Hud {
         let node = self.scene.create_node(None, self.root_node)?;
         self.scene.get_node_mut(node).unwrap().set_visible(false);
         self.dirty = true;
-        Ok(WidgetId::new(self.store.add(Box::new(widget), node)))
+        let id = self.store.add(Box::new(widget), node);
+        Ok(WidgetId::new(id.index(), id.serial()))
     }
 
     /// Removes a widget and its nodes. Widgets it placed (a layout's children) stay, out of the
@@ -792,14 +809,19 @@ impl Hud {
         let Some(node) = self.store.node(id) else {
             return Ok(());
         };
+        if !self.store.get(id).is_some_and(|w| w.takes_space()) {
+            return Ok(());
+        }
+        let place = |w: &mut dyn Widget, cx: &mut LayoutContext| {
+            Ok(w.base().place_with(space, |width| w.height_at(width, cx)))
+        };
+        let Some(rect) = self.with_layout(id, place)? else {
+            return Ok(());
+        };
         let Some(widget) = self.store.get_mut(id) else {
             return Ok(());
         };
-        if !widget.takes_space() {
-            return Ok(());
-        }
         let visible = parent_visible && widget.is_visible();
-        let rect = widget.base().place(space);
         let base = widget.base_mut();
         base.set_rect(rect);
         base.set_clip(clip);
@@ -931,6 +953,7 @@ impl Hud {
             anchor: node,
             square: self.square,
             store: &self.store,
+            asked: RefCell::default(),
         };
         let result = f(&mut *widget, &mut cx);
         self.store.put_back(id, widget);

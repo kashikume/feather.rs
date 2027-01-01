@@ -437,6 +437,7 @@ impl Scroll {
                     anchor: node,
                     square: cx.square,
                     store: cx.store,
+                    asked: Default::default(),
                 };
                 bar.bar.arrange(&mut part)?;
             }
