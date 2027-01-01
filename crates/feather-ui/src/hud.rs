@@ -14,6 +14,7 @@ use feather::meshbuilderplane::MeshBuilderPlane;
 use feather::scene::Scene;
 
 use crate::focus::Focus;
+use crate::layers::{Layer, LayerId};
 use crate::rect::Rect;
 use crate::scroll::{Samples, Scroll, X, Y};
 use crate::scrollgrid::ScrollGrid;
@@ -122,7 +123,7 @@ impl Store {
 
 /// A press the UI took, from the button going down until it goes up.
 #[derive(Default)]
-struct Press {
+pub(crate) struct Press {
     /// The widget that has it: `None` when a scrolling area took it over, or it was cancelled.
     widget: Option<WidgetId>,
     /// The scrolling areas it can become a scroll of, the innermost first.
@@ -136,6 +137,27 @@ struct Press {
     /// It is a click once it ends, if it doesn't scroll until then: only then it moves the keyboard
     /// focus. A mouse's that can't scroll has done so at once.
     clicks_at_end: bool,
+}
+
+impl Press {
+    /// Nothing comes of it any more, but it stays the UI's until its release. Returns the widget that had
+    /// it.
+    pub(crate) fn end(&mut self) -> Option<WidgetId> {
+        self.scrolling = None;
+        self.areas.clear();
+        self.clicks_at_end = false;
+        self.widget.take()
+    }
+}
+
+/// What `Hud::arrange` is at.
+#[derive(Default)]
+struct Placing {
+    /// The widgets placed already.
+    seen: HashSet<WidgetId>,
+    /// The popup or dialog being laid out, and how deep its nodes are.
+    layer: Option<LayerId>,
+    z: f32,
 }
 
 /// A UI drawn over the app's scenes, in a scene of its own (`scene`), which the app draws
@@ -166,6 +188,9 @@ struct Press {
 /// that can move that way does; so it is for the wheel. The app tells the hud whether the pointer
 /// is a finger (`set_pointer_kind`).
 ///
+/// Above the root there may be popups and modal dialogs (`open_popup`, `open_dialog`). While one is
+/// open, what is behind it gets no input, and the mouse methods return `true`.
+///
 /// UI units are window pixels divided by the scale (`set_scale`).
 pub struct Hud {
     pub(crate) scene: Scene,
@@ -177,7 +202,7 @@ pub struct Hud {
     scale: f32,
     window: (u32, u32),
     pub(crate) dirty: bool,
-    press: Option<Press>,
+    pub(crate) press: Option<Press>,
     /// Set by a widget taking a press that no area may take over (`EventContext::keep_press`).
     keep_press: bool,
     /// Where the pointer is, in window pixels, as far as the hud knows.
@@ -192,6 +217,11 @@ pub struct Hud {
     events: Vec<UiEvent>,
     /// The keyboard's.
     pub(crate) focus: Focus,
+    /// The open popups and dialogs, the top one last, and how many were ever opened.
+    pub(crate) layers: Vec<Layer>,
+    pub(crate) layers_opened: u32,
+    /// Where they may be.
+    pub(crate) layer_area: Option<Rect>,
 }
 
 impl Hud {
@@ -225,6 +255,9 @@ impl Hud {
             flinging: Vec::new(),
             events: Vec::new(),
             focus: Focus::default(),
+            layers: Vec::new(),
+            layers_opened: 0,
+            layer_area: None,
         })
     }
 
@@ -256,6 +289,7 @@ impl Hud {
     /// tree. Handles to it no longer work.
     pub fn remove(&mut self, id: impl Into<WidgetId>) -> Result<()> {
         let id = id.into();
+        self.close_content(id)?;
         if self.focus.widget == Some(id) {
             self.give_focus(None)?;
         }
@@ -356,6 +390,9 @@ impl Hud {
     pub fn update(&mut self) -> Result<()> {
         if self.dirty {
             self.layout()?;
+            while self.close_lost()? {
+                self.layout()?;
+            }
             self.forget_unshown()?;
             if self.press.is_none() {
                 self.hover()?;
@@ -465,12 +502,15 @@ impl Hud {
     fn has_events_of(&self, widget: WidgetId) -> bool {
         let tree = self.tree(widget);
         self.events.iter().any(|e| {
-            let (UiEvent::Clicked { widget }
-            | UiEvent::ValueChanged { widget, .. }
-            | UiEvent::Scrolled { widget, .. }
-            | UiEvent::ItemActivated { widget, .. }
-            | UiEvent::TextChanged { widget }
-            | UiEvent::Confirmed { widget }) = e;
+            let widget = match e {
+                UiEvent::Clicked { widget }
+                | UiEvent::ValueChanged { widget, .. }
+                | UiEvent::Scrolled { widget, .. }
+                | UiEvent::ItemActivated { widget, .. }
+                | UiEvent::TextChanged { widget }
+                | UiEvent::Confirmed { widget } => widget,
+                UiEvent::LayerClosed { .. } | UiEvent::CloseAsked { .. } => return false,
+            };
             tree.contains(widget)
         })
     }
@@ -480,8 +520,15 @@ impl Hud {
         std::mem::take(&mut self.events)
     }
 
+    /// Reports an event, but not again right after the same one, which the app hasn't taken yet.
+    pub(crate) fn report(&mut self, event: UiEvent) {
+        if self.events.last() != Some(&event) {
+            self.events.push(event);
+        }
+    }
+
     /// The pointer moved to `(x, y)` (window pixels). Returns whether a widget has the press
-    /// (it gets the move as a drag).
+    /// (it gets the move as a drag), or a popup or dialog is open.
     pub fn mouse_move(&mut self, x: f32, y: f32) -> Result<bool> {
         self.update_for_press()?;
         self.pointer = Some((x, y));
@@ -490,7 +537,7 @@ impl Hud {
             return Ok(true);
         }
         self.hover()?;
-        Ok(false)
+        Ok(!self.layers.is_empty())
     }
 
     /// `update`, before a press is moved or ends. Not while it scrolls: that needs no places, and
@@ -567,15 +614,23 @@ impl Hud {
         None
     }
 
-    /// Tells every visible widget where the pointer is; far away for those clipped away there.
+    /// Tells every visible widget where the pointer is; far away for those clipped away there, and those
+    /// that are under a popup there.
     fn hover(&mut self) -> Result<()> {
         let Some((x, y)) = self.pointer else {
             return Ok(());
         };
         let (x, y) = self.to_ui(x, y);
         self.told = self.visible_widgets();
+        let layer = match self.layers.last() {
+            Some(_) => self.root_at(x, y).map(|root| self.layer_of(root)),
+            None => Some(None),
+        };
         for id in self.told.clone() {
-            let shown = self.store.get(id).is_some_and(|w| w.base().shows(x, y));
+            let shown = self
+                .store
+                .get(id)
+                .is_some_and(|w| layer == Some(w.base().layer()) && w.base().shows(x, y));
             let (x, y) = if shown {
                 (x, y)
             } else {
@@ -587,7 +642,7 @@ impl Hud {
     }
 
     /// Tells the widgets that heard of the pointer that it is gone.
-    fn unlight(&mut self) -> Result<()> {
+    pub(crate) fn unlight(&mut self) -> Result<()> {
         for id in std::mem::take(&mut self.told) {
             self.with_event(id, |w, cx| w.mouse_move(f32::INFINITY, f32::INFINITY, cx))?;
         }
@@ -641,6 +696,9 @@ impl Hud {
     ///
     /// A click on a `TextField` gives it the keyboard focus, any other takes the focus away. By mouse
     /// that is when the button goes down, by finger when it lifts without having scrolled.
+    ///
+    /// A press outside a popup closes it and does nothing else. While a popup or dialog is open, every
+    /// press is the UI's.
     pub fn mouse_down(&mut self, x: f32, y: f32) -> Result<bool> {
         self.update()?;
         if self.press.is_some() {
@@ -655,6 +713,11 @@ impl Hud {
         };
         if let Some(time) = self.time {
             press.samples.add(time, press.last);
+        }
+
+        if self.press_closes(x, y)? {
+            self.press = Some(press);
+            return Ok(true);
         }
 
         if !self.flinging.is_empty() {
@@ -692,7 +755,11 @@ impl Hud {
                     Some(path) => path,
                     None => {
                         self.give_focus(None)?;
-                        return Ok(false);
+                        if self.layers.is_empty() {
+                            return Ok(false);
+                        }
+                        self.press = Some(press);
+                        return Ok(true);
                     }
                 }
             }
@@ -772,7 +839,8 @@ impl Hud {
     /// The wheel turned with the pointer at `(x, y)` (window pixels); see
     /// `FeatherApp::on_mouse_wheel` for the deltas. Returns whether the UI took it: the
     /// innermost widget under the pointer that wants it, or the innermost scrolling area that can
-    /// move that way. An area that is at its end takes it too, without moving, if no other can.
+    /// move that way. An area that is at its end takes it too, without moving, if no other can. While a
+    /// popup or dialog is open, the UI takes it in any case.
     pub fn mouse_wheel(&mut self, delta_x: f32, delta_y: f32, x: f32, y: f32) -> Result<bool> {
         self.update()?;
         let (x, y) = self.to_ui(x, y);
@@ -802,7 +870,8 @@ impl Hud {
         let area = |w: &mut dyn Widget, _: &mut EventContext| {
             Ok(w.as_scroll().is_some_and(|s| s.can_scroll()))
         };
-        Ok(self.hit(x, y, &mut { area })?.is_some())
+        let hit = self.hit(x, y, &mut { area })?.is_some();
+        Ok(hit || !self.layers.is_empty())
     }
 
     /// Whether the UI has the press (between a `mouse_down` it took and the `mouse_up`).
@@ -815,7 +884,7 @@ impl Hud {
         base.is_some_and(|b| b.shown() && b.rect().contains(x, y) && b.shows(x, y))
     }
 
-    fn stop_flings(&mut self) {
+    pub(crate) fn stop_flings(&mut self) {
         for area in std::mem::take(&mut self.flinging) {
             if let Some(scroll) = self.store.get_mut(area).and_then(|w| w.as_scroll_mut()) {
                 scroll.stop();
@@ -823,12 +892,16 @@ impl Hud {
         }
     }
 
+    fn layer_of(&self, id: WidgetId) -> Option<LayerId> {
+        self.store.get(id)?.base().layer()
+    }
+
     fn to_ui(&self, x: f32, y: f32) -> (f32, f32) {
         (x / self.scale, y / self.scale)
     }
 
-    /// Lays the root's tree out over the window: measures it (children first), then
-    /// arranges it (parents first). Hides the nodes of widgets out of the tree.
+    /// Lays the root's tree out over the window, and those of the popups and dialogs above it: measures
+    /// them (children first), then arranges them (parents first). Hides the nodes of widgets out of the tree.
     fn layout(&mut self) -> Result<()> {
         self.dirty = false;
         if self.window.1 > 0 {
@@ -842,16 +915,36 @@ impl Hud {
                 node.set_visible(false);
             }
         }
-        let Some(root) = self.root else {
-            return self.place_ring();
-        };
-        for id in self.tree(root).into_iter().rev() {
-            self.with_layout(id, |w, cx| w.measure(cx))?;
+        for root in self.roots() {
+            for id in self.tree(root).into_iter().rev() {
+                self.with_layout(id, |w, cx| w.measure(cx))?;
+            }
         }
-        let (width, height) = self.size();
-        let space = Rect::new(0.0, 0.0, width, height);
-        self.arrange(root, space, None, true, &mut HashSet::new())?;
+        let mut placing = Placing::default();
+        if let Some(root) = self.root {
+            let (width, height) = self.size();
+            let space = Rect::new(0.0, 0.0, width, height);
+            self.arrange(root, space, None, true, &mut placing)?;
+        }
+        self.place_layers(|hud, content, space, clip, (layer, z)| {
+            (placing.layer, placing.z) = (Some(layer), z);
+            hud.arrange(content, space, clip, true, &mut placing)
+        })?;
         self.place_ring()
+    }
+
+    /// The size with its margins that a widget prefers where there is `width` for it. `None` if it takes
+    /// no space.
+    pub(crate) fn wanted_size(&mut self, id: WidgetId, width: f32) -> Result<Option<(f32, f32)>> {
+        if !self.store.get(id).is_some_and(|w| w.takes_space()) {
+            return Ok(None);
+        }
+        self.with_layout(id, |w, cx| {
+            let margins = 2.0 * w.base().margin();
+            let wanted = w.base().outer_width();
+            let inner = (wanted.min(width) - margins).max(0.0);
+            Ok((wanted, w.height_at(inner, cx) + margins))
+        })
     }
 
     /// Gives widget `id` its place in `space`, clipped to `clip`, then its children theirs.
@@ -861,9 +954,9 @@ impl Hud {
         space: Rect,
         clip: Option<Rect>,
         parent_visible: bool,
-        seen: &mut HashSet<WidgetId>,
+        placing: &mut Placing,
     ) -> Result<()> {
-        if !seen.insert(id) {
+        if !placing.seen.insert(id) {
             log::warn!("Widget {id:?} is placed twice in the hud's tree; only the first counts");
             return Ok(());
         }
@@ -887,9 +980,10 @@ impl Hud {
         base.set_rect(rect);
         base.set_clip(clip);
         base.set_shown(visible);
+        base.set_layer(placing.layer);
         let inner_clip = base.inner_clip();
         if let Some(node) = self.scene.get_node_mut(node) {
-            node.set_transform(position_transform(rect.left, rect.top, 0.0));
+            node.set_transform(position_transform(rect.left, rect.top, placing.z));
             node.set_visible(visible);
             // The widgets' nodes aren't under each other, so each has the clip itself.
             node.set_clip(inner_clip.map(|c| {
@@ -911,7 +1005,7 @@ impl Hud {
             scroll.laid_out();
         }
         for (child, space) in children.unwrap_or_default() {
-            self.arrange(child, space, inner_clip, visible, seen)?;
+            self.arrange(child, space, inner_clip, visible, placing)?;
         }
         Ok(())
     }
@@ -922,14 +1016,11 @@ impl Hud {
         self.walk(root, |_| true)
     }
 
-    /// The widgets drawn, in tree order.
+    /// The widgets drawn and not behind a popup or dialog, in tree order.
     fn visible_widgets(&self) -> Vec<WidgetId> {
-        match self.root {
-            Some(root) => self.walk(root, |w| {
-                w.base().shown() && w.takes_space() && w.is_visible()
-            }),
-            None => Vec::new(),
-        }
+        let drawn = |w: &dyn Widget| w.base().shown() && w.takes_space() && w.is_visible();
+        let roots = self.usable_roots().into_iter();
+        roots.flat_map(|root| self.walk(root, drawn)).collect()
     }
 
     /// The tree under `root` in order, without the subtrees of widgets `keep` rejects.
@@ -954,7 +1045,8 @@ impl Hud {
     }
 
     /// The innermost visible widget under `(x, y)` (UI units) for which `f` returns `true`,
-    /// trying children before their parent, in order. Not one clipped away there. Returns it and
+    /// trying children before their parent, in order. Not one clipped away there, or behind a popup or
+    /// dialog. Returns it and
     /// those it is in, from the inside out.
     fn hit(
         &mut self,
@@ -962,7 +1054,7 @@ impl Hud {
         y: f32,
         f: &mut dyn FnMut(&mut dyn Widget, &mut EventContext) -> Result<bool>,
     ) -> Result<Option<Vec<WidgetId>>> {
-        match self.root {
+        match self.root_at(x, y) {
             Some(root) => self.hit_in(root, x, y, f, &mut HashSet::new()),
             None => Ok(None),
         }

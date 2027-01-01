@@ -15,6 +15,7 @@ use feather::textinput::{ActionKey, TextInput, TextState};
 
 use crate::focus::KeyInput;
 use crate::hud::Store;
+use crate::layers::{ClosedBy, LayerId};
 use crate::rect::Rect;
 use crate::scroll::Scroll;
 
@@ -82,6 +83,8 @@ pub struct WidgetBase {
     clip: Option<Rect>,
     /// Whether the last layout gave the widget a place, and it and all it is in are visible.
     shown: bool,
+    /// The popup or dialog the last layout placed it in; `None`: the root.
+    layer: Option<LayerId>,
 }
 
 impl Default for WidgetBase {
@@ -106,6 +109,7 @@ impl WidgetBase {
             clips: false,
             clip: None,
             shown: false,
+            layer: None,
         }
     }
 
@@ -218,6 +222,14 @@ impl WidgetBase {
 
     pub(crate) fn set_shown(&mut self, shown: bool) {
         self.shown = shown;
+    }
+
+    pub(crate) fn layer(&self) -> Option<LayerId> {
+        self.layer
+    }
+
+    pub(crate) fn set_layer(&mut self, layer: Option<LayerId>) {
+        self.layer = layer;
     }
 
     /// The clip for what the widget draws and the widgets it places.
@@ -353,6 +365,12 @@ pub enum UiEvent {
     /// The user confirmed the text of a `TextField`, with Enter or the on-screen keyboard's action
     /// key. It keeps the focus.
     Confirmed { widget: WidgetId },
+    /// A popup or dialog closed (`Hud::open_popup`, `Hud::open_dialog`), and who closed it. Those above
+    /// one that closes come before it.
+    LayerClosed { layer: LayerId, by: ClosedBy },
+    /// The user wants to close a popup or dialog that only the app closes (`Hud::set_ask_to_close`).
+    /// Until the app takes the events, several times in a row are one.
+    CloseAsked { layer: LayerId },
 }
 
 /// A widget: a part of the UI with a rectangle, drawn with nodes in the hud's scene, that can

@@ -49,6 +49,8 @@ hand: so this says what the app does with a gesture, not how it feels.
   autocorrection, swiping and composing; a real keyboard; a floating on-screen one.
 - **Keyboard focus and the text field** ([keyboard-focus-plan.md](keyboard-focus-plan.md)), demos 33 and 37, only build so far.
   Left: all of it on the phone.
+- **Popups and dialogs** ([popups-plan.md](popups-plan.md)), demo 39, only build so far. Left: all of it on the phone. Back
+  doesn't reach apps yet: the activity ends the app, also with a dialog open.
 - **Resting** ([resting-plan.md](resting-plan.md)), demos 33 and 35 were checked with injected touches. Left: rotating
   while at rest; whether the first touch after a long rest feels late; the battery and the temperature over 10
   minutes, at rest and not, without the charger.

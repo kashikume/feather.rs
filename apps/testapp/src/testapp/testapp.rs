@@ -58,6 +58,7 @@ use super::demo_035_buttons::ButtonsDemo;
 use super::demo_036_display::DisplayDemo;
 use super::demo_037_text_input::TextInputDemo;
 use super::demo_038_skybox::SkyboxDemo;
+use super::demo_039_popups::PopupsDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -408,6 +409,10 @@ pub const DEMOS: &[DemoInfo] = &[
     DemoInfo {
         name: "Skybox",
         create: |cx| Ok(Box::new(SkyboxDemo::new(cx.assets)?)),
+    },
+    DemoInfo {
+        name: "Popups",
+        create: |cx| Ok(Box::new(PopupsDemo::new(cx.assets)?)),
     },
 ];
 
@@ -978,7 +983,7 @@ mod tests {
 
     #[test]
     fn demos_that_stand_still_rest() {
-        for index in [2, 21, 29, 33, 34, 35, 36, 38] {
+        for index in [2, 21, 29, 33, 34, 35, 36, 38, 39] {
             let mut app = test_app(Some(index)).unwrap();
             app.on_resized(1280, 720).unwrap();
             // Long enough for the HUD's frame rate to be shown, if it were counted.
@@ -4292,6 +4297,81 @@ mod tests {
         let end = look(&mut demo);
         demo.on_mouse_moved(0.0, 0.0).unwrap();
         assert_eq!(look(&mut demo), end);
+    }
+
+    #[test]
+    fn popups_demo_opens_and_closes_its_layers() {
+        use super::super::demo_039_popups::PopupsDemo;
+        use feather_ui::PopupPlace;
+        const SCALE: f32 = 900.0 / 768.0;
+
+        fn click(demo: &mut PopupsDemo, text: &str) {
+            let rect = demo.rect_of(text);
+            let (x, y) = ((rect.left + rect.right) / 2.0, (rect.top + rect.bottom) / 2.0);
+            for pressed in [true, false] {
+                let (x, y) = (x * SCALE, y * SCALE);
+                demo.on_mouse_button(MouseButton::Left, pressed, x, y).unwrap();
+            }
+            demo.update(0.0).unwrap();
+        }
+
+        let mut demo = PopupsDemo::new(&SourceAssets).unwrap();
+        demo.on_resized(1600, 900).unwrap();
+        // Each popup is inside, beside its button.
+        let edges = demo.edges();
+        assert_eq!(edges.len(), 8);
+        for &button in &edges {
+            let rect = demo.hud().widget(button).unwrap().base().rect();
+            let middle = ((rect.left + rect.right) / 2.0, (rect.top + rect.bottom) / 2.0);
+            for pressed in [true, false] {
+                let (x, y) = (middle.0 * SCALE, middle.1 * SCALE);
+                demo.on_mouse_button(MouseButton::Left, pressed, x, y).unwrap();
+            }
+            demo.update(0.0).unwrap();
+            let menu = demo.menu_rect().expect("no menu opened");
+            let area = demo.area();
+            assert!(menu.left >= area.left && menu.right <= area.right, "{menu:?}");
+            assert!(menu.top >= area.top && menu.bottom <= area.bottom, "{menu:?}");
+            let apart = menu.left >= rect.right
+                || menu.right <= rect.left
+                || menu.top >= rect.bottom
+                || menu.bottom <= rect.top;
+            assert!(apart, "{menu:?} covers {rect:?}");
+            // The same again is outside of it.
+            let (x, y) = (middle.0 * SCALE, middle.1 * SCALE);
+            demo.on_mouse_button(MouseButton::Left, true, x, y).unwrap();
+            demo.on_mouse_button(MouseButton::Left, false, x, y).unwrap();
+            assert!(demo.menu_rect().is_none());
+        }
+
+        // A popup in a popup, and a dialog from there, which closes them.
+        click(&mut demo, "Dialog");
+        demo.on_key_pressed(KeyCode::Escape).unwrap();
+        demo.on_key_released(KeyCode::Escape).unwrap();
+        demo.open_menu(PopupPlace::Below(edges[0])).unwrap();
+        demo.update(0.0).unwrap();
+        click(&mut demo, "Submenu");
+        click(&mut demo, "A dialog");
+        assert!(demo.hud().is_dialog_open());
+        assert!(demo.menu_rect().is_none());
+        // The field has the focus; the app's keys are the dialog's.
+        assert!(demo.wants_keys());
+        demo.on_text_input(&TextInput::Typed("x")).unwrap();
+        demo.on_key_pressed(KeyCode::Enter).unwrap();
+        assert!(demo.hud().top_layer().is_none());
+        assert!(demo.said("Saved \"Autumn Riverx\""));
+        demo.on_key_released(KeyCode::Enter).unwrap();
+        assert!(!demo.wants_keys());
+
+        // Above an on-screen keyboard.
+        click(&mut demo, "Dialog");
+        demo.on_keyboard_area_changed(450).unwrap();
+        demo.update(0.0).unwrap();
+        assert!(demo.rect_of("Save").bottom * SCALE <= 450.0);
+        // Esc is "Cancel".
+        demo.on_key_pressed(KeyCode::Escape).unwrap();
+        assert!(demo.hud().top_layer().is_none());
+        assert!(demo.said("Cancelled"));
     }
 
     #[test]

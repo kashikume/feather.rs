@@ -89,7 +89,8 @@ What works today:
   background and back, and back to leave; see [doc/android.md](doc/android.md)
 - A UI library, `feather-ui` (after the C++ engine's `featherui`): a hud drawn in a scene of its
   own, with layouts, labels, buttons and scrollbars, laid out in the window and fed the mouse;
-  areas and long lists scrolled by finger, wheel and scrollbar, see [Scrolling](#scrolling)
+  areas and long lists scrolled by finger, wheel and scrollbar, see [Scrolling](#scrolling); popups and
+  modal dialogs, see [Popups and dialogs](#popups-and-dialogs)
 - Sound, `feather-audio`: several sounds (WAV, MP3) mixed at once, each through its own effects
   first, built in (slowing down without changing the pitch, a low pass) or the app's; on Windows
   and Android, see [Sound](#sound)
@@ -193,6 +194,7 @@ goes to the demo alone.
 | 36   | Display     | What the engine tells of the screen: the scale factor and the safe area's insets in numbers, the safe area outlined (what is outside it is red), and a square of 48 dp in each of its corners. Its units are density-independent pixels. See [The screen](#the-screen) |
 | 37   | Text input  | A `TextField`, typed into with a physical or an on-screen keyboard: click or tap it, or press Tab. It shows the cursor, the selection and what the on-screen keyboard is composing (underlined), and stays above that keyboard; buttons start, stop, clear, replace, select and disable; the latest events are listed, each key with who took it, the UI or the app. While it types, the arrows and `H` are its own. See [Text fields](#text-fields) |
 | 38   | Skybox      | A sky from six pictures (a cube map) around a plate with a chrome ball that reflects it, a pane of coloured glass it shows through, and a mirror that shows the sky behind the camera. Drag to go round the ball and to look up and down; it rests while nothing is dragged. The pictures are made by `tools/scripts/make_sky.py`. See [Sky](#sky) |
+| 39   | Popups      | Popups and a modal dialog. The button at each edge opens a menu on its outer side, where there is no room, so it goes to the other one; the right mouse button opens it at the pointer. From the menu open a submenu and a list longer than the window, which scrolls. The dialog has a text field and buttons, dims what is behind it and stays above the on-screen keyboard; Esc is its `Cancel`. What opens and closes, and by whom, is listed. See [Popups and dialogs](#popups-and-dialogs) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -1567,6 +1569,53 @@ for event in hud.take_events() {
   by that, `Hud::show_focus` scrolls it into view again.
 
 Not supported: selecting with the mouse or Shift, the clipboard, moving by words.
+
+#### Popups and dialogs
+
+Above the root, a hud shows any number of layers, each with a widget of yours, usually a layout with a background:
+
+```rust
+let menu = hud.open_popup(content, PopupPlace::Below(button.into()))?;  // or At a point, Above, RightOf, LeftOf
+
+let ask = hud.open_dialog(question, Some(dim_material))?;               // a half transparent material, or None
+hud.set_focus(save)?;                                                   // who has the keyboard first
+
+for event in hud.take_events() {
+    match event {
+        UiEvent::Clicked { widget } if widget == save => hud.close_layer(ask)?,
+        UiEvent::LayerClosed { layer, by } => { /* ClosedBy::User or ClosedBy::App */ }
+        _ => {}
+    }
+}
+
+// Back on Android: what Esc does, too.
+if !hud.close_top()? { /* nothing was open: back is the app's */ }
+```
+
+- **A popup** is as large as its content prefers to be. Without room it goes to the other side of its widget or point, or else moves
+  until it is inside. Only if it is larger than the window is it made smaller: what scrolls in it then scrolls, the rest is
+  cut. A `ScrollArea` needs a size (`with_size`) for that, as high as its content.
+- **A click outside** closes a popup and does nothing else: a button there isn't clicked.
+- **A popup from a popup**: both are usable, and a click in the first closes the second. One opened beside a widget
+  closes the popups above the layer that widget is in.
+- **The widget of a popup**: the popup goes where it goes, and closes when it is out of view, hidden or removed.
+- **A modal dialog** takes all input; a click outside doesn't close it. It is in the middle of the window, or of the area of
+  `Hud::set_layer_area`, in which popups stay too. Set that in `on_resized`, `on_display_changed` and
+  `on_keyboard_area_changed`, to keep clear of the safe area's edges and the on-screen keyboard.
+- **The keyboard**: Tab stays in the top layer. When it closes, the focus goes back to who had it. With a dialog open the hud takes
+  every key; with a popup, those it doesn't use are still shortcuts. Esc closes the top layer.
+- **Refusing**: after `hud.set_ask_to_close(layer, true)`, Esc, `close_top` and a click outside only report
+  `UiEvent::CloseAsked`. The app then closes the layer, or does what its "Cancel" does.
+- **Closing** a layer closes the popups opened from it, but no dialog above it. The content stays in the hud, to be opened
+  again or removed (`Hud::remove`, which closes the layer as well).
+- **While something is open**, `mouse_move`, `mouse_down` and `mouse_wheel` return `true` wherever the pointer is. A press or a
+  key the app had taken before it opened is still the app's to end: the hud's `mouse_up` and `key_released` return `false`.
+- **Opening or closing** cancels a press and stops what scrolls, also by itself.
+
+Depths: each layer is 20 units in front of the one below, so nodes of your own widgets should stay within 9 units of their
+anchor.
+
+Demo 39 shows all of it. On Android the test app's activity still ends the app on back, as an app can't be asked yet.
 
 #### Buttons
 

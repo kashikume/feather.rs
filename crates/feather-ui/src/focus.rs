@@ -15,7 +15,7 @@ use crate::rect::Rect;
 use crate::scrollgrid::ScrollGrid;
 use crate::widget::{position_transform, quad_transform, WidgetId};
 
-/// The frame around the focused widget is in front of all widgets.
+/// The frame around the focused widget is in front of all widgets of its layer.
 const RING_Z: f32 = 10.0;
 
 /// A key pressed or repeated, as the focused widget gets it (`Widget::key_pressed`).
@@ -140,7 +140,7 @@ fn is_modifier(key: KeyCode) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Owner {
     Widget(WidgetId),
-    /// Tab and Esc.
+    /// Tab and Esc, and every key while a dialog is open.
     Hud,
 }
 
@@ -230,7 +230,7 @@ impl Hud {
     }
 
     /// Gives `widget` the keyboard focus, and scrolls it into view. Returns whether it has it now: not
-    /// if it isn't shown, is disabled or is of a kind that takes none. Then the focus stays where it is.
+    /// if it isn't shown, is disabled, is of a kind that takes none or is behind a popup or dialog. Then the focus stays where it is.
     pub fn set_focus(&mut self, widget: impl Into<WidgetId>) -> Result<bool> {
         let widget = widget.into();
         self.update()?;
@@ -330,7 +330,8 @@ impl Hud {
     /// the app's shortcut.
     ///
     /// The focused widget gets it first. Then Tab and Shift + Tab move the focus through the widgets
-    /// that are shown and enabled, and Esc takes it away.
+    /// that are shown and enabled, those of the top popup or dialog if there is one. Esc closes that
+    /// (`close_top`), or else takes the focus away. While a dialog is open, the UI takes every key.
     ///
     /// Pass all keys on, also Ctrl, Shift and Alt alone, and their repeats and releases: so the hud
     /// knows what is held down. Whoever took the press of a key has it until it is let go.
@@ -339,6 +340,10 @@ impl Hud {
         if is_modifier(key) {
             if !self.focus.modifiers.contains(&key) {
                 self.focus.modifiers.push(key);
+            }
+            if self.is_dialog_open() {
+                self.focus.owned.push((key, Owner::Hud));
+                return Ok(true);
             }
             return Ok(false);
         }
@@ -354,18 +359,18 @@ impl Hud {
     }
 
     /// A key held down repeats (`FeatherApp::on_key_repeated`). Returns whether it is the UI's: whether
-    /// that took the press.
+    /// that took the press, or a dialog is open.
     pub fn key_repeated(&mut self, key: KeyCode) -> Result<bool> {
         self.update()?;
         if is_modifier(key) {
-            return Ok(false);
+            return Ok(self.is_dialog_open());
         }
         let owner = self.focus.owned.iter().find(|owned| owned.0 == key);
         let owner = owner.map(|owned| owned.1);
         self.focus.latest = Some((key, owner));
         let input = self.focus.input(key, true);
         match owner {
-            None => return Ok(false),
+            None => return Ok(self.is_dialog_open()),
             Some(Owner::Hud) if key == KeyCode::Tab => {
                 self.move_focus(!input.shift)?;
             }
@@ -394,14 +399,15 @@ impl Hud {
         Ok(focus.owned.len() < before)
     }
 
-    /// The user typed something (`FeatherApp::on_text_input`). Returns whether a widget took it.
+    /// The user typed something (`FeatherApp::on_text_input`). Returns whether a widget took it, or a
+    /// dialog is open.
     ///
     /// Text input is on while a widget for text has the focus; the hud calls `textinput` itself.
     pub fn text_input(&mut self, input: &TextInput) -> Result<bool> {
         let changed_by_app = self.changed_text().is_some();
         self.update()?;
         let (Some(widget), Some(known)) = (self.focus.widget, &self.focus.text) else {
-            return Ok(false);
+            return Ok(self.is_dialog_open());
         };
         match input {
             // The key gave the widget the focus, as a shortcut: its letter isn't for the text.
@@ -410,12 +416,12 @@ impl Hud {
                     if owner != Some(Owner::Widget(widget)) {
                         let known = known.clone();
                         self.focus.tell(Told::Set(known));
-                        return Ok(false);
+                        return Ok(self.is_dialog_open());
                     }
                 }
             }
             // Of the text before: it would come back.
-            TextInput::Edited(_) if changed_by_app => return Ok(false),
+            TextInput::Edited(_) if changed_by_app => return Ok(self.is_dialog_open()),
             TextInput::Edited(state) => self.focus.text = Some((*state).clone()),
             TextInput::Action | TextInput::Closed => {}
         }
@@ -436,11 +442,14 @@ impl Hud {
         Ok(true)
     }
 
-    /// Whether `id` may have the focus, as of the last layout.
-    fn can_focus(&self, id: WidgetId) -> bool {
-        self.store
-            .get(id)
-            .is_some_and(|w| w.base().shown() && w.is_visible() && w.takes_focus())
+    /// Whether `id` may have the focus, as of the last layout: only in the top popup or dialog, if there
+    /// is one.
+    pub(crate) fn can_focus(&self, id: WidgetId) -> bool {
+        let top = self.top_layer();
+        self.store.get(id).is_some_and(|w| {
+            let base = w.base();
+            base.layer() == top && base.shown() && w.is_visible() && w.takes_focus()
+        })
     }
 
     /// Takes the focus from a widget that is no longer shown or enabled. Returns whether it did.
@@ -520,10 +529,10 @@ impl Hud {
                 return Ok(Some(Owner::Widget(widget)));
             }
         }
-        if input.has_modifier() {
-            return Ok(None);
-        }
+        let dialog = self.is_dialog_open();
         let taken = match input.key {
+            _ if input.has_modifier() => false,
+            KeyCode::Escape if self.close_top()? => true,
             KeyCode::Tab => self.move_focus(!input.shift)?,
             KeyCode::Escape if self.focus.widget.is_some() => {
                 self.give_focus(None)?;
@@ -531,7 +540,7 @@ impl Hud {
             }
             _ => false,
         };
-        Ok(taken.then_some(Owner::Hud))
+        Ok((taken || dialog).then_some(Owner::Hud))
     }
 
     fn widget_key(&mut self, widget: WidgetId, input: KeyInput) -> Result<bool> {
@@ -547,7 +556,7 @@ impl Hud {
     fn stops(&self) -> Vec<WidgetId> {
         let mut stops = Vec::new();
         let mut seen = HashSet::new();
-        let mut stack: Vec<WidgetId> = self.root.into_iter().collect();
+        let mut stack: Vec<WidgetId> = self.top_root().into_iter().collect();
         while let Some(id) = stack.pop() {
             let Some(widget) = self.store.get(id) else {
                 continue;
@@ -576,7 +585,7 @@ impl Hud {
     /// `id` and the widgets it is in, from the inside out.
     fn path_to(&self, id: WidgetId) -> Vec<WidgetId> {
         let mut parents = HashMap::new();
-        for parent in self.root.map(|root| self.tree(root)).unwrap_or_default() {
+        for parent in self.roots().into_iter().flat_map(|root| self.tree(root)) {
             for child in self
                 .store
                 .get(parent)
@@ -617,6 +626,7 @@ impl Hud {
         };
         let widget = self.focus.widget.filter(|&id| self.can_focus(id));
         let widget = widget.and_then(|id| self.store.get(id));
+        let ring_z = RING_Z + self.layer_z(widget.and_then(|w| w.base().layer()));
         let Some(node) = self.scene.get_node_mut(ring.node) else {
             return Ok(());
         };
@@ -630,7 +640,7 @@ impl Hud {
             let view = scroll.view();
             clip = Some(clip.map_or(view, |clip| clip.intersection(&view)));
         }
-        node.set_transform(position_transform(rect.left, rect.top, RING_Z));
+        node.set_transform(position_transform(rect.left, rect.top, ring_z));
         node.set_clip(clip.map(|c| {
             ClipRect::new(
                 Vec2::new(c.left - rect.left, rect.top - c.bottom),
