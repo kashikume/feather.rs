@@ -2,6 +2,7 @@
 pub mod androidassetsprovider;
 #[cfg(windows)]
 mod altenter;
+pub mod androiddisplay;
 pub mod androidmouse;
 pub mod animation;
 pub mod animationclip;
@@ -20,6 +21,7 @@ pub mod commandbuffers;
 pub mod commandpool;
 pub mod dephobjects;
 pub mod dirstorageprovider;
+pub mod display;
 pub mod easing;
 pub mod fasthash;
 pub mod featherapp;

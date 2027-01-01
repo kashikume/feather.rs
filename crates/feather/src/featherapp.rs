@@ -6,6 +6,7 @@ use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 pub use crate::click::Click;
+pub use crate::display::{Display, Insets};
 pub use crate::zoom::{Zoom, ZoomPhase, ZOOM_PER_WHEEL_LINE, ZOOM_WHEEL_END_DELAY};
 
 /// Where a texture scene is drawn (`FeatherApp::get_texture_scene`): the scene texture `atlas`
@@ -109,6 +110,23 @@ pub trait FeatherApp {
         Ok(())
     }
 
+    /// Called with what the app should know of the screen: how many pixels a density-independent
+    /// pixel has, and how far the camera cutout, rounded corners and system bars reach into the
+    /// window (`Display`). Once before the first `on_resized`, then whenever one of the values
+    /// changes, always with all of them; a frame is drawn after it, also when the app rests.
+    ///
+    /// The window's size may change at the same moment: this can come before or after the
+    /// `on_resized` that belongs to it, so lay out again in both. While the app is in the
+    /// background it isn't called; what changed meanwhile comes right before the `on_resized` of
+    /// coming back.
+    ///
+    /// On Android this needs the activity's help (`androiddisplay`): without it the safe area is
+    /// zero, and the scale factor stays what it was at the start. The safe area may come only after
+    /// the first frames.
+    fn on_display_changed(&mut self, _display: &Display) -> Result<()> {
+        Ok(())
+    }
+
     /// Called when the pointer changes between a mouse and a finger, before the first mouse or
     /// zoom call that comes from the other one. Until the first call it is
     /// `PointerKind::INITIAL`. For what should differ: a finger dragged pulls the view along,
@@ -188,7 +206,8 @@ pub trait FeatherApp {
     }
 
     /// The app is back from the background, after `on_suspended`: go on with what was stopped
-    /// there (e.g. sound). `on_resized` has been called with the window's size.
+    /// there (e.g. sound). `on_resized` has been called with the window's size, and before it
+    /// `on_display_changed` if something changed.
     fn on_resumed(&mut self) -> Result<()> {
         Ok(())
     }
@@ -225,8 +244,8 @@ pub trait FeatherApp {
     /// that every refresh is drawn. An app that shows something standing still saves battery with
     /// `WhenNeeded`: nothing is drawn or updated then, and the loop sleeps.
     ///
-    /// Whatever the answer, the engine draws after input, a new size, coming back from the
-    /// background and `app::request_frame`, while an animation of a scene it draws runs
+    /// Whatever the answer, the engine draws after input, a new size, `on_display_changed`, coming
+    /// back from the background and `app::request_frame`, while an animation of a scene it draws runs
     /// (`Scene::add_animation`), and while a finger or a mouse button is down; then two frames
     /// more. The app answers for the rest: an `Animator` of its own, what it moves in `on_update`, a
     /// `Hud` (feather-ui's `needs_frame`). What another thread has finished is asked for with

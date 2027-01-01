@@ -74,6 +74,38 @@ extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeMouseEv
     feather::androidmouse::event(action, buttons, x, y, scroll_x, scroll_y);
 }
 
+/// `MainActivity.nativeWindowInsets()`: what covers the window's edges (the camera cutout, system
+/// bars) and the radii of its rounded corners, in pixels. The engine makes the safe area of them
+/// (`FeatherApp::on_display_changed`).
+#[no_mangle]
+extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeWindowInsets(
+    _env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    top_left: i32,
+    top_right: i32,
+    bottom_right: i32,
+    bottom_left: i32,
+) {
+    feather::androiddisplay::set_insets(
+        [left, top, right, bottom],
+        [top_left, top_right, bottom_right, bottom_left],
+    );
+}
+
+/// `MainActivity.nativeDensity()`: the screen's density changed.
+#[no_mangle]
+extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeDensity(
+    _env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    dpi: i32,
+) {
+    feather::androiddisplay::set_density(dpi);
+}
+
 /// `MainActivity.nativeRequestExit()`: back was pressed and the activity is finishing. Ends the
 /// event loop (winit 0.30 doesn't, on Android), so the engine and the app are destroyed and
 /// `android_main` returns.

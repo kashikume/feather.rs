@@ -35,7 +35,8 @@ winit reports this with two events, sent on every platform, and the engine
 
 ```
 start ──▶ Resumed (first) ──▶ engine created: Vulkan device, surface, swapchain;
-                              app.on_create(); app.on_resized()
+                              app.on_create(); app.on_display_changed(),
+                              app.on_resized()
                │
                ▼
           drawing frames ◀──────────────────────────────┐
@@ -59,8 +60,9 @@ What an app can count on across `Suspended` / `Resumed`:
   atlases (the Vulkan device stays). Nothing has to be reloaded.
 - **Rebuilt by the engine**: the surface, the swapchain and what depends on them (pipelines,
   framebuffers). This is the same work as when the window is resized.
-- **Told to the app**: `on_suspended` before each `Suspended`; after each `Resumed`, `on_resized`
-  with the window's size, since it may have changed meanwhile, then `on_resumed`.
+- **Told to the app**: `on_suspended` before each `Suspended`; after each `Resumed`,
+  `on_display_changed` if the scale factor or the safe area changed meanwhile, `on_resized` with the
+  window's size, since that may have changed too, then `on_resumed`.
 - **Sound goes on by itself**: it has its own thread. An app that should be silent in the
   background calls `Audio::suspend` in `on_suspended` and `Audio::resume` in `on_resumed`
   ([Sound](../README.md#sound)). It needs no permission and no setup in Gradle.
@@ -842,6 +844,7 @@ decides what to rebuild.
   later get back only through these callbacks (predictive back), not as `KEYCODE_BACK` or
   `onBackPressed()`; without a callback, Android would move the app to the background;
 - a mouse's events passed to the engine as a mouse's (see *Mouse*);
+- the window's insets and a new density passed to the engine (see *Scale factor and safe area*);
 - the file picker's answers passed on (see *File dialogs*).
 
 **The theme** (`themes.xml`) is `Theme.AppCompat.NoActionBar` (GameActivity needs an AppCompat
@@ -851,7 +854,8 @@ theme), with a black window background (before the first frame) and
 To make another app's Android project from this one, change: the package and application id
 (`namespace`, `applicationId`, the Kotlin file's package and folder), the library's name (in the
 manifest's `lib_name`, and `-p testapp` in the cargo task), the JNI names of
-`nativeRequestExit`, `nativeMouseEvent` and `nativeActivityResult` on the Rust side, and the app's name in `strings.xml`.
+`nativeRequestExit`, `nativeMouseEvent`, `nativeWindowInsets`, `nativeDensity` and `nativeActivityResult` on the
+Rust side, and the app's name in `strings.xml`.
 
 ### The launcher icon
 
@@ -1113,6 +1117,53 @@ An app whose activity lacks this still works: its mouse is a finger, as before.
 the two (`PointerKind::Mouse`, `Touch`), before the first call from the other one; until then it is
 `PointerKind::INITIAL`. Use it, not `cfg!(target_os = "android")`, where a drag should differ: a
 finger pulls the view along, a mouse may turn it. The test app logs it (`Pointer: Mouse`).
+
+### Scale factor and safe area
+
+`FeatherApp::on_display_changed` gives the app the scale factor (density / 160) and the safe area: how far
+the camera cutout, the rounded corners and the visible system bars reach into the window (README, *The screen*).
+winit 0.30 tells neither when it changes:
+
+- it drops the event that the insets changed;
+- its scale factor stays what it was at the start. GameActivity's native code reads the density from the
+  asset manager the activity had when it was created, and Android gives the activity another one when the density
+  changes.
+
+So the activity passes both on:
+
+1. `MainActivity` overrides GameActivity's `onApplyWindowInsets`, which Android calls whenever the insets
+   change. It reads them, calls its native method `nativeWindowInsets`, and hands them on, unchanged, to
+   `super`: GameActivity needs them too. Don't set a listener of your own on its view instead, as that would
+   replace GameActivity's.
+2. It overrides `onConfigurationChanged`, and passes the density to `nativeDensity`, after `super`.
+3. The app's library exports both methods under their JNI names (`android.rs`). They call
+   `set_insets` and `set_density` of `feather::androiddisplay`.
+4. The engine keeps the latest, adds the corners (`display.rs`), wakes its loop, and tells the app if
+   something changed. The insets may come before the engine exists, or after its first frame. When both change,
+   the app may be told twice, one value after the other.
+
+**To add it to an app** made from an older copy of the test app's project, or from the tutorial's:
+
+- `MainActivity.kt`: `onApplyWindowInsets`, `passInsets`, `cornerRadius`, `nativeWindowInsets`,
+  `onConfigurationChanged` and `nativeDensity`, with the imports `android.content.res.Configuration`,
+  `android.os.Build`, `android.view.RoundedCorner`, `android.view.View` and
+  `androidx.core.view.WindowInsetsCompat`. The last is in AndroidX Core (`libs.core.ktx` in
+  `app/build.gradle.kts`).
+- `android.rs`: the functions `Java_..._MainActivity_nativeWindowInsets` and `..._nativeDensity`, renamed after
+  the app's own package. (In edition 2024, `#[unsafe(no_mangle)]`.) Without them the app ends with an
+  `UnsatisfiedLinkError`.
+- `AndroidManifest.xml`: `density` in `configChanges`, as it is in both projects.
+- The app: `on_display_changed`.
+
+What counts:
+
+- **The cutout and the system bars**: the larger of the two on each edge. Hidden bars are zero, also while a swipe
+  shows them for a moment; the caption bar of a window in DeX counts.
+- **Rounded corners**: Android tells their radii from version 12 (API 31) on; on 11 they are taken for
+  square. With a density other than the screen's own, the Galaxy S25 (Android 17) tells every window a
+  radius of 0, so the corners aren't in the safe area then. Seen with `adb shell wm density 420`; the
+  *Screen zoom* setting probably does the same (not tried).
+- **Not in it**: the on-screen keyboard, and the edges where the system takes swipes.
 
 ## Troubleshooting
 

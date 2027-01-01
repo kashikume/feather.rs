@@ -184,6 +184,7 @@ goes to the demo alone.
 | 33   | Cards       | A list of 1000 cards, as many in a row as have room, each with a text and a button that marks it: only the cards in view have widgets (`ScrollGrid`). Beside it a small board of 64 buttons that scrolls both ways (`ScrollArea`). Drag either with a finger and let go, turn the wheel, or use the scrollbars; a tap on a button clicks it, a finger that moves on from there scrolls. Buttons add a card on top, remove the first in view, go to card 500, and let the mouse drag too. See [Scrolling](#scrolling) |
 | 34   | Stacks      | Layouts that place any number of widgets (`Stack`), in each other: a row of buttons, a row of three parts that share its width as 1 : 2 : 3, a form, and cards as wide as their titles that wrap again when the window is resized, in an area that scrolls as far as they go. A card's button puts it first; the buttons at the top add and remove cards and hide every third. See [Stacks](#stacks) |
 | 35   | Buttons     | Every look of a `Button` side by side: normal, under the pointer, pressed, on and disabled. A toolbar of icons and a menu made from one table of commands, which says in every frame what each one's text and icon are, whether it is on and whether it can be clicked; the menu's texts start at the same place with and without an icon. `Enable the next` enables and disables the button beside it, and `Po polsku` changes the language, which the buttons' sizes follow. Below them contents at the left, in the middle, at the right, and a text too long for its button. See [Buttons](#buttons) |
+| 36   | Display     | What the engine tells of the screen: the scale factor and the safe area's insets in numbers, the safe area outlined (what is outside it is red), and a square of 48 dp in each of its corners. Its units are density-independent pixels. See [The screen](#the-screen) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -609,6 +610,8 @@ crates/
     storageprovider.rs, dirstorageprovider.rs
                      the app's own files kept between runs, and their directory implementation
     camera.rs        cameras: perspective or orthographic
+    display.rs, androiddisplay.rs
+                     the screen's scale factor and safe area, and where Android's values come in
     clip.rs          clips: turning a node's rectangle into the pixels it is drawn in
     shadow.rs, shadowpass.rs
                      shadow lights, and the shadow pass drawing casters into shadow maps
@@ -685,6 +688,9 @@ pub trait FeatherApp {
 
     /// Optional: the window's size in pixels, at startup and when it changes.
     fn on_resized(&mut self, width: u32, height: u32) -> Result<()> { Ok(()) }
+    /// Optional: the screen's scale factor and the window's safe area, before the first `on_resized`
+    /// and when one of them changes; see "The screen" below.
+    fn on_display_changed(&mut self, display: &Display) -> Result<()> { Ok(()) }
 
     /// Optional: the mouse, in window pixels from the top left corner, Y down.
     fn on_mouse_moved(&mut self, x: f32, y: f32) -> Result<()> { Ok(()) }
@@ -723,6 +729,39 @@ pub trait FeatherApp {
     fn next_frame(&self) -> NextFrame { NextFrame::Now }
 }
 ```
+
+### The screen
+
+`on_display_changed` tells the app what it needs for controls of a physical size that nothing covers:
+
+- **`display.scale_factor`**: window pixels per density-independent pixel (dp), 1.0 at 96 dpi on Windows
+  (100 % scaling) and at 160 dpi on Android. A finger hits 48 dp well: `48.0 * scale_factor` pixels.
+- **`display.safe_area`**: how far the camera cutout, the screen's rounded corners and the system bars that are
+  shown reach into the window from its `left`, `top`, `right` and `bottom`, in the pixels of `on_resized`.
+  All zero on Windows. The on-screen keyboard and the areas of the system's gestures aren't in it.
+
+```rust
+fn on_display_changed(&mut self, display: &Display) -> Result<()> {
+    self.display = *display;
+    self.lay_out()          // a Hud in dp: hud.set_scale(display.scale_factor)
+}
+fn on_resized(&mut self, width: u32, height: u32) -> Result<()> {
+    self.size = (width, height);
+    self.lay_out()
+}
+```
+
+It is called once before the first `on_resized`, then whenever a value changed, always with all of them, and a
+frame is drawn then, also when the app rests. When the size changes at the same moment, it can come before or
+after that `on_resized`, so lay out in both. In the background it isn't called; what changed there is told when the
+app is back.
+
+The safe area is a rectangle whose own corners are inside the rounded ones: a corner of radius r moves both
+its edges in by 0.29 r, or only one of them, by less, where the cutout has moved the other already
+(`Insets::clear_corners` in `display.rs`). `feather-ui` doesn't know of it: the app sets its HUD's scale and margins.
+
+On Android the activity has to pass the insets and a new density on; without that the safe area is zero and the
+scale factor stays what it was at the start. See [doc/android.md](doc/android.md#scale-factor-and-safe-area). Demo 36 shows all of it.
 
 ### Frame pacing
 
@@ -765,7 +804,7 @@ fn next_frame(&self) -> NextFrame {
 
 It is asked after every frame. Whatever the answer, the engine draws:
 
-- after input, a new size, coming back from the background, and when the system asks;
+- after input, a new size, `on_display_changed`, coming back from the background, and when the system asks;
 - while an animation of a scene it draws runs (`Scene::add_animation`; one that never ends, a
   `PerpetualAnimation`, keeps it drawing, also when what it moves isn't seen);
 - while a finger or a mouse button is down;
@@ -789,7 +828,7 @@ with the environment variable `FEATHER_CHECK_REST` set: it draws on instead of r
 warning when the picture changes in a frame nobody asked for. `RUST_LOG=feather=debug` logs when the engine rests
 and for how long. The code is `crates/feather/src/rest.rs` and `App::run`.
 
-In the test app demos 2, 21, 29, 33, 34 and 35 rest; the HUD then says *at rest* instead of the frame rate.
+In the test app demos 2, 21, 29, 33, 34, 35 and 36 rest; the HUD then says *at rest* instead of the frame rate.
 
 ### Clicks
 

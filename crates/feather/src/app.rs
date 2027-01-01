@@ -75,8 +75,10 @@ use super::appdata::AppData;
 use super::atlas::{Atlas, ColorSpace};
 #[cfg(windows)]
 use super::altenter;
+use super::androiddisplay;
 use super::androidmouse::{self, AndroidMouse, PointerCall};
 use super::click::{ClickRules, Clicks};
+use super::display::{Display, DisplayWatch};
 use super::buffers::FrameUniformBuffer;
 use super::colorobjects::create_color_objects;
 use super::commandbuffers::{
@@ -331,6 +333,8 @@ pub struct App {
     queue_families: QueueFamilyIndices,
     /// Whether the window's surface is gone (`suspend`): nothing is drawn until `resume`.
     suspended: bool,
+    /// What the app was last told of the screen (`tell_display`).
+    display: DisplayWatch,
     /// When the frame stats were last logged (at `debug` level, about once a second).
     stats_logged: Instant,
     /// How long submitting and presenting the last frame took, in seconds
@@ -473,6 +477,7 @@ impl App {
                 .then(RestCheck::default),
             queue_families,
             suspended: false,
+            display: DisplayWatch::default(),
             stats_logged: Instant::now(),
             last_present: 0.0,
         })
@@ -525,6 +530,7 @@ impl App {
         self.suspended = false;
         self.resized = false;
         self.swapchain_outdated = false;
+        self.tell_display(window);
         let size = window.inner_size();
         if size.width > 0 && size.height > 0 {
             if let Err(e) = self.data.app.on_resized(size.width, size.height) {
@@ -540,6 +546,30 @@ impl App {
     /// Whether the surface is gone (between `suspend` and `resume`).
     pub fn is_suspended(&self) -> bool {
         self.suspended
+    }
+
+    /// Tells the app of the screen `window` is on (`FeatherApp::on_display_changed`), if that
+    /// changed since the last time; returns whether it did. Not while suspended: `resume` does.
+    ///
+    /// winit's `ScaleFactorChanged` isn't enough: on Android 0.30 sends it on every configuration
+    /// change, with a value that never changes, and nothing when the insets change. So the values
+    /// are compared here.
+    fn tell_display(&mut self, window: &Window) -> bool {
+        if self.suspended {
+            return false;
+        }
+        let display = Display {
+            scale_factor: scale_factor(window),
+            safe_area: androiddisplay::safe_area(),
+        };
+        let changed = self.display.changed(display);
+        if changed {
+            log::debug!("{display:?}");
+            if let Err(e) = self.data.app.on_display_changed(&display) {
+                log::error!("Handling the display ({display:?}) failed: {e:#}");
+            }
+        }
+        changed
     }
 
     /// Whether an animation of a scene that is drawn runs.
@@ -1978,8 +2008,8 @@ impl ApplicationHandler for Runner {
         self.check(result, event_loop);
     }
 
-    /// Something woke the loop (`wake_loop`): `request_exit`, a mouse on Android, or Alt+Enter on
-    /// Windows. The exit has to be asked for here: asked for in `about_to_wait`, winit on Windows
+    /// Something woke the loop (`wake_loop`): `request_exit`, a mouse or new insets on Android (the
+    /// latter are for `about_to_wait`), or Alt+Enter on Windows. The exit has to be asked for here: asked for in `about_to_wait`, winit on Windows
     /// would first wait for one more event, and while the window is minimized none may come.
     fn user_event(&mut self, event_loop: &ActiveEventLoop, _: ()) {
         if !self.exit_if_requested(event_loop) {
@@ -2008,6 +2038,12 @@ impl ApplicationHandler for Runner {
                 self.rest.happened();
             }
             send_zoom(engine.data.app.as_mut(), zoom);
+            // The screen may have changed without any event of winit's.
+            if let Some(window) = &self.window {
+                if engine.tell_display(window) {
+                    self.rest.happened();
+                }
+            }
         }
         event_loop.set_control_flow(self.draw_or_rest());
     }
@@ -2136,6 +2172,7 @@ impl Runner {
         if let Some(app) = self.pending.take() {
             let mut engine = unsafe { App::create(window, app)? };
             engine.apply_window_title(window);
+            engine.tell_display(window);
             let size = window.inner_size();
             if size.width > 0 && size.height > 0 {
                 engine.data.app.on_resized(size.width, size.height)?;
@@ -2163,6 +2200,10 @@ impl Runner {
         let (Some(engine), Some(window)) = (&mut self.engine, &self.window) else {
             return Ok(());
         };
+        // Before the `on_resized` a new scaling brings on Windows.
+        if let WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Resized(_) = event {
+            engine.tell_display(window);
+        }
         match event {
             // Render a frame if the engine is not being destroyed and has a surface.
             WindowEvent::RedrawRequested
@@ -2244,7 +2285,7 @@ impl Runner {
                 ..
             }) if cfg!(target_os = "android") => {
                 let (x, y) = (location.x as f32, location.y as f32);
-                let (now, scale) = (Instant::now(), window.scale_factor() as f32);
+                let (now, scale) = (Instant::now(), scale_factor(window));
                 for call in self.touch.touch(id, phase, x, y, now, scale) {
                     let app = engine.data.app.as_mut();
                     set_pointer_kind(app, &mut self.pointer_kind, PointerKind::Touch);
@@ -2321,6 +2362,12 @@ impl Runner {
     }
 }
 
+/// Window pixels per density-independent pixel: winit's, unless Android's activity knows better
+/// (`androiddisplay.rs`).
+fn scale_factor(window: &Window) -> f32 {
+    androiddisplay::scale_factor().unwrap_or_else(|| window.scale_factor() as f32)
+}
+
 /// Makes the window cover the screen it is on, without a frame, or puts it back as it was. The
 /// display's mode is not changed.
 #[cfg(windows)]
@@ -2376,7 +2423,7 @@ fn mouse_button(
         log::error!("Handling mouse button {button:?} failed: {e:#}");
     }
     if pressed {
-        let rules = ClickRules::mouse(window.scale_factor() as f32);
+        let rules = ClickRules::mouse(scale_factor(window));
         clicks.press(button, x, y, now, &rules);
     } else if let Some(click) = clicks.release(button) {
         if let Err(e) = engine.data.app.on_click(click) {

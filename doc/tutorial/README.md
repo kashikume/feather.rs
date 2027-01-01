@@ -862,7 +862,10 @@ class MainActivity : GameActivity() {
 The test app's activity also hides the status and navigation bars and keeps the screen on; see
 `apps/testapp/android/app/src/main/kotlin/.../MainActivity.kt` in feather.rs. It also passes a
 mouse connected to the device on as a mouse; without that, as here, every button is a finger's
-touch and the wheel does nothing. See [../android.md, Mouse](../android.md#mouse).
+touch and the wheel does nothing. See [../android.md, Mouse](../android.md#mouse). And it tells the
+engine what the camera cutout, rounded corners and system bars cover; this app has nothing at the edges, so it
+does without. To keep controls clear of them, add it as
+[../android.md, Scale factor and safe area](../android.md#scale-factor-and-safe-area) says.
 
 **`local.properties`** tells Gradle where the Android SDK is. It differs per machine (keep it
 out of version control). From the `android` directory:

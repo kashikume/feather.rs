@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use feather::assetsprovider::AssetsProvider;
 use feather::featherapp::{
-    Click, FeatherApp, FramePacing, FrameStats, NextFrame, PointerKind, RenderSettings,
+    Click, Display, FeatherApp, FramePacing, FrameStats, NextFrame, PointerKind, RenderSettings,
     SceneTextureTarget, Zoom,
 };
 use feather::scene::Scene;
@@ -54,6 +54,7 @@ use super::demo_032_files::FilesDemo;
 use super::demo_033_cards::CardsDemo;
 use super::demo_034_stacks::StacksDemo;
 use super::demo_035_buttons::ButtonsDemo;
+use super::demo_036_display::DisplayDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -92,6 +93,12 @@ pub trait Demo {
     /// The size of the window's drawing area in pixels: when the demo starts (once the window
     /// exists) and whenever it changes.
     fn on_resized(&mut self, _width: u32, _height: u32) -> Result<()> {
+        Ok(())
+    }
+
+    /// The screen's scale factor and safe area (`FeatherApp::on_display_changed`): when the demo
+    /// starts, before `on_resized`, and when they change.
+    fn on_display_changed(&mut self, _display: &Display) -> Result<()> {
         Ok(())
     }
 
@@ -371,6 +378,10 @@ pub const DEMOS: &[DemoInfo] = &[
         name: "Buttons",
         create: |cx| Ok(Box::new(ButtonsDemo::new(cx.assets)?)),
     },
+    DemoInfo {
+        name: "Display",
+        create: |cx| Ok(Box::new(DisplayDemo::new(cx.assets)?)),
+    },
 ];
 
 /// The development app: shows one demo at a time. The left and right arrow keys, and the
@@ -412,6 +423,8 @@ pub struct TestApp {
     hud_press: bool,
     /// The size of the window's drawing area, once known (`on_resized`).
     window: Option<(u32, u32)>,
+    /// The screen's scale factor and safe area, once known (`on_display_changed`).
+    display: Option<Display>,
     /// What moves the pointer (`on_pointer_kind`).
     pointer_kind: PointerKind,
     /// App time (as passed to `on_update`) when the current demo started; `None` until its
@@ -535,6 +548,12 @@ impl FeatherApp for TestApp {
         self.window = Some((width, height));
         self.hud.set_window_size(width, height);
         self.demo.on_resized(width, height)
+    }
+
+    fn on_display_changed(&mut self, display: &Display) -> Result<()> {
+        log::info!("{display:?}");
+        self.display = Some(*display);
+        self.demo.on_display_changed(display)
     }
 
     fn on_mouse_moved(&mut self, x: f32, y: f32) -> Result<()> {
@@ -683,6 +702,7 @@ impl TestApp {
             hud_hidden: false,
             hud_press: false,
             window: None,
+            display: None,
             pointer_kind: PointerKind::INITIAL,
             demo_start: None,
             title: String::new(),
@@ -724,6 +744,9 @@ impl TestApp {
             self.msaa,
             &self.dialogs,
         )?;
+        if let Some(display) = &self.display {
+            demo.on_display_changed(display)?;
+        }
         if let Some((width, height)) = self.window {
             demo.on_resized(width, height)?;
         }
@@ -897,7 +920,7 @@ mod tests {
 
     #[test]
     fn demos_that_stand_still_rest() {
-        for index in [2, 21, 29, 33, 34, 35] {
+        for index in [2, 21, 29, 33, 34, 35, 36] {
             let mut app = test_app(Some(index)).unwrap();
             app.on_resized(1280, 720).unwrap();
             // Long enough for the HUD's frame rate to be shown, if it were counted.
@@ -4057,6 +4080,62 @@ mod tests {
         click(&mut demo, language);
         assert_eq!(text(&mut demo), "Kliknięcia: 1");
         assert_ne!(width(&mut demo), english);
+    }
+
+    #[test]
+    fn display_demo_shows_the_safe_area() {
+        use super::super::demo_036_display::DisplayDemo;
+        use feather::featherapp::Insets;
+        use feather_ui::Rect;
+        let mut demo = DisplayDemo::new(&SourceAssets).unwrap();
+        // A phone in landscape, its camera at the left.
+        let mut display = Display {
+            scale_factor: 3.0,
+            safe_area: Insets {
+                left: 90,
+                top: 33,
+                right: 34,
+                bottom: 35,
+            },
+        };
+        demo.on_display_changed(&display).unwrap();
+        demo.on_resized(2340, 1080).unwrap();
+        let (lines, safe, targets) = demo.shown();
+        assert_eq!(
+            lines,
+            [
+                "Scale factor 3",
+                "Left 90  top 33",
+                "Right 34  bottom 35",
+                "Window 2340 x 1080"
+            ]
+        );
+        assert_eq!(safe, Rect::new(90.0, 33.0, 2306.0, 1045.0));
+        assert_eq!(targets[0], Rect::from_size(90.0, 33.0, 144.0, 144.0));
+        assert_eq!(targets[2], Rect::from_size(2162.0, 901.0, 144.0, 144.0));
+
+        // The other way up: only the insets change.
+        let insets = &mut display.safe_area;
+        std::mem::swap(&mut insets.left, &mut insets.right);
+        demo.on_display_changed(&display).unwrap();
+        let (_, safe, _) = demo.shown();
+        assert_eq!(safe, Rect::new(34.0, 33.0, 2250.0, 1045.0));
+    }
+
+    #[test]
+    fn a_new_demo_is_told_of_the_display() {
+        let mut app = test_app(Some(35)).unwrap();
+        let display = Display {
+            scale_factor: 1.25,
+            ..Display::default()
+        };
+        app.on_display_changed(&display).unwrap();
+        app.on_resized(1280, 720).unwrap();
+        app.show_demo(36).unwrap();
+        // The demo's HUD is in density-independent pixels.
+        let camera = app.demo.scene().active_camera_mut().unwrap();
+        camera.set_screen_dimention(1280, 720);
+        assert_eq!(camera.get_visible_size(), Some((1024.0, 576.0)));
     }
 
     /// Not a test: times the CPU's work for a frame of demo 33, at rest and while a finger drags

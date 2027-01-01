@@ -34,15 +34,23 @@ hand: so this says what the app does with a gesture, not how it feels.
   mix took 102 % of its time (2 ms) at half speed and 98 % at 20 %; 44 % in the first seconds at full
   speed: see below.
 - **The mouse**, injected: hover, the left and the right button (6 of 6 each), the wheel (scrolling and zoom).
+- **The screen** (`on_display_changed`), demo 36, later the same day with the next version: at rest, turned
+  from one landscape side to the other and back (left 103, the others 30 pixels; then right 103), density 420
+  and back (2.625, 3), each of the three also changed in the background; no processor time at rest. Turned by
+  `adb shell cmd window fixed-to-user-rotation enabled` and `user-rotation lock 1` or `3`, not by hand
+  (afterwards `default`, `user-rotation free`, and `user_rotation` in the system settings as it was).
 
 ## Not checked yet
 
+- **The screen** (`on_display_changed`): an external screen and a DeX window (size, density, insets and the
+  caption bar together); Android 11, without rounded corners; whether the squares of demo 36 look clear of the
+  glass's corners, as screenshots don't show them.
 - **Resting** ([resting-plan.md](resting-plan.md)), demos 33 and 35 were checked with injected touches. Left: rotating
   while at rest; whether the first touch after a long rest feels late; the battery and the temperature over 10
   minutes, at rest and not, without the charger.
 - **By hand**: how dragging and flinging feel, whether 12 units and the clicks' times and distances are right.
-- The other landscape side (`sensorLandscape`): needs the phone turned by hand (a forced
-  rotation through `adb` changed nothing visible); with it demos 21, 33 and 34 after rotating.
+- The other landscape side (`sensorLandscape`): works in demo 36, turned through `adb` (above). Left: turned by
+  hand, and demos 21, 33 and 34 after rotating.
 - Locking and unlocking the screen (goes through the same `suspended` / `resumed` as
   background and back): needs the phone's PIN.
 - **The mouse**: step 5 of [android-mouse-plan.md](android-mouse-plan.md), a real one.
@@ -72,8 +80,12 @@ hand: so this says what the app does with a gesture, not how it feels.
   Vulkan-ValidationLayers releases into `jniLibs/arm64-v8a`.
 - **`x86_64` for the emulator**: second ABI; the emulator's Vulkan support varies, so a real
   device stays the reference.
-- **Density-aware HUD scale**: size the HUD from the screen's DPI (`AConfiguration_getDensity`)
-  instead of its height, so buttons are finger-sized on small screens.
+- **Density-aware HUD scale**: size the HUD from the screen's scale factor instead of its height, so buttons
+  are finger-sized on small screens, and keep it inside the safe area. The engine tells both now
+  (`FeatherApp::on_display_changed`), and demo 36 lays itself out that way. Left: the test app's own HUD and the
+  demos' (`set_scale(height / 768)` today), which then have to fit 360 dp of height on a phone.
+- **Rounded corners with a changed density**: windows are told a radius of 0 then (Galaxy S25). `Display.getRoundedCorner`
+  may still have it; it would be right only for a window that fills the screen.
 - **Release signing** in Gradle, app name per demo.
 - **Stale assets**: `build.rs` copies into `assets/` but never removes, so assets deleted or
   renamed in the sources stay there (19 such files in `target/debug/assets` today) and would
