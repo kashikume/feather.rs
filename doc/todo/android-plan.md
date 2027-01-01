@@ -33,6 +33,11 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
 - **Stacks**, in demo 34: the cards wrap again after rotating the phone, the list scrolls to the last
   one, by finger; a tap on a card's button; demo 33's buttons and demo 26's menu, which are stacks
   now ([done-stacks-plan.md](../archive/done-stacks-plan.md)).
+- **Buttons**, in demo 35: taps in the toolbar and the menu; no click on a disabled one; scrolling the
+  menu with a finger that starts on a disabled row; a finger held still on a button, on and off (its
+  look afterwards, no click); nothing stays lit after a tap; the icons, which are in an atlas of their
+  own; the states in demo 26's menu and demos 30, 32 and 33
+  ([done-buttons-plan.md](../archive/done-buttons-plan.md)).
 - **Demo 26**: the free camera by drag and pinch; the pictures on the
   billboards, the vehicles' interiors, the rooms behind the windows and the people, up close.
 - **Demo 28** (mirrors): runs, and the pass's GPU and CPU time.

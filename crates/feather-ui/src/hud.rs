@@ -268,7 +268,9 @@ impl Hud {
         widget.downcast_ref()
     }
 
-    /// The widget `id`, to change it. The hud lays the widgets out again at the next `update`.
+    /// The widget `id`, to change it. The hud lays the widgets out again at the next `update`, also
+    /// when nothing was changed: for what an app sets in every frame, compare first, or use
+    /// `set_button_enabled` and the like.
     pub fn get_mut<T: Widget>(&mut self, id: WidgetId<T>) -> Option<&mut T> {
         self.dirty = true;
         let widget: &mut dyn Any = self.store.get_mut(id.untyped())?;
@@ -961,7 +963,7 @@ impl Hud {
     }
 
     /// Calls `f` with widget `id` and an event context. `None` if there is no such widget.
-    fn with_event<R>(
+    pub(crate) fn with_event<R>(
         &mut self,
         id: WidgetId,
         f: impl FnOnce(&mut dyn Widget, &mut EventContext) -> Result<R>,

@@ -11,8 +11,8 @@ use feather::text::{create_text_material, TextBuilder};
 use feather_audio::{Audio, AudioSettings, LowPass, Param, PlayOptions, Sound, TimeStretch, Voice};
 use feather_ui::widget::quad_transform;
 use feather_ui::{
-    Align, Button, EventContext, Hud, Label, LayoutContext, Rect, UiEvent, Widget, WidgetBase,
-    WidgetId,
+    Align, Button, ButtonLook, EventContext, Hud, Label, LayoutContext, Rect, UiEvent, Widget,
+    WidgetBase, WidgetId,
 };
 
 use super::testapp::Demo;
@@ -80,7 +80,7 @@ const BUTTONS: [(Action, &str); 8] = [
 pub struct SoundDemo {
     hud: Hud,
     waveform: WidgetId<Waveform>,
-    buttons: Vec<(WidgetId, Action)>,
+    buttons: Vec<(WidgetId<Button>, Action)>,
     stats: WidgetId<Label>,
     stats_shown: f32,
     caption: String,
@@ -138,15 +138,17 @@ impl SoundDemo {
                 .material(button)
                 .hover_material(hover)
                 .pressed_material(pressed)
+                .color_for(ButtonLook::On, Vec4::new(1.0, 0.62, 0.16, 1.0))
+                .color_for(ButtonLook::Disabled, Vec4::new(0.2, 0.22, 0.29, 1.0))
                 .label(Label::new(builder.clone(), text, label));
-            buttons.push((hud.add(button)?.untyped(), action));
+            buttons.push((hud.add(button)?, action));
         }
         let stats = Label::new(builder, text, "").with_align(Align::Start, Align::Start);
         let stats = hud.add(stats)?;
         let root = hud.add(Page {
             base: WidgetBase::new(),
             waveform: waveform.untyped(),
-            buttons: buttons.iter().map(|(id, _)| *id).collect(),
+            buttons: buttons.iter().map(|(id, _)| id.untyped()).collect(),
             stats: stats.untyped(),
         })?;
         hud.set_root(Some(root.into()));
@@ -229,6 +231,23 @@ impl SoundDemo {
         self.cutoff.get().is_finite()
     }
 
+    /// Whether the switches are on, and which way the speed can still go.
+    fn show_states(&mut self) -> Result<()> {
+        let speed = self.speed.get();
+        for &(button, action) in &self.buttons {
+            let (on, enabled) = match action {
+                Action::Sound(_) => (false, true),
+                Action::Slower => (false, speed > SPEED.0),
+                Action::Faster => (false, speed < SPEED.1),
+                Action::LowPass => (self.low_pass(), true),
+                Action::Pause => (self.phrase.is_paused(), true),
+            };
+            self.hud.set_button_on(button, on)?;
+            self.hud.set_button_enabled(button, enabled)?;
+        }
+        Ok(())
+    }
+
     fn update_caption(&mut self) {
         self.caption = format!(
             "speed {:.0} %, low pass {}{}",
@@ -292,6 +311,7 @@ impl Demo for SoundDemo {
             };
             self.hud.get_mut(self.stats).unwrap().set_text(text);
         }
+        self.show_states()?;
         self.hud.update()?;
         // Moved by itself: laying everything out every frame isn't needed.
         let waveform = self.hud.get(self.waveform).unwrap();

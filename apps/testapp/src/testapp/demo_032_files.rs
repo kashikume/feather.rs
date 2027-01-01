@@ -15,7 +15,8 @@ use feather_audio::{Audio, AudioSettings, PlayOptions, Sound, Voice};
 use feather_files::{Answer, DialogId, Dialogs, FileError, FileFilter, UserFile, UserFolder};
 use feather_ui::widget::quad_transform;
 use feather_ui::{
-    Align, Button, Hud, Label, LayoutContext, Rect, UiEvent, Widget, WidgetBase, WidgetId,
+    Align, Button, ButtonLook, Hud, Label, LayoutContext, Rect, UiEvent, Widget, WidgetBase,
+    WidgetId,
 };
 
 use super::testapp::{Demo, DemoContext};
@@ -59,7 +60,7 @@ const BUTTONS: [(Action, &str); 8] = [
     (Action::Open, "1 Open a file"),
     (Action::Save, "2 Save a file"),
     (Action::Folder, "3 Choose a folder"),
-    (Action::Sound, "4 Sound on, off"),
+    (Action::Sound, "4 Sound"),
     (Action::Again, "5 Read all again"),
     (Action::Write, "6 Write the saved"),
     (Action::NewFile, "7 New in the folder"),
@@ -97,7 +98,7 @@ enum Part {
 pub struct FilesDemo {
     hud: Hud,
     track: WidgetId<Track>,
-    buttons: Vec<(WidgetId, Action)>,
+    buttons: Vec<(WidgetId<Button>, Action)>,
     text: WidgetId<Label>,
     caption: String,
 
@@ -152,15 +153,17 @@ impl FilesDemo {
                 .material(button)
                 .hover_material(hover)
                 .pressed_material(pressed)
+                .color_for(ButtonLook::On, Vec4::new(1.0, 0.62, 0.16, 1.0))
+                .color_for(ButtonLook::Disabled, Vec4::new(0.2, 0.22, 0.29, 1.0))
                 .label(Label::new(builder.clone(), text, label));
-            buttons.push((hud.add(button)?.untyped(), action));
+            buttons.push((hud.add(button)?, action));
         }
         let text = Label::new(builder, text, "").with_align(Align::Start, Align::Start);
         let text = hud.add(text)?;
         let root = hud.add(Page {
             base: WidgetBase::new(),
             track: track.untyped(),
-            buttons: buttons.iter().map(|(id, _)| *id).collect(),
+            buttons: buttons.iter().map(|(id, _)| id.untyped()).collect(),
             text: text.untyped(),
         })?;
         hud.set_root(Some(root.into()));
@@ -385,6 +388,23 @@ impl FilesDemo {
         };
     }
 
+    /// Whether the sound plays, and which buttons have a file or folder to work with.
+    fn show_states(&mut self) -> Result<()> {
+        let chosen = &self.choices;
+        for &(button, action) in &self.buttons {
+            let enabled = match action {
+                Action::Again | Action::Forget => *chosen != Choices::default(),
+                Action::Write => chosen.saved.is_some(),
+                Action::NewFile => chosen.folder.is_some(),
+                Action::Open | Action::Save | Action::Folder | Action::Sound => true,
+            };
+            let on = action == Action::Sound && !self.phrase.is_paused();
+            self.hud.set_button_enabled(button, enabled)?;
+            self.hud.set_button_on(button, on)?;
+        }
+        Ok(())
+    }
+
     fn show_text(&mut self) {
         let part = |part: Part, nothing: &str| {
             let text = &self.parts[part as usize];
@@ -517,6 +537,7 @@ impl Demo for FilesDemo {
             );
             self.show_text();
         }
+        self.show_states()?;
         self.hud.update()?;
         // There and back.
         let way = (time / MARKER_TIME) % 2.0;

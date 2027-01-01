@@ -183,6 +183,7 @@ goes to the demo alone.
 | 32   | Files       | The system's file dialogs and the files they give. Buttons, or `1`–`8`: open a file, choose where to save one, choose a folder; play a sound, read again, write the saved file (in turn longer and shorter), make a file in the folder, forget everything. The text shows each file's name, size and beginning, and the folder's files, subfolders included, with the time it took. What was chosen is opened again at the next start. The marker on top moves on, and the sound plays, while a dialog is open on Windows. See [Files the user chooses](#files-the-user-chooses) |
 | 33   | Cards       | A list of 1000 cards, as many in a row as have room, each with a text and a button that marks it: only the cards in view have widgets (`ScrollGrid`). Beside it a small board of 64 buttons that scrolls both ways (`ScrollArea`). Drag either with a finger and let go, turn the wheel, or use the scrollbars; a tap on a button clicks it, a finger that moves on from there scrolls. Buttons add a card on top, remove the first in view, go to card 500, and let the mouse drag too. See [Scrolling](#scrolling) |
 | 34   | Stacks      | Layouts that place any number of widgets (`Stack`), in each other: a row of buttons, a row of three parts that share its width as 1 : 2 : 3, a form, and cards as wide as their titles that wrap again when the window is resized, in an area that scrolls as far as they go. A card's button puts it first; the buttons at the top add and remove cards and hide every third. See [Stacks](#stacks) |
+| 35   | Buttons     | Every look of a `Button` side by side: normal, under the pointer, pressed, on and disabled. A toolbar of icons and a menu made from one table of commands, which says in every frame what each one's text and icon are, whether it is on and whether it can be clicked; the menu's texts start at the same place with and without an icon. `Enable the next` enables and disables the button beside it, and `Po polsku` changes the language, which the buttons' sizes follow. Below them contents at the left, in the middle, at the right, and a text too long for its button. See [Buttons](#buttons) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -1273,8 +1274,8 @@ for event in hud.take_events() {
 
 - **Widgets**: `LayoutNswe` (north, south, east, west and center slots; nest layouts to use the
   corners), `Stack` (any number of widgets in a row, a column or lines, see [Stacks](#stacks)),
-  `Spacer`, `Label` (a `Text` as big as it is), `Button` (a material per state, a
-  `Clicked` event when released over it), `Scrollbar` (vertical or horizontal: range, page,
+  `Spacer`, `Label` (a `Text` as big as it is), `Button` (a text, an icon or both, on, off
+  or disabled, a `Clicked` event when released over it, see [Buttons](#buttons)), `Scrollbar` (vertical or horizontal: range, page,
   value, knob dragging, paging clicks, wheel, `ValueChanged` events, hiding itself when there is
   nothing to scroll), `ScrollArea` and `ScrollGrid` (see [Scrolling](#scrolling)). Apps can write their own by implementing `Widget`, like the test app's
   info panel and demo 21's list.
@@ -1295,6 +1296,61 @@ for event in hud.take_events() {
 - **Hover follows the layout**: widgets hear `mouse_move` again after they were laid out, so what is
   scrolled under a pointer that stands still lights up, and what is scrolled away goes dark. An app
   must pass `on_mouse_left` on (`Hud::mouse_left`), or the hud takes the pointer to be still there.
+
+#### Buttons
+
+A `Button` shows a text, an icon or both, and looks different while it is under the pointer, pressed,
+on or disabled.
+
+```rust
+let repeat = hud.add(
+    Button::new()
+        .material(normal).hover_material(hover).pressed_material(pressed)
+        .material_for(ButtonLook::On, on)
+        .color_for(ButtonLook::On, orange)
+        .color_for(ButtonLook::Disabled, grey)
+        .icon(Label::new(icons, icon_material, "🔁"))          // a font of icons
+        .label(Label::new(text, text_material, "Repeat"))
+        .gap(8.0).padding(12.0, 6.0),
+)?;
+
+// In every frame, from what the app knows; nothing happens when nothing changed.
+hud.set_button_enabled(repeat, song.is_some())?;
+hud.set_button_on(repeat, player.repeats())?;
+hud.set_button_text(repeat, tr("Repeat"));                     // also set_button_icon
+```
+
+- **Disabled**, a button doesn't light up and is never clicked, but takes the press, so that it doesn't
+  go to what is behind. A finger that starts on it still scrolls the area it is in. Disabled while it is
+  pressed, the press ends without a click, also if it is enabled again before the release. Enabled under
+  a pointer that stands still, it lights up at once.
+- **On or off** is up to the app. A click only reports `Clicked`.
+- **Looks** (`ButtonLook`): each can have a material for the background (`material_for`), a colour for
+  the text and the icon (`color_for`), and another one for the icon (`icon_color_for`). Where a look has
+  none, the next in its row that has one counts, for background, text and icon each on its own:
+
+  | Look | Else as |
+  |------|---------|
+  | `Hover`, `Pressed`, `On`, `Disabled` | `Normal` |
+  | `OnHover` | `On`, `Hover`, `Normal` |
+  | `OnPressed` | `Pressed`, `On`, `Normal` |
+  | `OnDisabled` | `Disabled`, `On`, `Normal` |
+
+  A disabled button that was given nothing for it looks like any other. The colour is the uniform `color`
+  of the text's shader, set on the text's node, and the material's when no look gives one. So all texts
+  have one material and are drawn together, whatever their states, if they have a node per glyph and the
+  shader an [instance block](#instancing). Backgrounds are drawn together from one button to the next
+  with the same material.
+- **Setting states**: `Hud::set_button_enabled` and `set_button_on` need no layout, ever;
+  `set_button_text` and `set_button_icon` need one when the text is another. `Hud::get_mut` lays
+  everything out each time it is called, whatever is then done.
+- **The icon** is a `Label` too. It is before the text, or above it with `icon_above()`; one with an empty
+  text is like none. `icon_width(w)` keeps the same room before the text with and without an icon, so that
+  the texts of a menu's rows are in line.
+- **Placing**: `content_align(Align::Start)`, `Center` (the default) or `End`, inside the `padding`.
+- **Its preferred size** is that of the contents with the padding, and follows a new text. `with_size`
+  sets another one; `with_width` and `with_height` set one direction and leave the other to the contents.
+- **What doesn't fit** is cut at the padding, at the end of the text. Each text cut is drawn on its own.
 
 #### Stacks
 

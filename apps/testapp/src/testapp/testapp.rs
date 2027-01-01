@@ -53,6 +53,7 @@ use super::demo_031_ribbons::RibbonsDemo;
 use super::demo_032_files::FilesDemo;
 use super::demo_033_cards::CardsDemo;
 use super::demo_034_stacks::StacksDemo;
+use super::demo_035_buttons::ButtonsDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -361,6 +362,10 @@ pub const DEMOS: &[DemoInfo] = &[
     DemoInfo {
         name: "Stacks",
         create: |cx| Ok(Box::new(StacksDemo::new(cx.assets)?)),
+    },
+    DemoInfo {
+        name: "Buttons",
+        create: |cx| Ok(Box::new(ButtonsDemo::new(cx.assets)?)),
     },
 ];
 
@@ -3930,6 +3935,74 @@ mod tests {
         click(&mut demo, button);
         assert_eq!(demo.shown_cards().len(), count - 1);
         lines(&mut demo);
+    }
+
+    #[test]
+    fn buttons_demo_shows_its_commands() {
+        use super::super::demo_035_buttons::{ButtonsDemo, Command};
+        use feather_ui::{Button, ButtonLook, Widget, WidgetId};
+        let mut demo = ButtonsDemo::new(&SourceAssets).unwrap();
+        demo.on_resized(1600, 768).unwrap();
+        fn click(demo: &mut ButtonsDemo, id: WidgetId<Button>) {
+            let rect = demo.hud().get(id).unwrap().base().rect();
+            let (x, y) = (
+                (rect.left + rect.right) / 2.0,
+                (rect.top + rect.bottom) / 2.0,
+            );
+            for pressed in [true, false] {
+                demo.on_mouse_button(MouseButton::Left, pressed, x, y)
+                    .unwrap();
+            }
+            demo.on_mouse_left().unwrap();
+            demo.update(0.1).unwrap();
+        }
+        let looks = |demo: &mut ButtonsDemo, command| -> Vec<ButtonLook> {
+            let buttons = demo.buttons(command).into_iter();
+            let hud = demo.hud();
+            buttons.map(|b| hud.get(b).unwrap().look()).collect()
+        };
+        use ButtonLook::{Disabled, Normal, On};
+
+        // In the toolbar and in the menu, whichever is clicked.
+        for (button, look) in [(0, On), (1, Normal)] {
+            let repeat = demo.buttons(Command::Repeat)[button];
+            click(&mut demo, repeat);
+            assert_eq!(looks(&mut demo, Command::Repeat), [look; 2]);
+        }
+        assert_eq!(looks(&mut demo, Command::Stop), [Disabled; 2]);
+        let play = demo.buttons(Command::Play);
+        click(&mut demo, play[1]);
+        assert_eq!(looks(&mut demo, Command::Stop), [Normal; 2]);
+        for &button in &play {
+            let button = demo.hud().get(button).unwrap();
+            assert_eq!(button.get_icon().unwrap().text(), "⏸");
+        }
+
+        // One enables the other.
+        let (enable, count) = (
+            demo.buttons(Command::Enable)[0],
+            demo.buttons(Command::Count)[0],
+        );
+        let text = |demo: &mut ButtonsDemo| {
+            let button = demo.hud().get(count).unwrap();
+            button.get_label().unwrap().text().to_string()
+        };
+        click(&mut demo, count);
+        assert_eq!(text(&mut demo), "Clicks: 0");
+        click(&mut demo, enable);
+        click(&mut demo, count);
+        assert_eq!(text(&mut demo), "Clicks: 1");
+        click(&mut demo, enable);
+        click(&mut demo, count);
+        assert_eq!(text(&mut demo), "Clicks: 1");
+
+        // Another language makes the buttons as wide as their new texts.
+        let width = |demo: &mut ButtonsDemo| demo.hud().get(enable).unwrap().base().rect().width();
+        let english = width(&mut demo);
+        let language = demo.buttons(Command::Language)[0];
+        click(&mut demo, language);
+        assert_eq!(text(&mut demo), "Kliknięcia: 1");
+        assert_ne!(width(&mut demo), english);
     }
 
     /// Not a test: times the CPU's work for a frame of demo 33, at rest and while a finger drags

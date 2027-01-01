@@ -68,6 +68,9 @@ pub struct WidgetBase {
     rect: Rect,
     width: f32,
     height: f32,
+    /// Whether the width and the height were set, not worked out from the contents.
+    width_set: bool,
+    height_set: bool,
     visibility: Visibility,
     align_x: Align,
     align_y: Align,
@@ -92,6 +95,8 @@ impl WidgetBase {
             rect: Rect::from_size(0.0, 0.0, 16.0, 16.0),
             width: 16.0,
             height: 16.0,
+            width_set: false,
+            height_set: false,
             visibility: Visibility::Automatic,
             align_x: Align::Fill,
             align_y: Align::Fill,
@@ -122,8 +127,32 @@ impl WidgetBase {
     }
 
     pub fn set_size(&mut self, width: f32, height: f32) {
+        self.set_width(width);
+        self.set_height(height);
+    }
+
+    /// Sets the preferred width alone: a widget that works its size out from what it shows, like a
+    /// `Button`, still does so for the height.
+    pub fn set_width(&mut self, width: f32) {
         self.width = width;
+        self.width_set = true;
+    }
+
+    pub fn set_height(&mut self, height: f32) {
         self.height = height;
+        self.height_set = true;
+    }
+
+    /// The preferred size as the widget works it out in its `measure`, for widgets that let the app
+    /// set another one: counts only for the directions in which none was set (`set_size`,
+    /// `set_width`, `set_height`).
+    pub fn set_measured_size(&mut self, width: f32, height: f32) {
+        if !self.width_set {
+            self.width = width;
+        }
+        if !self.height_set {
+            self.height = height;
+        }
     }
 
     /// The preferred width with the margins: the space the widget asks its layout for.
@@ -304,7 +333,7 @@ impl<T: ?Sized> fmt::Debug for WidgetId<T> {
 /// Something that happened to a widget because of the mouse; read with `Hud::take_events`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UiEvent {
-    /// A button was clicked: pressed and released over it.
+    /// A button was clicked: pressed and released over it, and enabled all the time.
     Clicked { widget: WidgetId },
     /// The user changed a scrollbar's value (not reported when the app sets it).
     ValueChanged { widget: WidgetId, value: f64 },
@@ -433,6 +462,24 @@ pub trait Widget: Any + Send + Sync {
         Self: Sized,
     {
         self.base_mut().set_size(width, height);
+        self
+    }
+
+    /// Sets the preferred width alone (`WidgetBase::set_width`), for building widgets.
+    fn with_width(mut self, width: f32) -> Self
+    where
+        Self: Sized,
+    {
+        self.base_mut().set_width(width);
+        self
+    }
+
+    /// Sets the preferred height alone (`WidgetBase::set_height`), for building widgets.
+    fn with_height(mut self, height: f32) -> Self
+    where
+        Self: Sized,
+    {
+        self.base_mut().set_height(height);
         self
     }
 

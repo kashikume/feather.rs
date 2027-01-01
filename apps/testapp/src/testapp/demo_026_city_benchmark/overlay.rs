@@ -17,8 +17,8 @@ use feather::scene::Scene;
 use feather::text::{create_text_material, TextBuilder};
 use feather_ui::widget::quad_transform;
 use feather_ui::{
-    Align, Button, Hud, Label, LayoutContext, LayoutNswe, Rect, Slot, Stack, UiEvent, Visibility,
-    Widget, WidgetBase, WidgetId,
+    Align, Button, ButtonLook, Hud, Label, LayoutContext, LayoutNswe, Rect, Slot, Stack, UiEvent,
+    Visibility, Widget, WidgetBase, WidgetId,
 };
 
 /// The overlay is laid out as if the window were this many pixels high (as the test app's HUD).
@@ -139,6 +139,7 @@ impl Overlay {
                 .hover_material(hover)
                 .pressed_material(pressed)
                 .label(label)
+                .color_for(ButtonLook::On, Vec4::from(GOOD))
                 .with_size(MENU_BUTTON_WIDTH, MENU_BUTTON_HEIGHT)
                 .with_align(Align::Center, Align::Start)
                 .with_margin(3.0);
@@ -226,16 +227,13 @@ impl Overlay {
         panel.base_mut().set_visibility(shown(!open));
     }
 
-    /// The menu's button texts, in `MenuItem::ALL` order.
-    pub fn set_menu_texts(&mut self, texts: [String; 10]) {
-        for (&button, text) in self.buttons.iter().zip(texts) {
-            let current = self.hud.get(button).unwrap().get_label().map(|l| l.text());
-            if current != Some(text.as_str()) {
-                if let Some(label) = self.hud.get_mut(button).unwrap().get_label_mut() {
-                    label.set_text(text);
-                }
-            }
+    /// The menu's button texts and which of them are on, in `MenuItem::ALL` order.
+    pub fn set_menu(&mut self, items: [(String, bool); 10]) -> Result<()> {
+        for (&button, (text, on)) in self.buttons.iter().zip(items) {
+            self.hud.set_button_text(button, &text);
+            self.hud.set_button_on(button, on)?;
         }
+        Ok(())
     }
 
     pub fn update(&mut self) -> Result<()> {

@@ -579,21 +579,24 @@ impl CityBenchmarkDemo {
         } else {
             "Run the benchmark"
         };
-        self.overlay.set_menu_texts([
-            format!("Load: {}", s.level.name()),
-            format!(
+        let text = |text: String| (text, false);
+        let switch = |text: &str, on: bool| (text.to_string(), on);
+        let menu = self.overlay.set_menu([
+            text(format!("Load: {}", s.level.name())),
+            text(format!(
                 "Shadows: {}",
                 s.shadows.map_size().map_or("off".into(), |m| m.to_string())
-            ),
-            format!("Culling: {}", on_off(s.culling)),
-            format!("Extras: {}", on_off(s.extras)),
-            format!("Interiors: {}", on_off(s.interiors)),
-            format!("Rooms: {}", on_off(s.rooms)),
-            format!("Levels of detail: {}", on_off(s.lods)),
-            format!("MSAA: {}", self.msaa_samples_text()),
-            run.to_string(),
-            "Close".to_string(),
+            )),
+            switch("Culling", s.culling),
+            switch("Extras", s.extras),
+            switch("Interiors", s.interiors),
+            switch("Rooms", s.rooms),
+            switch("Levels of detail", s.lods),
+            text(format!("MSAA: {}", self.msaa_samples_text())),
+            switch(run, self.run.is_some()),
+            text("Close".to_string()),
         ]);
+        menu.expect("the menu's materials are in its scene");
     }
 
     fn msaa_text(&self) -> String {

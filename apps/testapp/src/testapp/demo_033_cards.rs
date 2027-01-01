@@ -8,8 +8,8 @@ use feather::scene::Scene;
 use feather::text::{create_text_material, TextBuilder, TextMethod};
 use feather_ui::widget::quad_transform;
 use feather_ui::{
-    Align, Button, DragScroll, Hud, Label, LayoutContext, LayoutNswe, Rect, ScrollArea, ScrollGrid,
-    Scrollbar, Slot, Spacer, Stack, UiEvent, Widget, WidgetBase, WidgetId,
+    Align, Button, ButtonLook, DragScroll, Hud, Label, LayoutContext, LayoutNswe, Rect, ScrollArea,
+    ScrollGrid, Scrollbar, Slot, Spacer, Stack, UiEvent, Widget, WidgetBase, WidgetId,
 };
 
 use super::testapp::Demo;
@@ -61,7 +61,7 @@ const BUTTONS: [(Action, &str); 4] = [
     (Action::Add, "Add on top"),
     (Action::Remove, "Remove first"),
     (Action::Show, "Go to 500"),
-    (Action::MouseDrag, "Mouse drag: off"),
+    (Action::MouseDrag, "Mouse drag"),
 ];
 
 /// What a card is about.
@@ -114,6 +114,7 @@ impl Look {
             .material(normal)
             .hover_material(hover)
             .pressed_material(pressed)
+            .color_for(ButtonLook::On, Vec4::new(1.0, 0.62, 0.16, 1.0))
             .label(self.label(text))
     }
 
@@ -313,17 +314,16 @@ impl CardsDemo {
             Action::Show => grid.show_item(499),
             Action::MouseDrag => {
                 self.mouse_drag = !self.mouse_drag;
-                let (drag, text) = if self.mouse_drag {
-                    (DragScroll::Always, "Mouse drag: on")
+                let drag = if self.mouse_drag {
+                    DragScroll::Always
                 } else {
-                    (DragScroll::Touch, "Mouse drag: off")
+                    DragScroll::Touch
                 };
                 grid.scroll_mut().set_drag(drag);
                 let small = self.hud.get_mut(self.small).unwrap();
                 small.scroll_mut().set_drag(drag);
                 let button = self.buttons.iter().find(|b| b.1 == action).unwrap().0;
-                let button = self.hud.get_mut(button).unwrap();
-                button.get_label_mut().unwrap().set_text(text);
+                self.hud.get_mut(button).unwrap().set_on(self.mouse_drag);
             }
         }
     }

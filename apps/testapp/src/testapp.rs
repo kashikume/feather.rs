@@ -33,6 +33,7 @@ pub mod demo_031_ribbons;
 pub mod demo_032_files;
 pub mod demo_033_cards;
 pub mod demo_034_stacks;
+pub mod demo_035_buttons;
 pub mod random;
 pub mod walking;
 pub mod testapp;

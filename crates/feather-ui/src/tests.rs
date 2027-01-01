@@ -17,9 +17,9 @@ const TEXT_FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders/text.
 /// A hud in an 800 × 600 window, with materials for buttons and a font.
 pub(crate) struct Fixture {
     pub(crate) hud: Hud,
-    normal: usize,
-    hover: usize,
-    pressed: usize,
+    pub(crate) normal: usize,
+    pub(crate) hover: usize,
+    pub(crate) pressed: usize,
     pub(crate) font: usize,
     pub(crate) text: usize,
 }
@@ -93,7 +93,7 @@ impl Fixture {
         self.hud.scene().get_node(node).unwrap().get_transform()
     }
 
-    fn material_of(&self, button: WidgetId<Button>) -> Option<usize> {
+    pub(crate) fn material_of(&self, button: WidgetId<Button>) -> Option<usize> {
         let node = self.hud.get(button).unwrap().background_node().unwrap();
         self.hud.scene().get_node(node).unwrap().get_material()
     }

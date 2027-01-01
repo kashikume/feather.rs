@@ -26,7 +26,7 @@ pub mod scrollgrid;
 pub mod stack;
 pub mod widget;
 
-pub use button::Button;
+pub use button::{Button, ButtonLook};
 pub use hud::Hud;
 pub use label::Label;
 pub use layout::{LayoutNswe, Slot, Spacer};
@@ -40,6 +40,8 @@ pub use widget::{
     Align, EventContext, LayoutContext, UiEvent, Visibility, Widget, WidgetBase, WidgetId,
 };
 
+#[cfg(test)]
+mod button_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]
