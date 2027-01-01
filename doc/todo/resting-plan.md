@@ -123,7 +123,7 @@ Places that count on a frame every few milliseconds:
 - `request_frame` from the threads that load songs and covers, and from `nativeBack`.
 - Two other things keep a phone busy there, and aren't solved by this:
   - **The audio output stays open while paused**: `Audio` closes it only in `suspend`, so the mixer
-    goes on making silence.
+    goes on making silence. See *Decided*.
   - **The screen never turns off** (`FLAG_KEEP_SCREEN_ON`, always, as in C++). It would be enough while
     playing.
 
@@ -139,5 +139,11 @@ Places that count on a frame every few milliseconds:
 1. Off by default, asked for by each app (proposed), or on for all?
 2. Should a still picture be redrawn now and then anyway, say once a second, to mend a forgotten request as
    C++ does? Proposed: no, step 4 finds them during development.
-3. Closing the audio output while everything is paused: a plan of its own? Proposed: yes, as opening it
-   again takes time and is heard as a delay.
+
+## Decided
+
+- **Closing the audio output while everything is paused gets a plan of its own** (2027-01-01); this one doesn't
+  wait for it. It is another part of the code (`feather-audio`), checked by ear and by measuring how late the
+  sound starts. The idea: close the output only after a longer silence, say 10 s, so that a short pause still
+  ends at once and only a long one costs the time to open it again. That plan begins with measuring this time
+  on the Galaxy S25, also with Bluetooth headphones: that it can be heard is an assumption so far.
