@@ -4,7 +4,7 @@ Goal: **a mouse connected to an Android device works as on Windows**: every butt
 and moving without a button (hover), through the same `FeatherApp` calls. The case in mind: a
 phone on a monitor through a USB hub, with a mouse and a keyboard. Fingers work as today.
 
-Steps 1 to 3, 6 and 7 are done; nothing here was tried on a device yet.
+Steps 1 to 4, 6 and 7 are done; no real mouse was tried on a device yet.
 
 ## What happens today
 
@@ -109,8 +109,8 @@ drag should differ: a finger pulls the view along, a mouse turns it.
    Windows behaves as before (checked in the window: the right, middle and left buttons, each
    pressed and released once).
 3. *Done.* **The test app**: `MainActivity`, `android.rs`, and a line logging mouse calls to check with.
-4. **On the phone, without the hub**: `adb shell input mouse` can tap, swipe and scroll. That
-   checks the path from the activity to the app, not the right button.
+4. *Done*, 2027-01-01, on the Galaxy S25. **On the phone, without the hub**: events injected through Android's
+   input API: hover, the left and the right button, the wheel.
 5. **On the phone with the hub, monitor, mouse and keyboard**: every button, hover, wheel, drags,
    a finger and the mouse in turn, Esc, the side buttons, plugging in and out while running.
    Needs the user.
