@@ -70,6 +70,9 @@ pub struct WidgetBase {
     align_x: Align,
     align_y: Align,
     margin: f32,
+    clips: bool,
+    /// What the widgets around this one leave of it, in the hud's units.
+    clip: Option<Rect>,
 }
 
 impl Default for WidgetBase {
@@ -89,6 +92,8 @@ impl WidgetBase {
             align_x: Align::Fill,
             align_y: Align::Fill,
             margin: 0.0,
+            clips: false,
+            clip: None,
         }
     }
 
@@ -150,6 +155,39 @@ impl WidgetBase {
     /// Space kept free around the widget, on every side.
     pub fn set_margin(&mut self, margin: f32) {
         self.margin = margin;
+    }
+
+    /// Whether the widget clips (off by default): it and the widgets it places are drawn only
+    /// inside its rectangle, and what is cut away of those widgets takes no mouse input. Inside
+    /// another widget that clips, only in what both have in common.
+    pub fn set_clips(&mut self, clips: bool) {
+        self.clips = clips;
+    }
+
+    pub fn clips(&self) -> bool {
+        self.clips
+    }
+
+    pub(crate) fn clip(&self) -> Option<Rect> {
+        self.clip
+    }
+
+    pub(crate) fn set_clip(&mut self, clip: Option<Rect>) {
+        self.clip = clip;
+    }
+
+    /// The clip for what the widget draws and the widgets it places.
+    pub(crate) fn inner_clip(&self) -> Option<Rect> {
+        match (self.clip, self.clips) {
+            (Some(clip), true) => Some(clip.intersection(&self.rect)),
+            (None, true) => Some(self.rect),
+            (clip, false) => clip,
+        }
+    }
+
+    /// Whether the widgets around this one leave `(x, y)` of it.
+    pub(crate) fn shows(&self, x: f32, y: f32) -> bool {
+        self.clip.is_none_or(|clip| clip.shows(x, y))
     }
 
     /// The rectangle the widget takes in `space`: the space without the margin, then the
@@ -286,7 +324,9 @@ pub trait Widget: Any + Send + Sync {
     }
 
     /// The pointer moved to `(x, y)`, anywhere. Every visible widget hears it, e.g. to light
-    /// up while the pointer is over it.
+    /// up while the pointer is over it. It hears it also after the widgets were laid out under a
+    /// pointer that stands still. Where the pointer is over a part of the widget that is clipped
+    /// away (`WidgetBase::set_clips`), or has left the window, `x` and `y` are infinite.
     fn mouse_move(&mut self, _x: f32, _y: f32, _cx: &mut EventContext) -> Result<()> {
         Ok(())
     }
@@ -351,6 +391,15 @@ pub trait Widget: Any + Send + Sync {
         Self: Sized,
     {
         self.base_mut().set_margin(margin);
+        self
+    }
+
+    /// Makes the widget clip or not (`WidgetBase::set_clips`), for building widgets.
+    fn with_clips(mut self, clips: bool) -> Self
+    where
+        Self: Sized,
+    {
+        self.base_mut().set_clips(clips);
         self
     }
 
@@ -438,6 +487,9 @@ pub struct EventContext<'a> {
     pub(crate) scene: &'a mut Scene,
     pub(crate) anchor: usize,
     pub(crate) id: WidgetId,
+    /// The widget's rectangle and, if it is clipped, what is left of it.
+    pub(crate) rect: Rect,
+    pub(crate) clip: Option<Rect>,
     pub(crate) events: &'a mut Vec<UiEvent>,
     pub(crate) relayout: &'a mut bool,
 }
@@ -456,6 +508,12 @@ impl EventContext<'_> {
     /// The handle of the widget handling the event.
     pub fn id(&self) -> WidgetId {
         self.id
+    }
+
+    /// Whether `(x, y)` is over the widget: in its rectangle, and not where that is clipped away
+    /// (`WidgetBase::set_clips`).
+    pub fn is_over(&self, x: f32, y: f32) -> bool {
+        self.rect.contains(x, y) && self.clip.is_none_or(|clip| clip.shows(x, y))
     }
 
     /// Reports an event to the app (`Hud::take_events`).

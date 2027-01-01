@@ -7,8 +7,8 @@ use feather::scene::Scene;
 use feather::text::{create_text_material, Text, TextBuilder, TextMethod, TextSize};
 use feather_ui::widget::{position_transform, quad_transform};
 use feather_ui::{
-    Align, Hud, Label, LayoutContext, LayoutNswe, Rect, Scrollbar, Slot, Spacer, Widget,
-    WidgetBase, WidgetId,
+    Align, Button, Hud, Label, LayoutContext, LayoutNswe, Rect, Scrollbar, Slot, Spacer, UiEvent,
+    Widget, WidgetBase, WidgetId,
 };
 
 use super::testapp::Demo;
@@ -27,12 +27,21 @@ const SCROLLBAR_WIDTH: f32 = 16.0;
 /// How far a line of mouse wheel scrolls the list.
 const WHEEL_LINES: f64 = 3.0;
 const LINE_COUNT: usize = 80;
+/// Every third line, from the first, has a button marking it, left of its text.
+const MARK_EVERY: usize = 3;
+const MARK_WIDTH: f32 = 52.0;
+const MARK_ROOM: f32 = MARK_WIDTH + 10.0;
+/// The list's background is under the buttons (at 0), its text over it.
+const BACKGROUND_Z: f32 = -0.1;
+const TEXT_Z: f32 = 0.1;
+const LINE_COLOR: [f32; 4] = [0.82, 0.86, 0.95, 1.0];
+const MARKED_COLOR: [f32; 4] = [1.0, 0.72, 0.2, 1.0];
 
 const PHRASES: &[&str] = &[
     "The quick brown fox jumps over the lazy dog.",
     "Scrollbars show which part of the list is in view.",
     "Drag the knob, click the track, or turn the wheel.",
-    "Lines and letters outside the view are hidden.",
+    "Lines and letters are cut at the edges of the view.",
     "Pack my box with five dozen liquor jugs.",
     "Sphinx of black quartz, judge my vow.",
 ];
@@ -45,13 +54,15 @@ const PHRASES: &[&str] = &[
 /// The app's HUD is drawn over the demo and takes the mouse first, so the demo leaves room for
 /// it (`Spacer`s) and gets the rest.
 ///
-/// There is no clipping: the list (`ListView`) shows only whole lines in its view, and hides
-/// the letters of a line scrolled sideways past its edges.
+/// The list (`ListView`) clips (`WidgetBase::set_clips`): its lines are cut at the view's edges,
+/// in the middle of a letter too. Every third line has a button, `Mark`, that colours the line;
+/// it scrolls with the list and can be clicked only where it is seen.
 pub struct ScrollingDemo {
     hud: Hud,
     list: WidgetId<ListView>,
     vertical: WidgetId<Scrollbar>,
     horizontal: WidgetId<Scrollbar>,
+    marks: Vec<WidgetId<Button>>,
 }
 
 impl ScrollingDemo {
@@ -73,7 +84,7 @@ impl ScrollingDemo {
             Ok(material)
         };
         let title_material = text_material("Title text", [1.0, 1.0, 1.0, 1.0])?;
-        let line_material = text_material("Line text", [0.82, 0.86, 0.95, 1.0])?;
+        let line_material = text_material("Line text", LINE_COLOR)?;
 
         let title = Label::new(
             TextBuilder::new(font).height(TITLE_HEIGHT),
@@ -85,7 +96,6 @@ impl ScrollingDemo {
         let lines_builder = TextBuilder::new(font)
             .height(LINE_HEIGHT)
             .method(TextMethod::NodePerGlyph);
-        let list = ListView::new(list_lines(), lines_builder, line_material, background);
         let scrollbar = |bar: Scrollbar| {
             let mut bar = bar
                 .track_material(track)
@@ -101,7 +111,27 @@ impl ScrollingDemo {
 
         let mut hud = Hud::new(scene)?;
         let title = hud.add(title)?;
-        let list = hud.add(list)?;
+        let mark = || {
+            let label = Label::new(lines_builder.clone().height(15.0), line_material, "Mark");
+            Button::new()
+                .material(knob)
+                .hover_material(knob_hover)
+                .pressed_material(track_hover)
+                .label(label)
+                .with_margin(1.0)
+        };
+        let marks = (0..LINE_COUNT)
+            .step_by(MARK_EVERY)
+            .map(|_| hud.add(mark()))
+            .collect::<Result<Vec<_>>>()?;
+        let list = ListView::new(
+            list_lines(),
+            marks.clone(),
+            lines_builder,
+            line_material,
+            background,
+        );
+        let list = hud.add(list.with_clips(true))?;
         let vertical = hud.add(scrollbar(Scrollbar::vertical()))?;
         let horizontal = hud.add(scrollbar(Scrollbar::horizontal()))?;
         let view = LayoutNswe::new()
@@ -129,6 +159,7 @@ impl ScrollingDemo {
             list,
             vertical,
             horizontal,
+            marks,
         };
         demo.sync()?;
         Ok(demo)
@@ -144,9 +175,26 @@ impl ScrollingDemo {
                 break;
             }
         }
-        // Values are read every frame; the events aren't needed.
-        self.hud.take_events();
+        // The scrollbars' values are read every frame, so only the clicks matter.
+        for event in self.hud.take_events() {
+            if let UiEvent::Clicked { widget } = event {
+                if let Some(i) = self.marks.iter().position(|&m| m == widget) {
+                    self.toggle_mark(i * MARK_EVERY);
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// Marks line `line`, or takes its mark away.
+    fn toggle_mark(&mut self, line: usize) {
+        let list = self.hud.get_mut(self.list).unwrap();
+        let marked = !list.marked[line];
+        list.marked[line] = marked;
+        let node = list.texts[line].get_node();
+        let color = if marked { MARKED_COLOR } else { LINE_COLOR };
+        let node = self.hud.scene_mut().get_node_mut(node).unwrap();
+        node.uniforms_mut().set("color", Vec4::from(color));
     }
 
     /// One round of `sync`. Returns whether anything changed.
@@ -187,6 +235,11 @@ impl ScrollingDemo {
     #[cfg(test)]
     pub fn parts(&self) -> (WidgetId<ListView>, WidgetId<Scrollbar>, WidgetId<Scrollbar>) {
         (self.list, self.vertical, self.horizontal)
+    }
+
+    #[cfg(test)]
+    pub fn marks(&self) -> &[WidgetId<Button>] {
+        &self.marks
     }
 }
 
@@ -248,6 +301,11 @@ impl Demo for ScrollingDemo {
         Ok(())
     }
 
+    fn on_mouse_cancelled(&mut self) -> Result<()> {
+        self.hud.mouse_cancel()?;
+        Ok(())
+    }
+
     /// Over a scrollbar, the scrollbar scrolls; anywhere else, the list scrolls up and down.
     fn on_mouse_wheel(&mut self, delta_x: f32, delta_y: f32, x: f32, y: f32) -> Result<()> {
         if !self.hud.mouse_wheel(delta_x, delta_y, x, y)? {
@@ -260,11 +318,13 @@ impl Demo for ScrollingDemo {
 }
 
 /// A list of text lines on a background, scrolled by `scroll` (how far its content is moved
-/// left and up). Only whole lines inside the view are shown, and of those only the letters
-/// inside it: there is no clipping, so this is how the list stays in its rectangle.
+/// left and up), with buttons before some of them.
 pub struct ListView {
     base: WidgetBase,
     lines: Vec<String>,
+    marks: Vec<WidgetId<Button>>,
+    /// Which lines are marked.
+    marked: Vec<bool>,
     builder: TextBuilder,
     material: usize,
     background_material: usize,
@@ -277,13 +337,16 @@ pub struct ListView {
 impl ListView {
     fn new(
         lines: Vec<String>,
+        marks: Vec<WidgetId<Button>>,
         builder: TextBuilder,
         material: usize,
         background_material: usize,
     ) -> Self {
         Self {
             base: WidgetBase::new(),
+            marked: vec![false; lines.len()],
             lines,
+            marks,
             builder,
             material,
             background_material,
@@ -307,6 +370,11 @@ impl ListView {
         self.scroll = scroll;
     }
 
+    #[cfg(test)]
+    pub fn is_marked(&self, line: usize) -> bool {
+        self.marked[line]
+    }
+
     /// The text of each line.
     #[cfg(test)]
     pub fn texts(&self) -> &[Text] {
@@ -321,6 +389,10 @@ impl Widget for ListView {
 
     fn base_mut(&mut self) -> &mut WidgetBase {
         &mut self.base
+    }
+
+    fn children(&self) -> Vec<WidgetId> {
+        self.marks.iter().map(|m| m.untyped()).collect()
     }
 
     /// Builds the lines' texts the first time.
@@ -343,7 +415,7 @@ impl Widget for ListView {
             self.texts.push(text);
         }
         self.content = TextSize {
-            width: width + 2.0 * PADDING,
+            width: MARK_ROOM + width + 2.0 * PADDING,
             height: self.lines.len() as f32 * LINE_HEIGHT + 2.0 * PADDING,
         };
         Ok(())
@@ -360,29 +432,21 @@ impl Widget for ListView {
         let (width, height) = (rect.width(), rect.height());
         cx.set_transform(
             background,
-            quad_transform(Rect::from_size(0.0, 0.0, width, height), 0.0),
+            quad_transform(Rect::from_size(0.0, 0.0, width, height), BACKGROUND_Z),
         )?;
 
-        let x = PADDING - self.scroll.0;
+        // Everything is placed, also far outside the view: the list clips.
+        let (left, top) = (PADDING - self.scroll.0, PADDING - self.scroll.1);
         for (i, text) in self.texts.iter().enumerate() {
-            let y = PADDING + i as f32 * LINE_HEIGHT - self.scroll.1;
-            let shown = y >= 0.0 && y + LINE_HEIGHT <= height;
-            let scene = cx.scene();
-            let node = scene.get_node_mut(text.get_node()).unwrap();
-            node.set_visible(shown);
-            node.set_transform(position_transform(x, y, 0.1));
-            if !shown {
-                continue;
-            }
-            for &glyph in text.get_glyph_nodes() {
-                let glyph = scene.get_node_mut(glyph).unwrap();
-                let transform = glyph.get_transform();
-                // The glyph's left edge and width, along the line.
-                let left = x + transform.w.x;
-                let right = left + transform.x.x;
-                glyph.set_visible(left >= 0.0 && right <= width);
-            }
+            let y = top + i as f32 * LINE_HEIGHT;
+            let transform = position_transform(left + MARK_ROOM, y, TEXT_Z);
+            cx.set_transform(text.get_node(), transform)?;
         }
-        Ok(Vec::new())
+        let mark = |(i, &id): (usize, &WidgetId<Button>)| {
+            let y = top + (i * MARK_EVERY) as f32 * LINE_HEIGHT;
+            let space = Rect::from_size(rect.left + left, rect.top + y, MARK_WIDTH, LINE_HEIGHT);
+            (id.untyped(), space)
+        };
+        Ok(self.marks.iter().enumerate().map(mark).collect())
     }
 }

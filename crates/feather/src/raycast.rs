@@ -13,7 +13,7 @@
 //! The mesh is hit where its vertices are, with the node's transform from the last
 //! `Scene::update_nodes`: vertices moved by the shader, and pixels it discards, aren't known
 //! here. The mesh is the node's own, also where one of its levels of detail is drawn (see
-//! `lod`). A mirror or a scene texture is hit as the surface it is on.
+//! `lod`), and also where a clip cuts it away, but for `Scene::pick` (see `clip`). A mirror or a scene texture is hit as the surface it is on.
 
 use cgmath::{InnerSpace, Matrix, Matrix4, SquareMatrix, Vector3, Vector4};
 
@@ -173,14 +173,15 @@ impl Scene {
     /// What is seen at `(x, y)`, in pixels from the image's top left corner like the mouse
     /// events' positions, through the active camera: the nearest hit of `Camera::ray_through`.
     /// `None` where there is nothing, or without a camera. Nodes too far to be drawn
-    /// (`Scene::mesh_hide_from`) aren't hit; `raycast` hits them.
+    /// (`Scene::mesh_hide_from`) aren't hit, nor are nodes where a clip cuts them away
+    /// (`Node::set_clip`); `raycast` hits both.
     ///
     /// Only of this scene: an app that draws several asks them from the last to the first, and
     /// its UI before them.
     pub fn pick(&self, x: f32, y: f32) -> Option<RayHit> {
         let ray = self.active_camera()?.ray_through(x, y);
         self.raycast_where(&ray, &RaycastOptions::default(), |hit| {
-            self.is_near_enough(hit.node)
+            self.is_near_enough(hit.node) && !self.is_clipped_at(hit.node, x, y)
         })
     }
 
@@ -282,6 +283,8 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera::{Camera, ScreenOrigin, ScreenUnits};
+    use crate::clip::ClipRect;
     use crate::meshbuildercuboid::MeshBuilderCuboid;
     use crate::vertex::Vertex;
     use cgmath::{Deg, EuclideanSpace};
@@ -362,6 +365,37 @@ mod tests {
         // Edge-on there is nothing to see.
         let along = Ray::new(Point3::new(-5.0, 0.25, 1.0), Vec3::unit_x());
         assert_eq!(hit(&scene, &along), None);
+    }
+
+    #[test]
+    fn what_a_clip_cuts_away_is_not_picked() {
+        let mut scene = Scene::new();
+        let mut camera = Camera::orthographic(ScreenOrigin::TopLeft, ScreenUnits::Pixels);
+        camera.set_screen_dimention(200, 100);
+        let camera = scene.add_camera(camera);
+        scene.set_active_camera(camera).unwrap();
+        let root = scene.create_root_node(None);
+        let mesh = cube(&mut scene);
+        // A card before a bigger one, in a view that ends at the middle of the card.
+        let big = Mat4::from_translation(Vec3::new(50.0, -50.0, -2.0));
+        let big = big * Mat4::from_nonuniform_scale(80.0, 80.0, 1.0);
+        let back = add(&mut scene, root, mesh, big);
+        let view = scene.create_node(None, root).unwrap();
+        let small = at(50.0, -50.0, 0.0) * Mat4::from_nonuniform_scale(20.0, 20.0, 1.0);
+        let card = add(&mut scene, view, mesh, small);
+        let clip = ClipRect::new(Vec2::new(0.0, -50.0), Vec2::new(200.0, 0.0));
+        scene.get_node_mut(view).unwrap().set_clip(Some(clip));
+        scene.update_nodes();
+
+        let picked = |x, y| scene.pick(x, y).map(|h| h.node);
+        assert_eq!(picked(50.0, 45.0), Some(card));
+        assert_eq!(picked(50.0, 49.9), Some(card));
+        assert_eq!(picked(50.0, 50.1), Some(back));
+        assert!(scene.is_clipped_at(card, 50.0, 55.0));
+        assert!(!scene.is_clipped_at(back, 50.0, 55.0));
+        // A ray of the app's own hits what is there.
+        let ray = scene.active_camera().unwrap().ray_through(50.0, 55.0);
+        assert_eq!(hit(&scene, &ray).map(|h| h.node), Some(card));
     }
 
     #[test]

@@ -281,7 +281,7 @@ impl Widget for Scrollbar {
     }
 
     fn mouse_move(&mut self, x: f32, y: f32, cx: &mut EventContext) -> Result<()> {
-        self.hover = self.base.rect().contains(x, y);
+        self.hover = cx.is_over(x, y);
         self.show_state(cx)
     }
 
@@ -302,7 +302,7 @@ impl Widget for Scrollbar {
     }
 
     fn mouse_drag(&mut self, x: f32, y: f32, cx: &mut EventContext) -> Result<()> {
-        self.hover = self.base.rect().contains(x, y);
+        self.hover = cx.is_over(x, y);
         if let Some(offset) = self.drag {
             let (start, track, at) = self.along(x, y);
             let free = track - self.knob_size(track);

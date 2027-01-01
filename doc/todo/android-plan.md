@@ -17,6 +17,9 @@ steps are in [../archive/done-android-plan.md](../archive/done-android-plan.md).
 - **The mouse**: steps 4 and 5 of [android-mouse-plan.md](android-mouse-plan.md).
 - **The pinch**: on demo 25's map, starting on a HUD button (no click) and on demo 21's scrollbar (the
   knob stays) ([done-zoom-plan.md](../archive/done-zoom-plan.md)).
+- **Clipping**, in demo 21: lines cut at the view's edges, also after rotating the phone; a `Mark`
+  button cut in half, by finger; scrolling by the knobs; the frame rate
+  ([done-clipping-plan.md](../archive/done-clipping-plan.md)).
 - **Demo 26**: the menu by a long press; the free camera by drag and pinch; the pictures on the
   billboards, the vehicles' interiors, the rooms behind the windows and the people, up close.
 - **Demo 28** (mirrors): runs, and the pass's GPU and CPU time.

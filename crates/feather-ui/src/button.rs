@@ -148,7 +148,7 @@ impl Widget for Button {
     }
 
     fn mouse_move(&mut self, x: f32, y: f32, cx: &mut EventContext) -> Result<()> {
-        self.hover = self.base.rect().contains(x, y);
+        self.hover = cx.is_over(x, y);
         self.show_state(cx)
     }
 
@@ -171,7 +171,7 @@ impl Widget for Button {
 
     fn mouse_up(&mut self, x: f32, y: f32, cx: &mut EventContext) -> Result<()> {
         self.pressed = false;
-        self.hover = self.base.rect().contains(x, y);
+        self.hover = cx.is_over(x, y);
         if self.hover {
             let widget = cx.id();
             cx.emit(UiEvent::Clicked { widget });

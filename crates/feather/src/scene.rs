@@ -12,6 +12,7 @@ use crate::{
     atlas::{Atlas, ColorSpace},
     bounds::Frustum,
     camera::Camera,
+    clip::{ActiveClip, ClipView, PixelRect},
     lod::LodView,
     material::{Material, MAX_MATERIAL_TEXTURES},
     mirror::Mirror,
@@ -56,6 +57,9 @@ pub struct DrawItem {
     pub index_count: u32,
     /// Added to every index: where the mesh's vertices start in the buffer's vertex buffer.
     pub vertex_offset: i32,
+    /// The pixels the node may be drawn in, when clips leave only a part of the image (see
+    /// `clip`); only with `Culling::with_target_size`. They are never empty while `in_view`.
+    pub clip: Option<PixelRect>,
 }
 
 /// What `Scene::draw_items` leaves out: nodes outside the camera's view, and shadow casters
@@ -68,6 +72,9 @@ pub struct Culling {
     pub light: Option<Frustum>,
     /// Where the levels of detail are measured from; `None`: every mesh is drawn as it is.
     lod: Option<LodView>,
+    view_projection: Mat4,
+    /// Turns clips into pixels; `None`: nothing is clipped.
+    clip: Option<ClipView>,
     /// Nodes found outside the camera's view, by every `draw_items` call with this culling.
     culled: Cell<usize>,
 }
@@ -79,6 +86,8 @@ impl Culling {
             camera: Frustum::from_matrix(camera_view_projection),
             light: light_view_projection.map(Frustum::from_matrix),
             lod: None,
+            view_projection: *camera_view_projection,
+            clip: None,
             culled: Cell::new(0),
         }
     }
@@ -89,8 +98,14 @@ impl Culling {
         self
     }
 
+    /// Clips nodes (`Node::set_clip`) in an image of this size, in pixels.
+    pub fn with_target_size(mut self, width: u32, height: u32) -> Self {
+        self.clip = Some(ClipView::new(self.view_projection, width, height));
+        self
+    }
+
     /// How many nodes `draw_items` found outside the camera's view with this culling (left out
-    /// of the main pass; some may still be drawn into the shadow map).
+    /// of the main pass; some may still be drawn into the shadow map), or outside their clip.
     pub fn culled_count(&self) -> usize {
         self.culled.get()
     }
@@ -101,7 +116,8 @@ impl Culling {
 ///    within a shader by material (descriptor sets) and within a material by mesh buffer
 ///    (vertex and index buffers); for shaders `instanced` says draw nodes together, also by
 ///    mesh, so nodes with the same mesh come one after the other (other shaders' nodes keep
-///    their order within a mesh buffer: visiting them in mesh order costs cache misses);
+///    their order within a mesh buffer: visiting them in mesh order costs cache misses), and
+///    then by clip;
 /// 2. transparent items, from the farthest to the nearest, so each is blended over everything
 ///    behind it.
 ///
@@ -114,7 +130,7 @@ pub fn sort_for_rendering(
     view: &Mat4,
     instanced: impl Fn(usize) -> bool,
 ) {
-    items.sort_by_cached_key(|item| {
+    let key = |item: &DrawItem| {
         if item.transparent {
             // Distance in front of the camera (it looks down -Z in view space), farthest first.
             let depth = -(view * item.model.w).z;
@@ -127,7 +143,15 @@ pub fn sort_for_rendering(
             };
             (0u8, item.shader, item.material, item.mesh_buffer, mesh)
         }
-    });
+    };
+    if items.iter().any(|item| item.clip.is_some()) {
+        items.sort_by_cached_key(|item| {
+            let together = !item.transparent && instanced(item.shader);
+            (key(item), item.clip.filter(|_| together))
+        });
+    } else {
+        items.sort_by_cached_key(key);
+    }
 }
 
 /// How many nodes with the same mesh and material a shader without an instance block must draw
@@ -139,13 +163,13 @@ pub const INSTANCING_HINT_COUNT: usize = 32;
 pub const INSTANCING_HINT_INTERVAL: u64 = 60;
 
 /// For each shader that isn't `instanced` (no instance block), the most `items` drawing the same
-/// mesh range with the same material: how many draw calls an instance block would save, for
-/// the engine's hint (`INSTANCING_HINT_COUNT`).
+/// mesh range with the same material and clip: how many draw calls an instance block would save,
+/// for the engine's hint (`INSTANCING_HINT_COUNT`).
 pub fn repeated_draws(
     items: &[DrawItem],
     instanced: impl Fn(usize) -> bool,
 ) -> HashMap<usize, usize> {
-    let mut counts: HashMap<(usize, usize, usize, u32, u32, i32), usize> = HashMap::new();
+    let mut counts = HashMap::<_, usize>::new();
     for item in items.iter().filter(|i| !instanced(i.shader)) {
         let key = (
             item.shader,
@@ -154,6 +178,7 @@ pub fn repeated_draws(
             item.first_index,
             item.index_count,
             item.vertex_offset,
+            item.clip,
         );
         *counts.entry(key).or_default() += 1;
     }
@@ -645,18 +670,36 @@ impl Scene {
     /// With levels of detail (`Culling::with_lod`), a far node's item has the range of the level
     /// to draw, for the main pass and the shadow alike, and a node too far to be drawn isn't
     /// listed, also when it is never culled.
+    ///
+    /// With the image's size (`Culling::with_target_size`), nodes are clipped (see `clip`): an
+    /// item says to which pixels, and one wholly outside them isn't `in_view`.
     pub fn draw_items(&self, culling: Option<&Culling>) -> Vec<DrawItem> {
-        let mut items = Vec::new();
+        // Room for all, so that a long list isn't moved as it grows; memory not used costs nothing.
+        let mut items = Vec::with_capacity(self.nodes.len());
+        let clip_view = culling.and_then(|c| c.clip.as_ref());
+        // The clips met, and for each node waiting the one it is in, counted from 1 (0: none).
+        let mut clips: Vec<ActiveClip> = Vec::new();
         // Reversed, so that nodes are listed in the order they were added, parents first.
-        let mut stack: Vec<usize> = self.roots.iter().rev().copied().collect();
-        while let Some(handle) = stack.pop() {
+        let mut stack: Vec<(u32, u32)> = self.roots.iter().rev().map(|&r| (r as u32, 0)).collect();
+        while let Some((handle, mut clip)) = stack.pop() {
+            let handle = handle as usize;
             let Some(node) = self.nodes.get(handle) else {
                 continue;
             };
             if !node.is_visible() {
                 continue;
             }
-            stack.extend(node.get_children().iter().rev());
+            if let (Some(own), Some(view)) = (node.get_clip(), clip_view) {
+                let model = node.get_global_transform().unwrap_or(node.get_transform());
+                let outer = clip.checked_sub(1).map(|i| &clips[i as usize]);
+                // One that cuts nothing off leaves the node in no clip, as its parent is then.
+                clip = view.activate(&own, &model, outer).map_or(0, |active| {
+                    clips.push(active);
+                    clips.len() as u32
+                });
+            }
+            stack.extend(node.get_children().iter().rev().map(|&c| (c as u32, clip)));
+            let clip = clip.checked_sub(1).map(|i| &clips[i as usize]);
 
             let Some(mesh) = node.get_mesh().and_then(|m| self.meshes.get(m)) else {
                 continue;
@@ -669,19 +712,23 @@ impl Scene {
                 continue;
             }
             let model = node.get_global_transform().unwrap_or(node.get_transform());
-            let mut in_view = true;
+            // Nothing is seen through an empty clip, also of a node that is never culled.
+            let mut in_view = clip.is_none_or(|c| !c.pixels.is_empty());
             let mut casts_shadow = node.casts_shadow();
-            if let Some(culling) = culling.filter(|_| node.is_culled()) {
-                if let Some(bounds) = mesh.get_bounds() {
-                    in_view = culling.camera.intersects(bounds, &model);
-                    if !in_view {
-                        culling.culled.set(culling.culled.get() + 1);
-                    }
+            if let Some(culling) = culling {
+                if let Some(bounds) = mesh.get_bounds().filter(|_| node.is_culled()) {
+                    // Through its clip the camera sees a part of what it sees.
+                    let camera = clip.and_then(|c| c.frustum.as_ref());
+                    let camera = camera.unwrap_or(&culling.camera);
+                    in_view = in_view && camera.intersects(bounds, &model);
                     casts_shadow = casts_shadow
                         && culling.light.map_or(true, |f| f.intersects(bounds, &model));
                 }
-                if !in_view && !casts_shadow {
-                    continue;
+                if !in_view {
+                    culling.culled.set(culling.culled.get() + 1);
+                    if !casts_shadow {
+                        continue;
+                    }
                 }
             }
             // The mesh itself, or its level of detail at this distance.
@@ -708,6 +755,7 @@ impl Scene {
                 first_index: data.index_begin_index as u32,
                 index_count: data.index_size as u32,
                 vertex_offset: data.vertex_begin_index as i32,
+                clip: clip.map(|c| c.pixels),
             });
         }
         items
@@ -2443,6 +2491,7 @@ mod tests {
                 first_index: data_a.index_begin_index as u32,
                 index_count: 6,
                 vertex_offset: data_a.vertex_begin_index as i32,
+                clip: None,
             }
         );
         assert_eq!(
@@ -2459,6 +2508,7 @@ mod tests {
                 first_index: data_b.index_begin_index as u32,
                 index_count: 3,
                 vertex_offset: data_b.vertex_begin_index as i32,
+                clip: None,
             }
         );
     }
@@ -2701,6 +2751,7 @@ mod tests {
             first_index: 0,
             index_count: 3,
             vertex_offset: 0,
+            clip: None,
         }
     }
 
@@ -2740,6 +2791,39 @@ mod tests {
         sort_for_rendering(&mut items, &view, |shader| shader == 1);
         let nodes: Vec<usize> = items.iter().map(|i| i.node).collect();
         assert_eq!(nodes, [1, 0, 2, 3, 4]);
+    }
+
+    #[test]
+    fn instanced_shaders_items_with_the_same_clip_stay_together() {
+        let view = <Mat4 as cgmath::SquareMatrix>::identity();
+        let pixels = |left| PixelRect {
+            left,
+            top: 0,
+            right: 100,
+            bottom: 100,
+        };
+        let at = |node, shader, transparent, clip: Option<u16>| DrawItem {
+            clip: clip.map(pixels),
+            ..item_at(node, shader, transparent, 0.0)
+        };
+        let mut items = vec![
+            at(0, 1, false, Some(20)),
+            at(1, 1, false, Some(10)),
+            at(2, 1, false, Some(20)),
+            at(3, 1, false, None),
+            at(4, 2, false, Some(20)),
+            at(5, 2, false, Some(10)),
+            at(6, 1, true, Some(20)),
+            at(7, 1, true, Some(10)),
+        ];
+        // Shader 1 is instanced. Shader 2's and transparent items keep their order.
+        sort_for_rendering(&mut items, &view, |shader| shader == 1);
+        let nodes: Vec<usize> = items.iter().map(|i| i.node).collect();
+        assert_eq!(nodes, [3, 1, 0, 2, 4, 5, 6, 7]);
+
+        // The hint counts what could be drawn together.
+        let most = repeated_draws(&items, |_| false);
+        assert_eq!((most[&1], most[&2]), (3, 1));
     }
 
     #[test]

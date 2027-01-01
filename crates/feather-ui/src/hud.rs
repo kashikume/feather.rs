@@ -6,6 +6,8 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use feather::camera::{Camera, ScreenOrigin, ScreenUnits};
+use feather::clip::ClipRect;
+use feather::math::Vec2;
 use feather::meshbuilderplane::MeshBuilderPlane;
 use feather::scene::Scene;
 
@@ -112,6 +114,8 @@ pub struct Hud {
     window: (u32, u32),
     dirty: bool,
     capture: Option<WidgetId>,
+    /// Where the pointer is, in window pixels, as far as the hud knows.
+    pointer: Option<(f32, f32)>,
     events: Vec<UiEvent>,
 }
 
@@ -138,6 +142,7 @@ impl Hud {
             window: (0, 0),
             dirty: true,
             capture: None,
+            pointer: None,
             events: Vec::new(),
         })
     }
@@ -249,10 +254,14 @@ impl Hud {
         )
     }
 
-    /// Lays the widgets out, if anything changed since the last time.
+    /// Lays the widgets out, if anything changed since the last time. What is then under the
+    /// pointer hears of it (`Widget::mouse_move`), also when the pointer didn't move.
     pub fn update(&mut self) -> Result<()> {
         if self.dirty {
             self.layout()?;
+            if self.capture.is_none() {
+                self.hover()?;
+            }
         }
         Ok(())
     }
@@ -266,19 +275,37 @@ impl Hud {
     /// (it gets the move as a drag).
     pub fn mouse_move(&mut self, x: f32, y: f32) -> Result<bool> {
         self.update()?;
-        let (x, y) = self.to_ui(x, y);
+        self.pointer = Some((x, y));
         if let Some(captured) = self.capture {
+            let (x, y) = self.to_ui(x, y);
             self.with_event(captured, |w, cx| w.mouse_drag(x, y, cx))?;
             return Ok(true);
         }
+        self.hover()?;
+        Ok(false)
+    }
+
+    /// Tells every visible widget where the pointer is; far away for those clipped away there.
+    fn hover(&mut self) -> Result<()> {
+        let Some((x, y)) = self.pointer else {
+            return Ok(());
+        };
+        let (x, y) = self.to_ui(x, y);
         for id in self.visible_widgets() {
+            let shown = self.store.get(id).is_some_and(|w| w.base().shows(x, y));
+            let (x, y) = if shown {
+                (x, y)
+            } else {
+                (f32::INFINITY, f32::INFINITY)
+            };
             self.with_event(id, |w, cx| w.mouse_move(x, y, cx))?;
         }
-        Ok(false)
+        Ok(())
     }
 
     /// The pointer left the window: nothing is under it any more.
     pub fn mouse_left(&mut self) -> Result<()> {
+        self.pointer = None;
         if self.capture.is_none() {
             for id in self.visible_widgets() {
                 self.with_event(id, |w, cx| w.mouse_move(f32::INFINITY, f32::INFINITY, cx))?;
@@ -365,14 +392,15 @@ impl Hud {
         }
         let (width, height) = self.size();
         let space = Rect::new(0.0, 0.0, width, height);
-        self.arrange(root, space, true, &mut HashSet::new())
+        self.arrange(root, space, None, true, &mut HashSet::new())
     }
 
-    /// Gives widget `id` its place in `space`, then its children theirs.
+    /// Gives widget `id` its place in `space`, clipped to `clip`, then its children theirs.
     fn arrange(
         &mut self,
         id: WidgetId,
         space: Rect,
+        clip: Option<Rect>,
         parent_visible: bool,
         seen: &mut HashSet<WidgetId>,
     ) -> Result<()> {
@@ -391,14 +419,24 @@ impl Hud {
         }
         let visible = parent_visible && widget.is_visible();
         let rect = widget.base().place(space);
-        widget.base_mut().set_rect(rect);
+        let base = widget.base_mut();
+        base.set_rect(rect);
+        base.set_clip(clip);
+        let inner_clip = base.inner_clip();
         if let Some(node) = self.scene.get_node_mut(node) {
             node.set_transform(position_transform(rect.left, rect.top, 0.0));
             node.set_visible(visible);
+            // The widgets' nodes aren't under each other, so each has the clip itself.
+            node.set_clip(inner_clip.map(|c| {
+                ClipRect::new(
+                    Vec2::new(c.left - rect.left, rect.top - c.bottom),
+                    Vec2::new(c.right - rect.left, rect.top - c.top),
+                )
+            }));
         }
         let children = self.with_layout(id, |w, cx| w.arrange(cx))?;
         for (child, space) in children.unwrap_or_default() {
-            self.arrange(child, space, visible, seen)?;
+            self.arrange(child, space, inner_clip, visible, seen)?;
         }
         Ok(())
     }
@@ -439,7 +477,7 @@ impl Hud {
     }
 
     /// The innermost visible widget under `(x, y)` (UI units) for which `f` returns `true`,
-    /// trying children before their parent, in order.
+    /// trying children before their parent, in order. Not one clipped away there.
     fn hit(
         &mut self,
         x: f32,
@@ -466,7 +504,8 @@ impl Hud {
         let Some(widget) = self.store.get(id) else {
             return Ok(None);
         };
-        if !widget.takes_space() || !widget.is_visible() {
+        // Where a widget is clipped away, so are those it places.
+        if !widget.takes_space() || !widget.is_visible() || !widget.base().shows(x, y) {
             return Ok(None);
         }
         let rect = widget.base().rect();
@@ -510,10 +549,13 @@ impl Hud {
         let Some((mut widget, node)) = self.store.take(id) else {
             return Ok(None);
         };
+        let (rect, clip) = (widget.base().rect(), widget.base().clip());
         let mut cx = EventContext {
             scene: &mut self.scene,
             anchor: node,
             id,
+            rect,
+            clip,
             events: &mut self.events,
             relayout: &mut self.dirty,
         };

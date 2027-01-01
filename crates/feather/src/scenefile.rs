@@ -85,8 +85,9 @@
 //!   `[x, y, z]`, `rotation` `[x, y, z]` in degrees (applied around X, then Y, then Z) and
 //!   `scale` (a number or `[x, y, z]`). Nodes may also set `"visible": false`,
 //!   `"transparent": true` (see `Node::set_transparent`), `"casts_shadow": true`,
-//!   `"culled": false` (see `Node::set_culled`) and `"pickable": false` (see
-//!   `Node::set_pickable`).
+//!   `"culled": false` (see `Node::set_culled`), `"pickable": false` (see
+//!   `Node::set_pickable`) and a `clip`, a rectangle with its `min` and `max` corners `[x, y]`
+//!   (see `Node::set_clip`).
 //! - `shadow_light` (optional) is a directional light casting the scene's shadows
 //!   (`ShadowLight::directional`): its `direction`, the `center` (default the origin) and
 //!   `radius` of the area it covers, and an optional `map_size` in pixels (default 2048).
@@ -109,6 +110,7 @@ use serde::Deserialize;
 use super::assetsprovider::AssetsProvider;
 use super::atlas::{Atlas, ColorSpace, SceneTextureOptions};
 use super::camera::{Camera, ScreenOrigin, ScreenUnits};
+use super::clip::ClipRect;
 use super::material::MAX_MATERIAL_TEXTURES;
 use super::math::{IVec2, IVec3, IVec4, Mat4, Point3, UVec2, UVec3, UVec4, Vec2, Vec3, Vec4};
 use super::meshbuildercuboid::MeshBuilderCuboid;
@@ -413,10 +415,19 @@ struct NodeEntry {
     culled: bool,
     #[serde(default = "default_pickable")]
     pickable: bool,
+    clip: Option<ClipEntry>,
     #[serde(default)]
     uniforms: BTreeMap<String, UniformEntry>,
     #[serde(default)]
     children: Vec<NodeEntry>,
+}
+
+/// A node's clip, in its own X and Y.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClipEntry {
+    min: [f32; 2],
+    max: [f32; 2],
 }
 
 fn default_visible() -> bool {
@@ -852,6 +863,12 @@ fn setup_node(scene: &mut Scene, handle: usize, entry: &NodeEntry, names: &Names
         node.set_casts_shadow(entry.casts_shadow);
         node.set_culled(entry.culled);
         node.set_pickable(entry.pickable);
+        node.set_clip(
+            entry
+                .clip
+                .as_ref()
+                .map(|c| ClipRect::new(c.min.into(), c.max.into())),
+        );
         set_uniforms(node.uniforms_mut(), &entry.uniforms)
     })()
     .with_context(what)?;
@@ -1458,7 +1475,8 @@ mod tests {
                 "name": "Root",
                 "children": [
                     { "name": "Caster", "mesh": "Triangle", "casts_shadow": true },
-                    { "name": "Receiver", "mesh": "Triangle", "culled": false, "pickable": false }
+                    { "name": "Receiver", "mesh": "Triangle", "culled": false, "pickable": false,
+                      "clip": { "min": [-1, 0], "max": [2, 3.5] } }
                 ]
             }
         }"#;
@@ -1476,6 +1494,9 @@ mod tests {
         assert!(!node("Receiver").is_culled());
         assert!(node("Caster").is_pickable());
         assert!(!node("Receiver").is_pickable());
+        assert_eq!(node("Caster").get_clip(), None);
+        let clip = ClipRect::new([-1.0, 0.0].into(), [2.0, 3.5].into());
+        assert_eq!(node("Receiver").get_clip(), Some(clip));
 
         let shader = scene.shaders.get_by_name("Shadowed").unwrap();
         assert_eq!(shader.get_uniform_shadow_matrix_name(), Some("view"));

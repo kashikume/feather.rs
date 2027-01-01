@@ -64,7 +64,9 @@ use super::altenter;
 use super::androidmouse::{self, AndroidMouse, PointerCall};
 use super::buffers::FrameUniformBuffer;
 use super::colorobjects::create_color_objects;
-use super::commandbuffers::{create_command_buffers, record_command_buffer, GpuDraw};
+use super::commandbuffers::{
+    clear_depth_first, create_command_buffers, record_command_buffer, GpuDraw,
+};
 use super::commandpool::create_command_pool;
 use super::dephobjects::{create_depth_objects, get_depth_format};
 use super::featherapp::{
@@ -711,9 +713,7 @@ impl App {
             scene_stats.count_draws(&frame.draws[first_draw..]);
             stats.scenes.push(scene_stats);
             if index > 0 {
-                if let Some(draw) = frame.draws.get_mut(first_draw) {
-                    draw.clear_depth = true;
-                }
+                clear_depth_first(&mut frame.draws[first_draw..]);
             }
         }
         frame.window_draws = window_start..frame.draws.len();
@@ -859,7 +859,9 @@ impl App {
 
         // What may be seen: by the camera (the main pass) or by the shadow light (casters).
         let light = scene.get_shadow_light().map(|l| l.view_projection);
-        let culling = Culling::new(&(proj * view), light.as_ref()).with_lod(scene.lod_view(eye));
+        let culling = Culling::new(&(proj * view), light.as_ref())
+            .with_lod(scene.lod_view(eye))
+            .with_target_size(extent.width, extent.height);
         let started = Instant::now();
         let items = scene.draw_items(Some(&culling));
         timings.draw_items += started.elapsed().as_secs_f32();
@@ -1082,6 +1084,7 @@ impl App {
             let repeated = group.as_ref().map(|g| g.draw).filter(|&draw| {
                 instancing
                     && last.mesh == Some(mesh)
+                    && draws[draw].scissor == item.clip
                     && draws[draw].instance_count < MAX_INSTANCES_PER_DRAW
                     && sharing.repeats_last(layout)
             });
@@ -1109,6 +1112,7 @@ impl App {
                     first_index: item.first_index,
                     index_count: item.index_count,
                     vertex_offset: item.vertex_offset,
+                    scissor: item.clip,
                     instance_count: 1,
                 };
                 match (&layout.instances, layout.instance_offset_index()) {

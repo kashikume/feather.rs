@@ -96,9 +96,6 @@ Features feather.rs already covers are listed in
 
 - **9-patch track and knob** (item 22): rounded knobs and buttons that don't stretch their
   corners.
-- **Clipping**: a scissor rectangle per scene or per node, so a scrolled list is cut at the
-  view's edges. Today widgets must stay in their rectangle themselves (demo 21's list hides the
-  lines and letters outside its view).
 - **Buttons that fade in**: the test app's side buttons could show only while the pointer is
   near their edge, with a scene animation on their `alpha`.
 - **A vertical stack layout**, so panels like the test app's `InfoPanel` can be built from

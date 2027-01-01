@@ -769,6 +769,7 @@ fn create_demo(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::path::Path;
 
     use anyhow::Context;
@@ -785,6 +786,7 @@ mod tests {
     use super::super::demo_015_city::{CityAssetsDemo, CityOptions};
     use super::super::random::Random;
     use feather::node::Node;
+    use feather::scene::Culling;
     use feather::uniform::UniformValue;
 
     /// The assets the app gets at runtime: `resources/` plus the shaders, atlases and meshes
@@ -3555,17 +3557,25 @@ mod tests {
         demo.update(0.0).unwrap();
         let (list, vertical, horizontal) = demo.parts();
 
-        // Which lines are shown, by index.
+        // The nodes drawn, all cut to the pixels of the list's view but for those outside it.
+        let drawn = |demo: &mut ScrollingDemo| -> HashSet<usize> {
+            let (width, height) = demo.hud().window_size();
+            let scene = demo.scene();
+            scene.build_missing_mesh_buffers().unwrap();
+            scene.update_nodes();
+            let camera = scene.active_camera_mut().unwrap();
+            camera.set_screen_dimention(width, height);
+            let matrix = camera.get_projection() * camera.get_view();
+            let culling = Culling::new(&matrix, None).with_target_size(width, height);
+            let items = scene.draw_items(Some(&culling));
+            items.iter().map(|i| i.node).collect()
+        };
+        // Which lines have a letter drawn, by index.
         let shown = |demo: &mut ScrollingDemo| -> Vec<usize> {
-            let hud = demo.hud();
-            let texts = hud.get(list).unwrap().texts();
+            let drawn = drawn(demo);
+            let texts = demo.hud().get(list).unwrap().texts();
             (0..texts.len())
-                .filter(|&i| {
-                    hud.scene()
-                        .get_node(texts[i].get_node())
-                        .unwrap()
-                        .is_visible()
-                })
+                .filter(|&i| texts[i].get_glyph_nodes().iter().any(|n| drawn.contains(n)))
                 .collect()
         };
 
@@ -3585,7 +3595,8 @@ mod tests {
         demo.on_mouse_wheel(0.0, -1.0, x, y).unwrap();
         demo.update(0.1).unwrap();
         assert_eq!(demo.hud().get(vertical).unwrap().value(), 66.0);
-        assert_eq!(shown(&mut demo)[0], 3);
+        // The third line is still there, cut: 66 - 10 (the padding) is 2.5 lines.
+        assert_eq!(shown(&mut demo)[0], 2);
 
         // Dragging the vertical knob to the bottom shows the last line.
         let bar = demo.hud().get(vertical).unwrap().base().rect();
@@ -3604,15 +3615,51 @@ mod tests {
         demo.hud().get_mut(horizontal).unwrap().set_value(max);
         demo.hud().get_mut(vertical).unwrap().set_value(0.0);
         demo.update(0.3).unwrap();
-        let hud = demo.hud();
-        let glyphs = hud.get(list).unwrap().texts()[7].get_glyph_nodes().to_vec();
-        let visible = |n: usize| hud.scene().get_node(n).unwrap().is_visible();
-        assert!(!visible(glyphs[0]));
-        assert!(visible(*glyphs.last().unwrap()));
+        let drawn = drawn(&mut demo);
+        let glyphs = demo.hud().get(list).unwrap().texts()[7].get_glyph_nodes();
+        assert!(!drawn.contains(&glyphs[0]));
+        assert!(drawn.contains(glyphs.last().unwrap()));
 
         // A very wide window fits every line: the horizontal scrollbar goes.
         demo.on_resized(8000, 768).unwrap();
         assert!(!demo.hud().get(horizontal).unwrap().can_scroll());
         assert!(demo.hud().get(vertical).unwrap().can_scroll());
+    }
+    #[test]
+    fn scrolling_demo_marks_lines_with_buttons_cut_at_the_views_edge() {
+        use super::super::demo_021_scrolling::ScrollingDemo;
+        use feather_ui::Widget;
+        let mut demo = ScrollingDemo::new(&SourceAssets).unwrap();
+        demo.on_resized(1024, 768).unwrap();
+        demo.update(0.0).unwrap();
+        let (list, vertical, _) = demo.parts();
+        let view = demo.hud().get(list).unwrap().base().rect();
+        let button = demo.marks()[1];
+
+        // The second button (line 4) with its middle on the view's upper edge.
+        let rect = demo.hud().get(button).unwrap().base().rect();
+        let scroll = (rect.top + rect.bottom) / 2.0 - view.top;
+        demo.hud()
+            .get_mut(vertical)
+            .unwrap()
+            .set_value(scroll as f64);
+        demo.update(0.1).unwrap();
+        let rect = demo.hud().get(button).unwrap().base().rect();
+        assert!(rect.top < view.top - 5.0 && rect.bottom > view.top + 5.0);
+
+        let click = |demo: &mut ScrollingDemo, y: f32| {
+            let x = rect.left + 5.0;
+            demo.on_mouse_moved(x, y).unwrap();
+            let lit = demo.hud().get(button).unwrap().is_hovered();
+            demo.on_mouse_button(MouseButton::Left, true, x, y).unwrap();
+            demo.on_mouse_button(MouseButton::Left, false, x, y)
+                .unwrap();
+            demo.update(0.2).unwrap();
+            (lit, demo.hud().get(list).unwrap().is_marked(3))
+        };
+        assert_eq!(click(&mut demo, view.top - 4.0), (false, false));
+        assert_eq!(click(&mut demo, view.top + 4.0), (true, true));
+        assert_eq!(click(&mut demo, view.top - 4.0), (false, true));
+        assert_eq!(click(&mut demo, view.top + 4.0), (true, false));
     }
 }

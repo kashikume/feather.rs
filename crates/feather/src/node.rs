@@ -1,11 +1,14 @@
 use cgmath::SquareMatrix;
 
+use super::clip::ClipRect;
 use super::math::Mat4;
 use super::object::Object;
 use super::uniforms::{next_change, Uniforms};
 
+/// Walking the nodes takes longer when a node doesn't fill whole cache lines (64 bytes): 16 bytes
+/// more than 7 of them cost 10 % of `Scene::draw_items`. So what few nodes have is in a `Box`.
 pub struct Node {
-    name: Option<String>,
+    name: Option<Box<str>>,
     handle: usize,
     parent: Option<usize>,
     /// In the order they were added.
@@ -20,6 +23,7 @@ pub struct Node {
     culled: bool,
     pickable: bool,
     visible: bool,
+    clip: Option<Box<ClipRect>>,
     mesh: Option<usize>,
     material: Option<usize>,
     /// Uniforms set on this node.
@@ -62,7 +66,7 @@ pub(crate) struct UniformSources {
 
 impl Object for Node {
     fn get_name(&self) -> Option<String> {
-        self.name.clone()
+        self.name.as_deref().map(str::to_string)
     }
 
     fn set_handle(&mut self, handle: usize) {
@@ -77,7 +81,7 @@ impl Object for Node {
 impl Node {
     fn internal_new(name: Option<String>, parent: Option<usize>, transparent: bool) -> Self {
         Self {
-            name,
+            name: name.map(String::into_boxed_str),
             handle: usize::MAX,
             parent: parent,
             children: Vec::new(),
@@ -88,6 +92,7 @@ impl Node {
             culled: true,
             pickable: true,
             visible: true,
+            clip: None,
             mesh: None,
             material: None,
             uniforms: Uniforms::new(),
@@ -202,6 +207,18 @@ impl Node {
 
     pub fn is_culled(&self) -> bool {
         self.culled
+    }
+
+    /// Draws the node and all its descendants only inside `clip`, a rectangle in the node's own X
+    /// and Y (`None`, the default: wherever they are). Inside another clip, only in what both
+    /// have in common. To scroll, clip a node that stays and move a child of it. See `clip`.
+    pub fn set_clip(&mut self, clip: Option<ClipRect>) {
+        self.clip = clip.map(Box::new);
+    }
+
+    /// The node's own clip; those of its ancestors cut it too.
+    pub fn get_clip(&self) -> Option<ClipRect> {
+        self.clip.as_deref().copied()
     }
 
     /// Sets whether rays can hit the node's mesh (`Scene::pick`, `Scene::raycast`; on by

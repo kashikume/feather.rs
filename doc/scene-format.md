@@ -512,6 +512,7 @@ A texture sampler whose slot is empty draws magenta, and a warning is logged.
 | `casts_shadow` | boolean       | no       | `true` makes the node's mesh cast a shadow when the scene has a `shadow_light` (default `false`, not inherited) |
 | `culled`    | boolean          | no       | `false` draws the node even when its mesh is outside the camera's (or the shadow light's) view; for shaders that move vertices beyond the mesh (default `true`, not inherited) |
 | `pickable`  | boolean          | no       | `false` keeps rays from hitting the node's mesh, see [Picking](../README.md#picking) (default `true`, not inherited). A node with a `mesh` and no `material` isn't drawn, but can be hit |
+| `clip`      | object           | no       | Draws the node and its descendants only inside a rectangle in the node's own X and Y: its corners `min` and `max`, each `[x, y]`, see [Clipping](../README.md#clipping), e.g. `{ "min": [0, -200], "max": [300, 0] }` |
 | `uniforms`  | object           | no       | Uniform values, see [Uniforms](#uniforms)      |
 | `children`  | array of nodes   | no       | Child nodes                                    |
 

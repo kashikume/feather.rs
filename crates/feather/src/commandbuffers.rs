@@ -4,6 +4,7 @@ use anyhow::Result;
 use vulkanalia::prelude::v1_0::*;
 
 use super::appdata::AppData;
+use super::clip::PixelRect;
 use super::featherapp::BindCounts;
 use super::pipeline::{DescriptorSets, PipelineKey, SamplerBindings};
 use super::scenetexture::{record_texture_pass, TexturePass};
@@ -39,6 +40,8 @@ pub struct GpuDraw {
     pub first_index: u32,
     pub index_count: u32,
     pub vertex_offset: i32,
+    /// The pixels drawn in, when a clip leaves only a part of the target (see `clip`).
+    pub scissor: Option<PixelRect>,
     /// How many nodes the draw draws: more than 1 for an instanced shader's nodes drawn
     /// together, each with its entry in the instance data.
     pub instance_count: u32,
@@ -52,7 +55,8 @@ impl GpuDraw {
 
     /// Whether `next` draws the same as this draw but for its instance data, so that it can
     /// be drawn as another instance of it: the same scene, pipeline, textures, uniform blocks
-    /// (offsets, so the same bytes), push constants and mesh, and room for one more instance.
+    /// (offsets, so the same bytes), push constants, mesh and scissor, and room for one more
+    /// instance.
     /// Only the instance data's offset may differ: it isn't placed yet.
     pub fn takes_instance_of(&self, next: &GpuDraw, offset_index: usize) -> bool {
         let other_offsets = |d: &GpuDraw| {
@@ -73,6 +77,7 @@ impl GpuDraw {
             && self.first_index == next.first_index
             && self.index_count == next.index_count
             && self.vertex_offset == next.vertex_offset
+            && self.scissor == next.scissor
             && self.push_constants == next.push_constants
             && other_offsets(self) == other_offsets(next)
     }
@@ -89,6 +94,16 @@ impl GpuDraw {
             && self.first_index == next.first_index
             && self.index_count == next.index_count
             && self.vertex_offset == next.vertex_offset
+            && self.scissor == next.scissor
+    }
+}
+
+/// Has the depth of the whole target cleared before `scene_draws`, the draws of a scene drawn
+/// over others. What clips leave out isn't among them, so the first one there is does it; a scene
+/// with none needs nothing cleared.
+pub fn clear_depth_first(scene_draws: &mut [GpuDraw]) {
+    if let Some(draw) = scene_draws.first_mut() {
+        draw.clear_depth = true;
     }
 }
 
@@ -222,8 +237,10 @@ pub unsafe fn record_draws(
         .build();
     device.cmd_set_viewport(command_buffer, 0, &[viewport]);
     device.cmd_set_scissor(command_buffer, 0, &[render_area]);
+    let mut set_scissor = None;
     for draw in draws {
         if draw.clear_depth {
+            // All of it: the scissor doesn't cut this.
             let attachment = vk::ClearAttachment::builder()
                 .aspect_mask(vk::ImageAspectFlags::DEPTH)
                 .clear_value(depth_clear_value)
@@ -234,6 +251,23 @@ pub unsafe fn record_draws(
                 .layer_count(1)
                 .build();
             device.cmd_clear_attachments(command_buffer, &[attachment], &[rect]);
+        }
+
+        if set_scissor != draw.scissor {
+            let area = draw.scissor.map_or(render_area, |s| {
+                vk::Rect2D::builder()
+                    .offset(vk::Offset2D {
+                        x: s.left as i32,
+                        y: s.top as i32,
+                    })
+                    .extent(vk::Extent2D {
+                        width: (s.right - s.left) as u32,
+                        height: (s.bottom - s.top) as u32,
+                    })
+                    .build()
+            });
+            device.cmd_set_scissor(command_buffer, 0, &[area]);
+            set_scissor = draw.scissor;
         }
 
         if bound_pipeline != Some(draw.pipeline) {
@@ -330,8 +364,31 @@ mod tests {
             first_index: 30,
             index_count: 36,
             vertex_offset: 0,
+            scissor: None,
             instance_count: 1,
         }
+    }
+
+    fn clipped(left: u16) -> GpuDraw {
+        GpuDraw {
+            scissor: Some(PixelRect {
+                left,
+                top: 0,
+                right: 50,
+                bottom: 40,
+            }),
+            ..draw()
+        }
+    }
+
+    #[test]
+    fn a_scene_over_others_clears_the_depth_also_when_it_is_clipped() {
+        // The first draw left, clipped or not, clears; the others don't.
+        let mut draws = [clipped(10), clipped(20), draw()];
+        clear_depth_first(&mut draws);
+        assert_eq!(draws.map(|d| d.clear_depth), [true, false, false]);
+        // Nothing left: nothing to clear for.
+        clear_depth_first(&mut []);
     }
 
     #[test]
@@ -370,6 +427,7 @@ mod tests {
             GpuDraw { clear_depth: true, ..draw() },
             GpuDraw { push_constants: vec![1, 2, 3, 4], ..draw() },
             GpuDraw { dynamic_offsets: vec![0, 0, 512], ..draw() },
+            clipped(10),
         ];
         for other in &others {
             assert!(!first.takes_instance_of(other, 1));
@@ -378,6 +436,11 @@ mod tests {
         assert!(first.differs_only_in_uniforms(&others[6]));
         assert!(first.differs_only_in_uniforms(&others[7]));
         assert!(!first.differs_only_in_uniforms(&others[0]));
+        assert!(!first.differs_only_in_uniforms(&others[8]));
+        // The same clip, wherever it comes from, doesn't matter; another one does.
+        assert!(clipped(10).takes_instance_of(&clipped(10), 1));
+        assert!(!clipped(10).takes_instance_of(&clipped(11), 1));
+        assert!(!clipped(10).takes_instance_of(&draw(), 1));
         // At most MAX_INSTANCES_PER_DRAW instances.
         let full = GpuDraw {
             instance_count: MAX_INSTANCES_PER_DRAW,

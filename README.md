@@ -44,6 +44,8 @@ What works today:
   other, endlessly when they face each other
 - Picking: the node whose mesh is seen at a point of the window, with the place that was hit
   (`Scene::pick`), or what any other ray meets (`Scene::raycast`)
+- Clipping: a node with everything below it drawn only inside a rectangle (`Node::set_clip`, or
+  `clip` in a scene file); in `feather-ui`, a widget that cuts what it holds, for the mouse too
 - Levels of detail: a mesh drawn as simpler ones when it is far from the camera, and not at all
   farther still (`Scene::mesh_add_lod`, `Scene::mesh_hide_from`, or `lods` in a scene file)
 - Atlases uploaded with mipmaps; each texture of a material passes its UV rectangle to the
@@ -164,7 +166,7 @@ goes to the demo alone.
 | 18   | Walker (shadows) | Demo 7 again, with real shadows: the walking person's body casts onto the floor, with no shadow disc |
 | 19   | Spider (shadows) | Demo 8 again, with real shadows: the spider's body and legs cast onto the floor, with no shadow disc |
 | 20   | Animation   | A lane per kind of easing with a cube sliding across, round after round (in, out, in-out); a cube spinning forever; a cube fading in and out, then removed and replaced; the scene's camera dollying in and swaying |
-| 21   | Scrolling   | A list of 80 lines of text with a vertical and a horizontal scrollbar, made with `feather-ui`: drag the knobs, click the tracks to page, turn the wheel; the scrollbars hide when everything fits. Lines and letters outside the view are hidden (there is no clipping) |
+| 21   | Scrolling   | A list of 80 lines of text with a vertical and a horizontal scrollbar, made with `feather-ui`: drag the knobs, click the tracks to page, turn the wheel; the scrollbars hide when everything fits. The list clips: lines and letters are cut at the view's edges. Every third line has a button, `Mark`, that colours the line; cut in half at an edge, it lights up and can be clicked only where it is seen. See [Clipping](#clipping) |
 | 22   | Tennis ball | A tennis ball turning under a light from the side: a material with two textures, the felt's colours and a normal map (a linear atlas) that gives the seam its groove and the felt its fuzz, with the tangent frame computed in the fragment shader. Both images are made by `tools/scripts/make_tennis_ball_textures.py` |
 | 23   | Drive-in    | A drive-in cinema at night: two of the city's cars parked before a big screen that shows demo 0's turning room, live: the room's scene is drawn into a scene texture every frame. The screen lights the lot and the cars with the movie's average colour (the texture's smallest mipmap); the camera sways behind the cars |
 | 24   | Drive-in (spider) | The drive-in again, showing demo 19's walking spider with its shadow (the movie has its own shadow pass) on a canvas screen hanging from a beam and waving in the wind like demo 3's plates; its folds turn brighter or darker towards the projector |
@@ -601,6 +603,7 @@ crates/
     storageprovider.rs, dirstorageprovider.rs
                      the app's own files kept between runs, and their directory implementation
     camera.rs        cameras: perspective or orthographic
+    clip.rs          clips: turning a node's rectangle into the pixels it is drawn in
     shadow.rs, shadowpass.rs
                      shadow lights, and the shadow pass drawing casters into shadow maps
     mirror.rs        mirrors: how a glass reflects the scene
@@ -1021,6 +1024,39 @@ outColor = texture(reflection, vec2(1.0 - fragTexCoord.x, fragTexCoord.y));
 
 Demo 28 of the test app shows two, facing each other.
 
+### Clipping
+
+`Node::set_clip` draws a node, with everything below it, only inside a rectangle, e.g. a list
+scrolling in its view:
+
+```rust
+// `view` stays; its child `content` is moved to scroll. 300 units wide and 200 high, from the
+// view's place down.
+let clip = ClipRect::new(Vec2::new(0.0, -200.0), Vec2::new(300.0, 0.0));
+scene.get_node_mut(view).unwrap().set_clip(Some(clip));
+scene.get_node_mut(content).unwrap().set_transform(scrolled);
+```
+
+- **The rectangle is in the node's own X and Y** (Y up, at its Z = 0), so it follows the node, the
+  camera and the window's size. It can be changed at any time, and `None` removes it. In a scene
+  file it is the node's `clip`.
+- **Inside another clip**, what both have in common is drawn.
+- **Rotated nodes and perspective cameras**: the GPU can only cut along pixel rows and columns, so
+  it cuts to the smallest upright rectangle around the clip's corners as they are seen: too
+  little, never too much. For a flat camera and a node that isn't rotated that is the clip itself.
+- **Clips that share an edge** neither overlap nor leave a gap, also while scrolling by parts of a
+  pixel.
+- **What is wholly outside isn't drawn**: nodes outside their clip count as culled, and cost only
+  being looked at. Nodes with `set_culled(false)` are drawn and cut, but not under an empty clip.
+- **Drawing together**: nodes with different clips aren't [instances](#instancing) of one draw.
+  Those cut to the same pixels are, like the letters of a list.
+- **Mirrors and scene textures** are clipped as they see the scene, in their own pixels. **Shadows
+  aren't clipped**: what is cut away still casts its whole shadow.
+- **Picking**: `Scene::pick` doesn't find what is cut away; for rays of your own, see
+  `Scene::is_clipped_at`.
+
+Widgets have it as a switch, see [UI](#ui).
+
 ### Picking
 
 `Scene::pick` answers what is seen at a point of the window: it sends a ray from the active camera
@@ -1056,6 +1092,7 @@ takes a press and a release for a click when the pointer stayed within a few pix
   pixels a shader discards, and reflections: a mirror is hit as its glass.
 - **Levels of detail**: the node's own mesh is hit, also where a simpler one is drawn. `pick`
   misses nodes too far to be drawn; `raycast` hits them.
+- **Clips**: `pick` goes on past what a [clip](#clipping) cuts away; `raycast` hits it.
 - **Several scenes**: `pick` asks one; ask them from the last drawn to the first.
 
 It runs on the CPU and tests every triangle of the meshes whose box the ray enters. In demo 26's
@@ -1184,7 +1221,14 @@ for event in hud.take_events() {
 - **Mouse**: a press goes to the innermost visible widget under the pointer that takes it, which
   then gets the drag and the release wherever the pointer goes. The hud's methods return whether
   the UI took the event.
-- There is no clipping yet: widgets must stay in their rectangle themselves.
+- **Clipping**: a widget with `set_clips(true)` (`with_clips` when building it) is drawn, with the
+  widgets it holds, only inside its rectangle, at every scale. What is cut away of those widgets
+  can't be hovered, pressed or turned with the wheel; a press begun inside goes on outside, but a
+  button released over its cut-away part isn't clicked. In widgets of your own, ask
+  `EventContext::is_over` instead of the rectangle.
+- **Hover follows the layout**: widgets hear `mouse_move` again after they were laid out, so what is
+  scrolled under a pointer that stands still lights up, and what is scrolled away goes dark. An app
+  must pass `on_mouse_left` on (`Hud::mouse_left`), or the hud takes the pointer to be still there.
 
 ### Sound
 

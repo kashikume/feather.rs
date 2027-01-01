@@ -36,6 +36,23 @@ impl Rect {
         x >= self.left && x <= self.right && y >= self.top && y <= self.bottom
     }
 
+    /// What the rectangle has in common with `other`. Where they don't meet, its left edge is
+    /// beyond the right one, or its top edge beyond the bottom one.
+    pub(crate) fn intersection(&self, other: &Self) -> Self {
+        Self::new(
+            self.left.max(other.left),
+            self.top.max(other.top),
+            self.right.min(other.right),
+            self.bottom.min(other.bottom),
+        )
+    }
+
+    /// Whether what is clipped to the rectangle is there at `(x, y)`: the right and bottom edges
+    /// don't count, so that of two neighbours only one is.
+    pub(crate) fn shows(&self, x: f32, y: f32) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
+
     /// The rectangle made smaller by `margin` on every side. It doesn't go below zero size: an
     /// edge that would cross the opposite one stops at the middle.
     pub fn shrink(&self, margin: f32) -> Self {
