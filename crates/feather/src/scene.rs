@@ -1987,7 +1987,6 @@ mod tests {
             .unwrap();
         assert_eq!(d0.buffer_handle, buffer_handle);
         assert_eq!(d0.vertex_begin_index, 0);
-        assert_eq!(d0.vertex_size, 3);
         assert_eq!(d0.index_begin_index, 0);
         assert_eq!(d0.index_size, 6);
 
@@ -2000,7 +1999,6 @@ mod tests {
             .unwrap();
         assert_eq!(d1.buffer_handle, buffer_handle);
         assert_eq!(d1.vertex_begin_index, 3);
-        assert_eq!(d1.vertex_size, 4);
         assert_eq!(d1.index_begin_index, 6);
         assert_eq!(d1.index_size, 9);
     }

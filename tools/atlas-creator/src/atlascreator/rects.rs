@@ -16,7 +16,7 @@ impl Rects {
     pub fn len(&self) -> usize {
         self.rects.len()
     }
-    pub fn all_rects(&self) -> Iter<Rect> {
+    pub fn all_rects(&self) -> Iter<'_, Rect> {
         self.rects.iter()
     }
 

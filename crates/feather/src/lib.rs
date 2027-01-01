@@ -11,7 +11,6 @@ pub mod appdata;
 pub mod assetsprovider;
 pub mod atlas;
 pub mod bounds;
-pub mod bufferdata;
 pub mod buffers;
 pub mod camera;
 pub mod click;

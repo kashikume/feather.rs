@@ -78,7 +78,6 @@ impl MeshBuffer {
         let mesh_buffer_data = MeshBufferData::new(
             self.handle,
             self.num_vertexes,
-            mesh.gen_num_vertexes(),
             self.num_indexes,
             mesh.gen_num_indexes(),
         );

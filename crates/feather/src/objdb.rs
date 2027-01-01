@@ -183,9 +183,9 @@ mod tests {
     fn test_iteration() {
         let mut db = ObjDB::new();
         let h1 = db.add(TestObject::new(Some("a"), 1));
-        let h2 = db.add(TestObject::new(Some("b"), 2));
+        db.add(TestObject::new(Some("b"), 2));
         db.remove(h1);
-        let h3 = db.add(TestObject::new(Some("c"), 3));
+        db.add(TestObject::new(Some("c"), 3));
 
         // Iterate by reference
         let mut count = 0;

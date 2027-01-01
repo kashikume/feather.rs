@@ -90,7 +90,7 @@ impl Mesh {
         self.indices.len()
     }
 
-    pub fn set_mesh_buffer_data(&mut self, buffer_data: MeshBufferData) {
+    pub(crate) fn set_mesh_buffer_data(&mut self, buffer_data: MeshBufferData) {
         self.mesh_buffer_data = Some(buffer_data);
     }
 

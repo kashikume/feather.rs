@@ -2283,8 +2283,6 @@ fn send_touch_call(app: &mut dyn FeatherApp, call: MouseCall, cursor: &mut (f32,
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn window_icon_from_png() {
         let png = include_bytes!("../testdata/atlas_512.png");
