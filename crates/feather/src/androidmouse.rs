@@ -56,8 +56,12 @@ impl AndroidMouseEvent {
 static QUEUE: Mutex<Vec<AndroidMouseEvent>> = Mutex::new(Vec::new());
 
 /// Takes a mouse's `MotionEvent` from the activity: `getActionMasked()`, `getButtonState()`,
-/// `getX()`, `getY()` (pixels of the window) and, of a scroll, its `AXIS_HSCROLL` and
-/// `AXIS_VSCROLL`. Can be called from any thread.
+/// its place and, of a scroll, its `AXIS_HSCROLL` and `AXIS_VSCROLL`. Can be called from any thread.
+///
+/// The place is in pixels from the top left corner of the surface the engine draws on. An activity's
+/// `dispatchTouchEvent` and `dispatchGenericMotionEvent` get it from the corner of the window, which
+/// has a frame e.g. in DeX: take the place of GameActivity's `mSurfaceView` in the window
+/// (`getLocationInWindow`) off `getX()` and `getY()`.
 ///
 /// The activity must not pass the event on, or winit makes a touch of it as well.
 pub fn event(action: i32, buttons: i32, x: f32, y: f32, scroll_x: f32, scroll_y: f32) {

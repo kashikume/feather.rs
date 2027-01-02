@@ -64,16 +64,25 @@ class MainActivity : GameActivity(), TextInputView.Listener {
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
         passMouse(event) || super.dispatchGenericMotionEvent(event)
 
-    /** Passes [event] to the engine if it is a mouse's; returns whether it was. */
+    /** Where the surface the engine draws on is in the window; kept, not to make one per event. */
+    private val surfaceLocation = IntArray(2)
+
+    /**
+     * Passes [event] to the engine if it is a mouse's; returns whether it was.
+     *
+     * The event has the window's pixels here, before any view got it, and the engine's begin at its
+     * surface. The two differ in a window with a frame, as in DeX.
+     */
     private fun passMouse(event: MotionEvent): Boolean {
         if (!event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             return false
         }
+        mSurfaceView.getLocationInWindow(surfaceLocation)
         nativeMouseEvent(
             event.actionMasked,
             event.buttonState,
-            event.x,
-            event.y,
+            event.x - surfaceLocation[0],
+            event.y - surfaceLocation[1],
             event.getAxisValue(MotionEvent.AXIS_HSCROLL),
             event.getAxisValue(MotionEvent.AXIS_VSCROLL),
         )

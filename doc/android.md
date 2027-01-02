@@ -1091,20 +1091,26 @@ A mouse connected to the device (e.g. through a USB hub) works as on Windows: th
 `FeatherApp` calls for every button, clicks (`on_click`), the wheel (`on_mouse_wheel`, and `on_zoom`)
 and moving without a button.
 
-> Not tried with a real mouse on a device yet. Checked so far: the unit tests, that the APK
-> builds, and that the mouse on Windows, which shares the code making the calls, still works.
+> The user tried a mouse in DeX on the Galaxy S25: right in full screen, but off by the frame in a window. That is
+> corrected since (`surfaceLocation`, below). Checked on the same phone (Android 17) with mouse events injected through `adb`,
+> in a floating window with a frame of 120 pixels and in full screen: the pointer is within 5 pixels at all edges of a button. Not
+> tried again in DeX, nor were clicks in a window: `adb shell input mouse` sends no button, and moves only as part of a press.
 
 winit (0.30) makes a touch of every mouse press on Android, without its button, and drops the
 wheel and hover. So the activity takes the mouse's events before winit gets them:
 
 1. `MainActivity` overrides `dispatchTouchEvent` (presses and drags) and
    `dispatchGenericMotionEvent` (the rest). Events from a mouse (`InputDevice.SOURCE_MOUSE`) go to
-   its native method `nativeMouseEvent`, and no further; others to `super`.
+   its native method `nativeMouseEvent`, and no further; others to `super`. Their place is counted from the
+   window's corner there, so the activity takes off where GameActivity's `mSurfaceView` is in the window
+   (`getLocationInWindow`): in a window with a frame, as in DeX, the mouse was off by that frame before. Fingers
+   weren't, as their events come through that view.
 2. The app's library exports that method under its JNI name (`android.rs`), like
    `nativeRequestExit`. It calls `feather::androidmouse::event`.
 3. The engine queues the event, wakes its loop, and makes the calls (`androidmouse.rs`).
 
-An app whose activity lacks this still works: its mouse is a finger, as before.
+An app whose activity lacks this still works: its mouse is a finger, as before. An app with an older copy of
+`MainActivity.kt` needs `surfaceLocation` and the three lines in `passMouse` that use it.
 
 - **Buttons**: left, right, middle and forward. The side **back** button isn't passed on: Android
   makes "back" of it, which leaves the app.
