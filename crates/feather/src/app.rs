@@ -96,7 +96,8 @@ static FULL_SCREEN_REQUESTED: Mutex<Option<bool>> = Mutex::new(None);
 ///
 /// Asking for what already is does nothing, and of several calls before the loop does it, the last
 /// one counts. The app is told, as after Alt+Enter: `Display::full_screen`
-/// (`FeatherApp::on_display_changed`). Does nothing on Android, where an app always is in full screen.
+/// (`FeatherApp::on_display_changed`). Does nothing on Android, where the user puts an app into a
+/// window and back.
 pub fn set_full_screen(on: bool) {
     if cfg!(target_os = "android") {
         return;
@@ -2703,7 +2704,11 @@ fn full_screen(on: bool) -> Option<Fullscreen> {
 
 /// `Display::full_screen`.
 fn is_full_screen(window: &Window) -> bool {
-    cfg!(target_os = "android") || window.fullscreen().is_some()
+    if cfg!(target_os = "android") {
+        androiddisplay::full_screen()
+    } else {
+        window.fullscreen().is_some()
+    }
 }
 
 /// The mouse moved to `(x, y)`: kept in `cursor`, passed to the app.

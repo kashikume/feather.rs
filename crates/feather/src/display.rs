@@ -27,7 +27,8 @@ pub struct Display {
     /// zero on Windows.
     pub safe_area: Insets,
     /// Whether the window covers its screen, without a frame: by `app::set_full_screen`, or
-    /// Alt+Enter on Windows. Not when it is only maximized. Always so on Android.
+    /// Alt+Enter on Windows. Not when it is only maximized. On Android, whether the app has
+    /// the screen for itself: not in a window, as in DeX, nor in a split screen.
     pub full_screen: bool,
 }
 

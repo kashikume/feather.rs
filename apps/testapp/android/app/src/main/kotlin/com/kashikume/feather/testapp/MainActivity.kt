@@ -23,7 +23,7 @@ import com.google.androidgamesdk.GameActivity
  * (`android.app.lib_name`) and runs its `android_main`; this class only sets up the window:
  * full screen, kept on, back leaving the app, and passes on what winit doesn't: a mouse as a
  * mouse, keys and the text typed with them or the on-screen keyboard, the window's insets, and a
- * new density.
+ * new density, and being in a window.
  */
 class MainActivity : GameActivity(), TextInputView.Listener {
     private lateinit var textInput: TextInputView
@@ -31,6 +31,7 @@ class MainActivity : GameActivity(), TextInputView.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        nativeMultiWindow(isInMultiWindowMode)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
         textInput = TextInputView(this, this)
@@ -238,6 +239,17 @@ class MainActivity : GameActivity(), TextInputView.Listener {
 
     /** In the Rust library (`android.rs`): the screen's density, for the engine's scale factor. */
     private external fun nativeDensity(dpi: Int)
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        nativeMultiWindow(isInMultiWindowMode)
+    }
+
+    /**
+     * In the Rust library (`android.rs`): whether the app shares the screen, in a window as in DeX or
+     * in a split screen.
+     */
+    private external fun nativeMultiWindow(on: Boolean)
 
     // The file picker's answer. Deprecated for `registerForActivityResult`, but that needs a
     // contract for every kind of dialog here, in every app.

@@ -117,7 +117,7 @@ fn repeat() -> MenuRow {
     row.checked(false)
 }
 
-/// Disabled on Android, where the app always is in full screen.
+/// Disabled on Android, where only the user can change it; the check mark tells it there too.
 fn full_screen() -> MenuRow {
     let row = MenuRow::new(FULL_SCREEN, "Full screen").shortcut("Alt + Enter");
     row.checked(false).enabled(!cfg!(target_os = "android"))

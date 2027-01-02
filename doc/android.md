@@ -855,7 +855,7 @@ theme), with a black window background (before the first frame) and
 To make another app's Android project from this one, change: the package and application id
 (`namespace`, `applicationId`, the Kotlin files' package and folder), the library's name (in the
 manifest's `lib_name`, and `-p testapp` in the cargo task), the JNI names of
-`nativeRequestExit`, `nativeMouseEvent`, `nativeWindowInsets`, `nativeDensity`, `nativeKeyEvent`, `nativeTextEdited`,
+`nativeRequestExit`, `nativeMouseEvent`, `nativeWindowInsets`, `nativeDensity`, `nativeMultiWindow`, `nativeKeyEvent`, `nativeTextEdited`,
 `nativeTextAction`, `nativeKeyboardClosed`, `nativeKeyboardArea` and `nativeActivityResult` on the Rust side, and the app's name in `strings.xml`.
 
 ### The launcher icon
@@ -1139,16 +1139,19 @@ winit 0.30 tells neither when it changes:
   asset manager the activity had when it was created, and Android gives the activity another one when the density
   changes.
 
-So the activity passes both on:
+So the activity passes both on, and whether the app is in full screen, of which winit tells nothing either:
 
 1. `MainActivity` overrides GameActivity's `onApplyWindowInsets`, which Android calls whenever the insets
    change. It reads them, calls its native method `nativeWindowInsets`, and hands them on, unchanged, to
    `super`: GameActivity needs them too. Don't set a listener of your own on its view instead, as that would
    replace GameActivity's.
 2. It overrides `onConfigurationChanged`, and passes the density to `nativeDensity`, after `super`.
-3. The app's library exports both methods under their JNI names (`android.rs`). They call
-   `set_insets` and `set_density` of `feather::androiddisplay`.
-4. The engine keeps the latest, adds the corners (`display.rs`), wakes its loop, and tells the app if
+3. It passes `isInMultiWindowMode` to `nativeMultiWindow`, in `onCreate` after `super`, and when Android calls
+   `onMultiWindowModeChanged`: whether the app is in a window, as in DeX, or in a split screen. `display.full_screen` is
+   the opposite.
+4. The app's library exports these methods under their JNI names (`android.rs`). They call
+   `set_insets`, `set_density` and `set_multi_window` of `feather::androiddisplay`.
+5. The engine keeps the latest, adds the corners (`display.rs`), wakes its loop, and tells the app if
    something changed. The insets may come before the engine exists, or after its first frame. When both change,
    the app may be told twice, one value after the other.
 
@@ -1162,6 +1165,8 @@ So the activity passes both on:
 - `android.rs`: the functions `Java_..._MainActivity_nativeWindowInsets` and `..._nativeDensity`, renamed after
   the app's own package. (In edition 2024, `#[unsafe(no_mangle)]`.) Without them the app ends with an
   `UnsatisfiedLinkError`.
+- For `display.full_screen`: `onMultiWindowModeChanged`, `nativeMultiWindow` and its call in `onCreate`, and the function
+  `Java_..._MainActivity_nativeMultiWindow`. Without them it stays true in a window too.
 - `AndroidManifest.xml`: `density` in `configChanges`, as it is in both projects.
 - The app: `on_display_changed`.
 

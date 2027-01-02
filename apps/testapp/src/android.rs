@@ -171,6 +171,17 @@ extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeDensity
     feather::androiddisplay::set_density(dpi);
 }
 
+/// `MainActivity.nativeMultiWindow()`: whether the app is in a window or a split screen, and so not in
+/// full screen (`Display::full_screen`).
+#[no_mangle]
+extern "system" fn Java_com_kashikume_feather_testapp_MainActivity_nativeMultiWindow(
+    _env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    on: u8,
+) {
+    feather::androiddisplay::set_multi_window(on != 0);
+}
+
 /// `MainActivity.nativeRequestExit()`: back was pressed and the activity is finishing. Ends the
 /// event loop (winit 0.30 doesn't, on Android), so the engine and the app are destroyed and
 /// `android_main` returns.

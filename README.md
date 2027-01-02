@@ -771,7 +771,8 @@ pub trait FeatherApp {
   All zero on Windows. The on-screen keyboard (see [Text input](#text-input)) and the areas of the system's
   gestures aren't in it.
 - **`display.full_screen`**: whether the window covers its screen, without a frame (see
-  [Full screen](#full-screen)). Not when it is only maximized; always so on Android.
+  [Full screen](#full-screen)). Not when it is only maximized. On Android, false in a window,
+  as in DeX, and in a split screen.
 
 ```rust
 fn on_display_changed(&mut self, display: &Display) -> Result<()> {
@@ -1050,7 +1051,8 @@ feather::app::set_full_screen(!self.display.full_screen);
   while the window is minimized, once it is back. Called before `App::run`, it chooses how the window opens.
 - **Either way the app is told**: `display.full_screen` (`on_display_changed`, see [The screen](#the-screen)), then the new size
   (`on_resized`). So show the state, like a menu's check mark, from there and not from the call.
-- **On Android** the call does nothing, and `full_screen` is always true.
+- **On Android** the call does nothing: the user puts the app into a window and back, and `full_screen` tells which it is,
+  with the help of the app's activity (`doc/android.md`, *Scale factor and safe area*). Without that it is always true.
 
 Demo 40 has it in its View menu and its popup menu.
 
