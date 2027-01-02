@@ -60,6 +60,7 @@ use super::demo_037_text_input::TextInputDemo;
 use super::demo_038_skybox::SkyboxDemo;
 use super::demo_039_popups::PopupsDemo;
 use super::demo_040_menus::MenusDemo;
+use super::demo_041_close::CloseDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -167,6 +168,10 @@ pub trait Demo {
     }
     fn on_keyboard_area_changed(&mut self, _height: u32) -> Result<()> {
         Ok(())
+    }
+    /// The user closes the window: whether it may close (`FeatherApp::on_close_requested`).
+    fn on_close_requested(&mut self) -> Result<bool> {
+        Ok(true)
     }
     /// The app goes to the background (`FeatherApp::on_suspended`), and is back.
     fn on_suspended(&mut self) -> Result<()> {
@@ -419,6 +424,10 @@ pub const DEMOS: &[DemoInfo] = &[
         name: "Menus",
         create: |cx| Ok(Box::new(MenusDemo::new(cx.assets)?)),
     },
+    DemoInfo {
+        name: "Closing the window",
+        create: |cx| Ok(Box::new(CloseDemo::new(cx.assets, cx.settings)?)),
+    },
 ];
 
 /// The development app: shows one demo at a time. The left and right arrow keys, and the
@@ -519,6 +528,10 @@ impl FeatherApp for TestApp {
     fn on_destroy(&mut self) {
         log::trace!("on_destroy called");
         self.save_state();
+    }
+
+    fn on_close_requested(&mut self) -> Result<bool> {
+        self.demo.on_close_requested()
     }
 
     /// Android may end the process in the background without `on_destroy`.
@@ -988,7 +1001,7 @@ mod tests {
 
     #[test]
     fn demos_that_stand_still_rest() {
-        for index in [2, 21, 29, 33, 34, 35, 36, 38, 39, 40] {
+        for index in [2, 21, 29, 33, 34, 35, 36, 38, 39, 40, 41] {
             let mut app = test_app(Some(index)).unwrap();
             app.on_resized(1280, 720).unwrap();
             // Long enough for the HUD's frame rate to be shown, if it were counted.
@@ -4302,6 +4315,63 @@ mod tests {
         let end = look(&mut demo);
         demo.on_mouse_moved(0.0, 0.0).unwrap();
         assert_eq!(look(&mut demo), end);
+    }
+
+    #[test]
+    fn close_demo_asks_about_unsaved_changes() {
+        use feather::textinput::TextInput;
+        use KeyCode::{ArrowRight, Enter, Escape, Tab};
+
+        fn press(demo: &mut CloseDemo, key: KeyCode) {
+            demo.on_key_pressed(key).unwrap();
+            demo.on_key_released(key).unwrap();
+        }
+        // A demo whose text was saved as "One" and is "OneX" now.
+        let changed = || {
+            let settings = serde_json::json!({ "text": "One" });
+            let mut demo = CloseDemo::new(&SourceAssets, Some(&settings)).unwrap();
+            demo.on_resized(1600, 900).unwrap();
+            assert!(!demo.is_changed());
+            press(&mut demo, Tab);
+            demo.on_text_input(&TextInput::Typed("X")).unwrap();
+            assert!(demo.is_changed());
+            demo
+        };
+        let saved = |demo: &CloseDemo| demo.settings().unwrap()["text"].clone();
+
+        // Without changes the window closes, as with any other demo.
+        let mut demo = CloseDemo::new(&SourceAssets, None).unwrap();
+        assert!(demo.on_close_requested().unwrap());
+        assert!(!demo.is_asking() && !demo.ends());
+
+        // "Save" has the focus.
+        let mut demo = changed();
+        assert!(!demo.on_close_requested().unwrap());
+        assert!(demo.is_asking() && !demo.ends());
+        press(&mut demo, Enter);
+        assert!(demo.ends());
+        assert_eq!(saved(&demo), "OneX");
+
+        // "Discard" is the next one. Closing again asks again, in the same dialog.
+        let mut demo = changed();
+        assert!(!demo.on_close_requested().unwrap());
+        press(&mut demo, Tab);
+        assert!(!demo.on_close_requested().unwrap());
+        assert!(demo.is_asking() && !demo.ends());
+        press(&mut demo, Enter);
+        assert!(demo.ends());
+        assert_eq!(saved(&demo), "One");
+
+        // Esc is "Cancel": everything as before, and the next time it asks again.
+        let mut demo = changed();
+        assert!(!demo.on_close_requested().unwrap());
+        // With the dialog open no key is the app's.
+        assert!(demo.wants_keys());
+        press(&mut demo, ArrowRight);
+        press(&mut demo, Escape);
+        assert!(!demo.is_asking() && !demo.ends() && demo.is_changed());
+        assert!(!demo.on_close_requested().unwrap());
+        assert!(demo.is_asking());
     }
 
     #[test]

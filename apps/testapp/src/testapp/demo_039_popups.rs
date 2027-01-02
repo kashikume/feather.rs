@@ -534,18 +534,18 @@ impl Demo for PopupsDemo {
 }
 
 /// A background around one widget.
-struct Panel {
-    base: WidgetBase,
+pub(super) struct Panel {
+    pub(super) base: WidgetBase,
     background: Option<usize>,
     node: Option<usize>,
     held: WidgetId,
     padding: f32,
     /// Where the widget goes, if not all over the panel.
-    inside: Option<Rect>,
+    pub(super) inside: Option<Rect>,
 }
 
 impl Panel {
-    fn new(background: Option<usize>, held: impl Into<WidgetId>, padding: f32) -> Self {
+    pub(super) fn new(background: Option<usize>, held: impl Into<WidgetId>, padding: f32) -> Self {
         Self {
             base: WidgetBase::new(),
             background,

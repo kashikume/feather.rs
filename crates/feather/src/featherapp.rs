@@ -221,6 +221,20 @@ pub trait FeatherApp {
         Ok(())
     }
 
+    /// Called when the user closes the window (Windows: its X, Alt+F4, its menu, the taskbar): whether
+    /// it may close. By default it may.
+    ///
+    /// After `false` everything goes on, and a frame is drawn, also when the app rests: open a
+    /// dialog of the app's here, e.g. about unsaved changes, and end with `app::request_exit`, which
+    /// doesn't ask. A minimized window is restored, so that the dialog is seen. Closing again, also
+    /// while the dialog is open, calls this again. An error is logged and keeps the window open.
+    ///
+    /// Not called when Windows shuts down or the user signs out, and never on Android, where the
+    /// activity handles back.
+    fn on_close_requested(&mut self) -> Result<bool> {
+        Ok(true)
+    }
+
     /// The app goes to the background: on Android another app is in front or the screen is off;
     /// in Windows debug builds, F9. Nothing is drawn until it is resumed. On Android the process
     /// may be killed after this without `on_destroy`: save here the state that should survive

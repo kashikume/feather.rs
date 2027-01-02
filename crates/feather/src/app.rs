@@ -39,9 +39,11 @@ pub fn window_icon_from_png(png: &[u8]) -> Result<Icon> {
 }
 
 /// Asks `App::run` to end its loop, destroying the engine and the app, as closing the window
-/// does. Can be called from any thread.
+/// does, but without asking the app (`FeatherApp::on_close_requested`). Can be called from any
+/// thread.
 ///
-/// For Android, where nothing closes the window: when the activity is finished (back), winit
+/// For an app that ends by itself, as after asking about unsaved changes, and for Android, where
+/// nothing closes the window: when the activity is finished (back), winit
 /// 0.30 doesn't end its loop, so the activity asks for it through this (a JNI call from its
 /// back handler; see the test app's `android.rs`).
 pub fn request_exit() {
@@ -1962,7 +1964,8 @@ impl App {
         }
     }
 
-    /// Runs `app` in a window made with `attributes`, until the window is closed (on Android:
+    /// Runs `app` in a window made with `attributes`, until the window is closed, which the app
+    /// can refuse (`FeatherApp::on_close_requested`), or `request_exit` is called (on Android: when
     /// the activity is finished).
     ///
     /// The engine follows winit's lifecycle, which every platform goes through:
@@ -2536,12 +2539,33 @@ impl Runner {
                     }
                 }
             }
-            // Leave the loop; the engine is destroyed in `exiting`.
-            WindowEvent::CloseRequested => event_loop.exit(),
+            // Leave the loop, if the app lets it; the engine is destroyed in `exiting`.
+            WindowEvent::CloseRequested => {
+                let exits = || event_loop.exiting() || EXIT_REQUESTED.load(Ordering::SeqCst);
+                if exits() || may_close(engine.data.app.as_mut()) {
+                    event_loop.exit();
+                } else if window.is_minimized() == Some(true) && !exits() {
+                    // What the app asks the user has to be seen.
+                    window.set_minimized(false);
+                }
+            }
             _ => {}
         }
         Ok(())
     }
+}
+
+/// Whether the app lets the user close the window. If asking it fails, it may have changes it
+/// couldn't ask about, so no.
+fn may_close(app: &mut dyn FeatherApp) -> bool {
+    let may = app.on_close_requested().unwrap_or_else(|e| {
+        log::error!("Asking the app whether the window may close failed: {e:#}");
+        false
+    });
+    if !may {
+        log::info!("The app keeps its window open.");
+    }
+    may
 }
 
 /// Window pixels per density-independent pixel: winit's, unless Android's activity knows better

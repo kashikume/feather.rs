@@ -197,6 +197,7 @@ goes to the demo alone.
 | 38   | Skybox      | A sky from six pictures (a cube map) around a plate with a chrome ball that reflects it, a pane of coloured glass it shows through, and a mirror that shows the sky behind the camera. Drag to go round the ball and to look up and down; it rests while nothing is dragged. The pictures are made by `tools/scripts/make_sky.py`. See [Sky](#sky) |
 | 39   | Popups      | Popups and a modal dialog. The button at each edge opens a menu on its outer side, where there is no room, so it goes to the other one; the right mouse button opens it at the pointer. From the menu open a submenu and a list longer than the window, which scrolls. The dialog has a text field and buttons, dims what is behind it and stays above the on-screen keyboard; Esc is its `Cancel`. What opens and closes, and by whom, is listed. See [Popups and dialogs](#popups-and-dialogs) |
 | 40   | Menus       | A menu bar, the same menus as a panel at the left or right edge with rows for a finger, and a popup menu by the right mouse button or a button. One submenu has 100 rows and opens at the checked one. F10 opens the bar's first menu. `Space` and `R` are the app's shortcuts and work while a menu is open, whose rows change at once. See [Menus](#menus) |
+| 41   | Closing the window | Asking about unsaved changes before the window closes. Change the text and close the window: a dialog has `Save` and `Discard`, which end the app, and `Cancel` (Esc), which goes back. Saved, the window closes at once. Nothing asks on Android. See [Closing the window](#closing-the-window) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -727,6 +728,9 @@ pub trait FeatherApp {
     /// Optional: zooming, the wheel (Windows) or a pinch (Android); see "Zoom" below.
     fn on_zoom(&mut self, zoom: Zoom) -> Result<()> { Ok(()) }
 
+    /// Optional: the user closes the window; `false` keeps it open. See "Closing the window" below.
+    fn on_close_requested(&mut self) -> Result<bool> { Ok(true) }
+
     /// Optional: the app goes to the background (Android; F9 in Windows debug builds). Save
     /// here what should survive: Android may end the process without `on_destroy`.
     fn on_suspended(&mut self) -> Result<()> { Ok(()) }
@@ -850,7 +854,7 @@ with the environment variable `FEATHER_CHECK_REST` set: it draws on instead of r
 warning when the picture changes in a frame nobody asked for. `RUST_LOG=feather=debug` logs when the engine rests
 and for how long. The code is `crates/feather/src/rest.rs` and `App::run`.
 
-In the test app demos 2, 21, 29, 33, 34, 35, 36 and 37 rest; the HUD then says *at rest* instead of the frame rate.
+In the test app demos 2, 21, 29, 33, 34, 35, 36, 37, 38, 39, 40 and 41 rest; the HUD then says *at rest* instead of the frame rate.
 
 ### Text input
 
@@ -1022,6 +1026,33 @@ The app does nothing for it: it gets the new size (`on_resized`), and isn't told
 
 While the window is minimized (Windows) nothing is drawn and `on_update` isn't called: the loop
 sleeps until the next event, so the app uses no processor time.
+
+### Closing the window
+
+When the user closes the window on Windows (the X, Alt + F4, its menu, the taskbar) the engine asks the app first, with
+`on_close_requested`. By default the window closes. An app with unsaved changes answers `false` and shows a dialog of its
+own:
+
+```rust
+fn on_close_requested(&mut self) -> Result<bool> {
+    if self.unsaved && self.asking.is_none() {
+        self.asking = Some(self.hud.open_dialog(self.question, Some(dim))?);
+    }
+    Ok(!self.unsaved)
+}
+// "Save" and "Discard" of the dialog, once they are done:
+feather::app::request_exit();
+```
+
+- **After `false`** everything goes on, and a frame is drawn, so the dialog is seen at once, also when the app rests. A
+  minimized window is restored, as large as it was before.
+- **`app::request_exit`** ends the app without asking.
+- **Closing again** while the dialog is open asks again: don't open a second one.
+- **An error** is logged, and the window stays open.
+- **Not asked**: when Windows shuts down or the user signs out, and on Android, where the activity handles back. Keep
+  what must not be lost by other means as well (see *Storage*).
+
+Demo 41 shows it.
 
 ### Drawing order and transparency
 
