@@ -1119,6 +1119,9 @@ the two (`PointerKind::Mouse`, `Touch`), before the first call from the other on
 `PointerKind::INITIAL`. Use it, not `cfg!(target_os = "android")`, where a drag should differ: a
 finger pulls the view along, a mouse may turn it. The test app logs it (`Pointer: Mouse`).
 
+On Windows the mouse can act as a finger, to try the touch interface without a phone: `testapp /touch`, and
+`app::set_mouse_as_finger` for other apps (README, *The mouse as a finger*).
+
 ### Scale factor and safe area
 
 `FeatherApp::on_display_changed` gives the app the scale factor (density / 160) and the safe area: how far

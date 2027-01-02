@@ -153,8 +153,9 @@ pub trait FeatherApp {
 
     /// Called when the pointer changes between a mouse and a finger, before the first mouse or
     /// zoom call that comes from the other one. Until the first call it is
-    /// `PointerKind::INITIAL`. For what should differ: a finger dragged pulls the view along,
-    /// a mouse may turn it.
+    /// `PointerKind::INITIAL`. With `app::set_mouse_as_finger` it comes once, after
+    /// `on_create`. For what should differ: a finger dragged pulls the view along, a mouse may
+    /// turn it.
     fn on_pointer_kind(&mut self, _kind: PointerKind) -> Result<()> {
         Ok(())
     }

@@ -128,6 +128,7 @@ What works today:
 cargo run              # debug build, validation layers on
 cargo run --release    # release build, validation layers off
 cargo run -- 1         # start with demo 1
+cargo run -- 1 /touch  # the same, with the mouse as a finger
 cargo test --workspace # unit tests of every crate (plain `cargo test` tests only the test app)
 cargo run -p atlas-creator -- --help   # run a tool
 ```
@@ -136,7 +137,9 @@ The repository is a Cargo workspace. `cargo run` and `cargo build` at the root w
 app (`default-members`); use `-p <package>` or `--workspace` for the others.
 
 The development app (`apps/testapp`) opens a 1024×768 window and shows one demo at a time. The
-only command line argument is the number of the demo to start with (default 0). The **left** and
+command line arguments, in any order, are the number of the demo to start with (default: the one shown last
+time) and `/touch`, with which the demos have their touch interface and the mouse
+[acts as a finger](#the-mouse-as-a-finger). Git Bash makes a path of `/touch`: write `//touch` there. The **left** and
 **right** arrow keys, or the **<** and **>** buttons on the window's left and right edges, switch
 to the previous and next demo; after the last demo comes the first. Over every demo, the bottom
 left corner shows the demo's number and name, the frame rate, and what the engine draws per frame
@@ -1026,6 +1029,25 @@ The app does nothing for it: it gets the new size (`on_resized`), and isn't told
 
 While the window is minimized (Windows) nothing is drawn and `on_update` isn't called: the loop
 sleeps until the next event, so the app uses no processor time.
+
+### The mouse as a finger
+
+To try an app's touch interface on Windows, without a phone, call `app::set_mouse_as_finger` before `App::run`,
+e.g. for a switch on the command line, which the app reads itself:
+
+```rust
+let touch = std::env::args().skip(1).any(|arg| arg.eq_ignore_ascii_case("/touch"));
+feather::app::set_mouse_as_finger(touch);
+App::run(event_loop, window, Box::new(app))
+```
+
+- `FeatherApp::on_pointer_kind` comes once, with `PointerKind::Touch`, after `on_create`. An app that chooses its
+  interface by it, and not by the system, needs nothing else.
+- The left button is the finger: there is no hovering, lists are dragged and flung, and held still it
+  makes a right click. The other buttons do nothing.
+- The wheel does nothing either, but with Ctrl it zooms (`on_zoom`), in place of two fingers.
+- Sizes follow the screen's scale factor, as always, so the window's size decides how much fits.
+- On Android it does nothing. A real touch screen on Windows still comes as the mouse, and so as a finger.
 
 ### Closing the window
 

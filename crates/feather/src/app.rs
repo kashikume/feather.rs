@@ -51,6 +51,24 @@ pub fn request_exit() {
     wake_loop();
 }
 
+/// Set by `set_mouse_as_finger`, read when `App::run` starts.
+static MOUSE_AS_FINGER: AtomicBool = AtomicBool::new(false);
+/// The id of the finger the mouse is then.
+const MOUSE_FINGER: u64 = 0;
+
+/// Makes the mouse act as a finger on a touch screen, to try an app's touch interface without a
+/// phone. To be called before `App::run`, e.g. for a command line switch of the app's; the default
+/// is no.
+///
+/// The app is told `PointerKind::Touch` once, after `on_create`, and never `Mouse`. The left button
+/// is the finger: there is no hovering, and held still it makes a right click
+/// (`FeatherApp::on_click`). The other buttons and the wheel do nothing, but the wheel with Ctrl
+/// zooms (`FeatherApp::on_zoom`), in place of two fingers. The sizes stay the screen's
+/// (`Display::scale_factor`). Does nothing on Android, where there are fingers.
+pub fn set_mouse_as_finger(on: bool) {
+    MOUSE_AS_FINGER.store(on, Ordering::SeqCst);
+}
+
 /// Set by `request_frame`, until the loop draws.
 static FRAME_REQUESTED: AtomicBool = AtomicBool::new(false);
 
@@ -2012,6 +2030,8 @@ impl App {
             touch: TouchAsMouse::default(),
             android_mouse: AndroidMouse::default(),
             pointer_kind: PointerKind::INITIAL,
+            mouse_as_finger: !cfg!(target_os = "android")
+                && MOUSE_AS_FINGER.load(Ordering::SeqCst),
             wheel_zoom: WheelZoom::default(),
             buttons_down: Vec::new(),
             rest: Rest::default(),
@@ -2044,12 +2064,14 @@ struct Runner {
     cursor: (f32, f32),
     /// The mouse's presses, to tell clicks from drags.
     clicks: Clicks,
-    /// Touches turned into mouse calls (Android).
+    /// Touches turned into mouse calls (Android, or `mouse_as_finger`).
     touch: TouchAsMouse,
     /// A mouse on Android, whose events come from the activity, not winit.
     android_mouse: AndroidMouse,
     /// What the app was last told moves the pointer.
     pointer_kind: PointerKind,
+    /// Whether the mouse acts as a finger (`set_mouse_as_finger`).
+    mouse_as_finger: bool,
     /// The mouse wheel as zoom gestures.
     wheel_zoom: WheelZoom,
     /// The keys the app was told are down (`on_key_pressed`) and not yet let go.
@@ -2366,6 +2388,11 @@ impl Runner {
         if let Some(app) = self.pending.take() {
             let mut engine = unsafe { App::create(window, app)? };
             engine.apply_window_title(window);
+            if self.mouse_as_finger {
+                log::info!("The mouse acts as a finger.");
+                let app = engine.data.app.as_mut();
+                set_pointer_kind(app, &mut self.pointer_kind, PointerKind::Touch);
+            }
             engine.tell_display(window);
             let size = window.inner_size();
             if size.width > 0 && size.height > 0 {
@@ -2436,6 +2463,24 @@ impl Runner {
                     }
                 }
             }
+            // The mouse as a finger.
+            WindowEvent::CursorMoved { .. }
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::MouseInput { .. }
+                if self.mouse_as_finger =>
+            {
+                if let Some(phase) = finger_phase(&event, &mut self.cursor) {
+                    if phase == TouchPhase::Started {
+                        send_zoom(engine.data.app.as_mut(), self.wheel_zoom.end());
+                    }
+                    let ((x, y), now) = (self.cursor, Instant::now());
+                    let scale = scale_factor(window);
+                    for call in self.touch.touch(MOUSE_FINGER, phase, x, y, now, scale) {
+                        send_touch_call(engine.data.app.as_mut(), call, &mut self.cursor);
+                    }
+                    engine.apply_window_title(window);
+                }
+            }
             // Pass the mouse to the app.
             WindowEvent::CursorMoved { position, .. } => {
                 let (x, y) = (position.x as f32, position.y as f32);
@@ -2467,7 +2512,15 @@ impl Runner {
                         p.y as f32 / PIXELS_PER_WHEEL_LINE,
                     ),
                 };
-                mouse_wheel(engine, &mut self.wheel_zoom, dx, dy, self.cursor);
+                if !self.mouse_as_finger {
+                    mouse_wheel(engine, &mut self.wheel_zoom, dx, dy, self.cursor);
+                } else if self.modifiers.control_key() && !self.touch.is_down() {
+                    // In place of two fingers.
+                    let (x, y) = self.cursor;
+                    for zoom in self.wheel_zoom.turn(dy, x, y, Instant::now()) {
+                        send_zoom(engine.data.app.as_mut(), Some(zoom));
+                    }
+                }
             }
             // Touches, on Android, as the mouse (`touch.rs`); a real mouse there comes through
             // `androidmouse.rs`. Windows sends mouse events for
@@ -2533,6 +2586,11 @@ impl Runner {
             WindowEvent::Focused(false) => {
                 self.clicks.cancel();
                 self.buttons_down.clear();
+                if self.mouse_as_finger {
+                    for call in self.touch.reset() {
+                        send_touch_call(engine.data.app.as_mut(), call, &mut self.cursor);
+                    }
+                }
                 for key in std::mem::take(&mut self.keys_down) {
                     if let Err(e) = engine.data.app.on_key_released(key) {
                         log::error!("Handling the release of key {key:?} failed: {e:#}");
@@ -2601,6 +2659,26 @@ fn mouse_moved(
     clicks.moved(x, y);
     if let Err(e) = engine.data.app.on_mouse_moved(x, y) {
         log::error!("Handling a mouse move failed: {e:#}");
+    }
+}
+
+/// What a mouse event means when the mouse is a finger (`set_mouse_as_finger`), at `cursor`, which
+/// follows the mouse. Moves come also while no finger is down; `TouchAsMouse` ignores them.
+fn finger_phase(event: &WindowEvent, cursor: &mut (f32, f32)) -> Option<TouchPhase> {
+    match event {
+        WindowEvent::CursorMoved { position, .. } => {
+            *cursor = (position.x as f32, position.y as f32);
+            Some(TouchPhase::Moved)
+        }
+        WindowEvent::MouseInput {
+            state,
+            button: MouseButton::Left,
+            ..
+        } => Some(match state {
+            ElementState::Pressed => TouchPhase::Started,
+            ElementState::Released => TouchPhase::Ended,
+        }),
+        _ => None,
     }
 }
 
@@ -2700,6 +2778,52 @@ fn send_touch_call(app: &mut dyn FeatherApp, call: MouseCall, cursor: &mut (f32,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_mouse_as_a_finger_touches_with_the_left_button_only() {
+        use super::*;
+        use winit::event::DeviceId;
+        let device_id = DeviceId::dummy();
+        let moved = |x, y| WindowEvent::CursorMoved {
+            device_id,
+            position: winit::dpi::PhysicalPosition::new(x, y),
+        };
+        let button = |button, state| WindowEvent::MouseInput {
+            device_id,
+            state,
+            button,
+        };
+        let (mut touch, mut cursor) = (TouchAsMouse::default(), (0.0, 0.0));
+        let now = Instant::now();
+        let mut calls = |event: WindowEvent| match finger_phase(&event, &mut cursor) {
+            Some(phase) => touch.touch(MOUSE_FINGER, phase, cursor.0, cursor.1, now, 1.0),
+            None => Vec::new(),
+        };
+        use ElementState::{Pressed, Released};
+        // No hovering, and no other button.
+        assert!(calls(moved(10.0, 20.0)).is_empty());
+        assert!(calls(button(MouseButton::Right, Pressed)).is_empty());
+        assert!(calls(button(MouseButton::Right, Released)).is_empty());
+        // The left one touches where the mouse is, and drags.
+        let left = |pressed, x, y| MouseCall::Button {
+            button: MouseButton::Left,
+            pressed,
+            x,
+            y,
+        };
+        assert_eq!(
+            calls(button(MouseButton::Left, Pressed)),
+            [MouseCall::Moved(10.0, 20.0), left(true, 10.0, 20.0)]
+        );
+        assert_eq!(calls(moved(60.0, 20.0)), [MouseCall::Moved(60.0, 20.0)]);
+        // Out of the window the drag goes on, as Windows keeps sending moves.
+        assert!(calls(WindowEvent::CursorLeft { device_id }).is_empty());
+        assert_eq!(
+            calls(button(MouseButton::Left, Released)),
+            [left(false, 60.0, 20.0), MouseCall::Left]
+        );
+        assert!(calls(moved(70.0, 20.0)).is_empty());
+    }
+
     #[test]
     fn a_change_is_found_only_in_a_frame_nobody_asked_for() {
         let mut check = super::RestCheck::default();

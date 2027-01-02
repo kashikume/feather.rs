@@ -3,7 +3,7 @@ use winit::dpi::LogicalSize;
 use winit::event_loop::EventLoop;
 use winit::window::Window;
 
-use feather::app::{window_icon_from_png, App};
+use feather::app::{set_mouse_as_finger, window_icon_from_png, App};
 use feather::assetsprovider::create_assets_provider;
 use feather::featherapp::FeatherApp;
 use feather::storageprovider::create_storage_provider;
@@ -11,14 +11,16 @@ use feather_files::Dialogs;
 
 use feather_testapp::testapp::testapp::{TestApp, DEMOS};
 
-/// Usage: `testapp [demo]`, where `demo` is the number of the demo to show first
+/// Usage: `testapp [demo] [/touch]`, where `demo` is the number of the demo to show first
 /// (default: the demo shown last time, kept in `%LOCALAPPDATA%\FeatherTestApp\state.json`).
+/// With `/touch` the demos have their touch interface, and the mouse acts as a finger.
 /// The left and right arrow keys, or the buttons on the window's sides, switch demos.
 #[rustfmt::skip]
 fn main() -> Result<()> {
     pretty_env_logger::init();
 
-    let demo = demo_from_args(std::env::args().skip(1))?;
+    let Args { demo, touch } = parse_args(std::env::args().skip(1))?;
+    set_mouse_as_finger(touch);
     let assets = create_assets_provider("assets")?;
     let storage = create_storage_provider("FeatherTestApp")?;
     let app = TestApp::new(assets, storage, Dialogs::new(), demo)?;
@@ -35,28 +37,31 @@ fn main() -> Result<()> {
     App::run(event_loop, window, Box::new(app))
 }
 
-/// The demo number from the command line arguments (without the program name); `None` when
-/// there is none.
-fn demo_from_args(mut args: impl Iterator<Item = String>) -> Result<Option<usize>> {
-    let demo = match args.next() {
-        None => None,
-        Some(arg) => match arg.parse::<usize>() {
-            Ok(demo) if demo < DEMOS.len() => Some(demo),
-            _ => bail!(
-                "Unknown demo `{arg}`.
-{}",
-                usage()
-            ),
-        },
-    };
-    if let Some(extra) = args.next() {
-        bail!(
-            "Unexpected argument `{extra}`.
-{}",
-            usage()
-        );
+/// The command line arguments.
+#[derive(Debug, Default, PartialEq)]
+struct Args {
+    /// The demo to show first, if given.
+    demo: Option<usize>,
+    /// Whether the mouse acts as a finger.
+    touch: bool,
+}
+
+/// Reads the command line arguments (without the program name), in any order.
+fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
+    let mut parsed = Args::default();
+    for arg in args {
+        if arg.eq_ignore_ascii_case("/touch") {
+            parsed.touch = true;
+        } else if parsed.demo.is_some() {
+            bail!("Unexpected argument `{arg}`.\n{}", usage());
+        } else {
+            match arg.parse::<usize>() {
+                Ok(demo) if demo < DEMOS.len() => parsed.demo = Some(demo),
+                _ => bail!("Unknown demo `{arg}`.\n{}", usage()),
+            }
+        }
     }
-    Ok(demo)
+    Ok(parsed)
 }
 
 fn usage() -> String {
@@ -66,8 +71,9 @@ fn usage() -> String {
         .map(|(i, d)| format!("  {i}  {}", d.name))
         .collect();
     format!(
-        "Usage: testapp [demo]
+        "Usage: testapp [demo] [/touch]
 Without a demo, the one shown last time is shown.
+With /touch the mouse acts as a finger on a touch screen.
 Demos:
 {}",
         demos.join(
@@ -81,25 +87,38 @@ Demos:
 mod tests {
     use super::*;
 
-    fn parse(args: &[&str]) -> Result<Option<usize>> {
-        demo_from_args(args.iter().map(|a| a.to_string()))
+    fn parse(args: &[&str]) -> Result<Args> {
+        parse_args(args.iter().map(|a| a.to_string()))
     }
 
     #[test]
     fn no_demo_given() {
-        assert_eq!(parse(&[]).unwrap(), None);
+        assert_eq!(parse(&[]).unwrap(), Args::default());
     }
 
     #[test]
     fn demo_number_is_read() {
-        assert_eq!(parse(&["1"]).unwrap(), Some(1));
+        assert_eq!(parse(&["1"]).unwrap().demo, Some(1));
+        assert!(!parse(&["1"]).unwrap().touch);
+    }
+
+    #[test]
+    fn touch_is_read_before_or_after_the_demo() {
+        let both = Args {
+            demo: Some(1),
+            touch: true,
+        };
+        assert_eq!(parse(&["/touch", "1"]).unwrap(), both);
+        assert_eq!(parse(&["1", "/TOUCH"]).unwrap(), both);
+        assert_eq!(parse(&["/touch"]).unwrap().demo, None);
+        assert!(parse(&["/touch"]).unwrap().touch);
     }
 
     #[test]
     fn bad_arguments_fail_with_usage() {
-        for args in [&["99"][..], &["x"], &["-1"], &["0", "1"]] {
+        for args in [&["99"][..], &["x"], &["-1"], &["0", "1"], &["/touchy"]] {
             let err = parse(args).unwrap_err().to_string();
-            assert!(err.contains("Usage: testapp [demo]"), "{err}");
+            assert!(err.contains("Usage: testapp [demo] [/touch]"), "{err}");
             assert!(err.contains("0  Viking room"), "{err}");
         }
     }
