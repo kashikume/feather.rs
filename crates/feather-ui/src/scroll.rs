@@ -95,6 +95,8 @@ pub struct Scroll {
     /// The position the app knows, and whether it set the one there is now.
     known: [f32; 2],
     set_by_app: bool,
+    /// Whether the app hears when it moves.
+    reports: bool,
 }
 
 impl Scroll {
@@ -114,6 +116,7 @@ impl Scroll {
             show: None,
             known: [0.0; 2],
             set_by_app: false,
+            reports: true,
         }
     }
 
@@ -355,6 +358,15 @@ impl Scroll {
         }
         let ended = now >= fling.duration || fling.speed == [0.0; 2];
         self.fling = (!ended).then_some(fling);
+    }
+
+    /// Whether the app hears of positions (default: yes). Not for an area it doesn't know of.
+    pub(crate) fn set_reports(&mut self, reports: bool) {
+        self.reports = reports;
+    }
+
+    pub(crate) fn reports(&self) -> bool {
+        self.reports
     }
 
     /// The new position, if the app should hear of it.

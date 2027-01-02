@@ -483,6 +483,9 @@ impl Hud {
 
     /// A click on `widget`, or on none, at `(x, y)` in UI units: moves the focus.
     pub(crate) fn click_focus(&mut self, widget: Option<WidgetId>, x: f32, y: f32) -> Result<()> {
+        if widget.is_some_and(|widget| self.is_menu(widget)) {
+            return Ok(());
+        }
         let takes = match widget {
             Some(widget) => self.with_event(widget, |w, cx| w.clicked(x, y, cx))? == Some(true),
             None => false,
@@ -524,6 +527,14 @@ impl Hud {
 
     /// Gives a key press to the focused widget, then to the hud.
     fn key(&mut self, input: KeyInput) -> Result<Option<Owner>> {
+        self.forget_menu_pointer();
+        self.menus.by_key = true;
+        let owner = self.key_to(input);
+        self.menus.by_key = false;
+        owner
+    }
+
+    fn key_to(&mut self, input: KeyInput) -> Result<Option<Owner>> {
         if let Some(widget) = self.focus.widget {
             if self.widget_key(widget, input)? {
                 return Ok(Some(Owner::Widget(widget)));
@@ -546,6 +557,7 @@ impl Hud {
     fn widget_key(&mut self, widget: WidgetId, input: KeyInput) -> Result<bool> {
         let taken = self.with_event(widget, |w, cx| w.key_pressed(&input, cx))? == Some(true);
         if taken {
+            self.answer_menu(widget)?;
             self.show_focus()?;
         }
         Ok(taken)
@@ -626,6 +638,7 @@ impl Hud {
         };
         let widget = self.focus.widget.filter(|&id| self.can_focus(id));
         let widget = widget.and_then(|id| self.store.get(id));
+        let widget = widget.filter(|w| !w.draws_focus());
         let ring_z = RING_Z + self.layer_z(widget.and_then(|w| w.base().layer()));
         let Some(node) = self.scene.get_node_mut(ring.node) else {
             return Ok(());

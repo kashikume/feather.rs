@@ -1,5 +1,5 @@
 //! A small UI library on top of feather, after the C++ engine's `featherui`: widgets
-//! (layouts, stacks, labels, buttons, text fields, scrollbars, scrolling areas), popups and dialogs, laid out in the window, drawn
+//! (layouts, stacks, labels, buttons, text fields, scrollbars, scrolling areas), popups, dialogs and menus, laid out in the window, drawn
 //! in a scene of their own and fed the mouse and the keyboard by a `Hud`.
 //!
 //! ```ignore
@@ -20,6 +20,8 @@ pub mod hud;
 pub mod label;
 pub mod layers;
 pub mod layout;
+pub mod menu;
+pub mod menus;
 pub mod rect;
 pub mod scroll;
 pub mod scrollarea;
@@ -35,6 +37,8 @@ pub use hud::Hud;
 pub use label::Label;
 pub use layers::{ClosedBy, LayerId, PopupPlace};
 pub use layout::{LayoutNswe, Slot, Spacer};
+pub use menu::{Menu, MenuBar, MenuLook, MenuRow};
+pub use menus::{MenuId, MenuSide};
 pub use rect::Rect;
 pub use scroll::{DragScroll, Scroll};
 pub use scrollarea::ScrollArea;
@@ -52,6 +56,8 @@ mod button_tests;
 mod focus_tests;
 #[cfg(test)]
 mod layers_tests;
+#[cfg(test)]
+mod menus_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]

@@ -90,7 +90,8 @@ What works today:
 - A UI library, `feather-ui` (after the C++ engine's `featherui`): a hud drawn in a scene of its
   own, with layouts, labels, buttons and scrollbars, laid out in the window and fed the mouse;
   areas and long lists scrolled by finger, wheel and scrollbar, see [Scrolling](#scrolling); popups and
-  modal dialogs, see [Popups and dialogs](#popups-and-dialogs)
+  modal dialogs, see [Popups and dialogs](#popups-and-dialogs); menus as a popup, a panel for touch and a menu
+  bar, see [Menus](#menus)
 - Sound, `feather-audio`: several sounds (WAV, MP3) mixed at once, each through its own effects
   first, built in (slowing down without changing the pitch, a low pass) or the app's; on Windows
   and Android, see [Sound](#sound)
@@ -195,6 +196,7 @@ goes to the demo alone.
 | 37   | Text input  | A `TextField`, typed into with a physical or an on-screen keyboard: click or tap it, or press Tab. It shows the cursor, the selection and what the on-screen keyboard is composing (underlined), and stays above that keyboard; buttons start, stop, clear, replace, select and disable; the latest events are listed, each key with who took it, the UI or the app. While it types, the arrows and `H` are its own. See [Text fields](#text-fields) |
 | 38   | Skybox      | A sky from six pictures (a cube map) around a plate with a chrome ball that reflects it, a pane of coloured glass it shows through, and a mirror that shows the sky behind the camera. Drag to go round the ball and to look up and down; it rests while nothing is dragged. The pictures are made by `tools/scripts/make_sky.py`. See [Sky](#sky) |
 | 39   | Popups      | Popups and a modal dialog. The button at each edge opens a menu on its outer side, where there is no room, so it goes to the other one; the right mouse button opens it at the pointer. From the menu open a submenu and a list longer than the window, which scrolls. The dialog has a text field and buttons, dims what is behind it and stays above the on-screen keyboard; Esc is its `Cancel`. What opens and closes, and by whom, is listed. See [Popups and dialogs](#popups-and-dialogs) |
+| 40   | Menus       | A menu bar, the same menus as a panel at the left or right edge with rows for a finger, and a popup menu by the right mouse button or a button. One submenu has 100 rows and opens at the checked one. F10 opens the bar's first menu. `Space` and `R` are the app's shortcuts and work while a menu is open, whose rows change at once. See [Menus](#menus) |
 
 Each demo is in its own file, `apps/testapp/src/testapp/demo_NNN_<name>.rs`, and its own
 resources are named `demo_NNN_<name>_<kind>` (`scene`, `atlas`, `shader`, ...). Models and images
@@ -1616,6 +1618,55 @@ Depths: each layer is 20 units in front of the one below, so nodes of your own w
 anchor.
 
 Demo 39 shows all of it. On Android the test app's activity still ends the app on back, as an app can't be asked yet.
+
+#### Menus
+
+A menu is described once, kept by the hud, and shown as a popup, as a panel at a side edge, or as a menu bar:
+
+```rust
+let file = Menu::new()
+    .row(MenuRow::new(OPEN, "Open...").icon("📂").shortcut("Ctrl + O"))  // the ids are yours
+    .separator()
+    .row(MenuRow::new(REPEAT, "Repeat").checked(true))
+    .submenu(MenuRow::new(SECTIONS, "Sections"), sections);
+let menu = hud.add_menu(Menu::new().submenu(MenuRow::new(FILE, "File"), file));
+
+let look = MenuLook::new(font, text_material)
+    .icons(signs.clone(), sign_material)
+    .check(signs.clone(), sign_material, "✓")
+    .arrows(signs, sign_material, "▸", "◂")
+    .background(dark).lit_material(blue).separator(line, 11.0, 1.0)
+    .row_height(32.0).width(180.0, 420.0).scrollbar(track, knob, 14.0);
+
+let bar = hud.add_menu_bar(menu, &look)?;                       // a widget for your layout; the rows are its titles
+hud.open_menu(menu, &look, PopupPlace::At(x, y))?;              // or Below a button, ...
+hud.open_menu_panel(menu, &look.row_height(dp48), MenuSide::Left)?;
+
+hud.set_menu_checked(menu, REPEAT, false);                      // also set_menu_enabled, _text, _icon; any time
+// in take_events: UiEvent::MenuChosen { menu, row: OPEN }
+```
+
+- **Choosing** a row closes the whole menu, gives the focus back, and then reports `MenuChosen`. Before it comes `LayerClosed`
+  for a menu opened with `open_menu` or `open_menu_panel`. One menu is open at a time.
+- **Ids** are unique in a menu, its submenus included. A shortcut's text is only shown; the key is the app's.
+- **Changes** show at once, also in an open menu, and cost nothing when nothing changes, so they can be set in every frame.
+  `Hud::menu_mut` changes anything, e.g. fills a submenu again. A submenu closes when its row goes or is disabled.
+- **Long menus** scroll, without a size set, and open with the checked row in the middle. Only the rows in view are drawn. Under
+  or over a widget a menu scrolls rather than covers it.
+- **A popup's** submenu opens beside its row at a click, or after the pointer was on it for a quarter of a second. The hud needs
+  frames for that time (`needs_frame`, `advance`), and `set_pointer_kind`, as a finger doesn't hover.
+- **A panel** is as high as the area of `set_layer_area`. Where that leaves room at the side, as at a camera's cutout, the panel's
+  background is there too, its rows aren't. A submenu takes the place of the rows, below a row that goes back.
+- **A bar**: a click on a title opens its menu, then the pointer opens the others by going over them. A click on the open one
+  closes it. A title without a submenu is chosen like a row. `Hud::open_bar_menu` opens the first, for F10 or Alt, and
+  `Hud::close_menu` closes any.
+- **The keyboard**: Up, Down, Home and End go through the rows that can be chosen, Enter chooses, Right and Enter open a submenu,
+  Left and Esc go back. In a bar Left and Right go on to the next menu. The first row lit is the first one, or the checked one
+  where every row can be checked. Other keys are still shortcuts; an app that uses the arrows passes them to
+  `Hud::key_pressed` first, as always.
+- **Back on Android**: `Hud::close_top` goes back one level.
+
+Not supported: underlined letters for Alt, menus that can be torn off, the system's own menus. Demo 40 shows all of it.
 
 #### Buttons
 

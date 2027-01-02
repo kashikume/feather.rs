@@ -38,6 +38,7 @@ pub mod demo_036_display;
 pub mod demo_037_text_input;
 pub mod demo_038_skybox;
 pub mod demo_039_popups;
+pub mod demo_040_menus;
 pub mod random;
 pub mod walking;
 pub mod testapp;

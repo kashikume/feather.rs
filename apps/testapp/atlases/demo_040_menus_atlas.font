@@ -1,0 +1,5 @@
+# Demo 40's signs: the check mark, the arrows of submenus and the rows' icons, of Segoe UI Symbol,
+# 48 pixels high, rendered into an atlas during the build.
+font = Segoe UI Symbol
+height = 48
+chars = ✓▸◂📂💾▶⏸⏹🔁

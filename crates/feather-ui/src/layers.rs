@@ -3,6 +3,7 @@
 use anyhow::{bail, Result};
 
 use crate::hud::Hud;
+use crate::menus::MenuPlace;
 use crate::rect::Rect;
 use crate::widget::{quad_transform, UiEvent, WidgetId};
 
@@ -12,7 +13,7 @@ const LAYER_Z: f32 = 20.0;
 /// What a dialog dims the layers below with is this far behind the dialog.
 const DIM_Z: f32 = -9.0;
 /// A popup larger than the room for it by less than this (UI units) fits: a rounding error.
-const FITS: f32 = 0.01;
+pub(crate) const FITS: f32 = 0.01;
 
 /// A handle to an open popup or dialog. None is ever used again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,7 +35,7 @@ pub enum PopupPlace {
 }
 
 impl PopupPlace {
-    fn widget(self) -> Option<WidgetId> {
+    pub(crate) fn widget(self) -> Option<WidgetId> {
         match self {
             Self::At(..) => None,
             Self::Below(id) | Self::Above(id) | Self::RightOf(id) | Self::LeftOf(id) => Some(id),
@@ -42,7 +43,7 @@ impl PopupPlace {
     }
 
     /// Where something of a size goes in `area`; `beside` is the widget's rectangle, or the point.
-    fn place(self, beside: Rect, (width, height): (f32, f32), area: Rect) -> Rect {
+    pub(crate) fn place(self, beside: Rect, (width, height): (f32, f32), area: Rect) -> Rect {
         let (x, y) = (
             (beside.left, beside.right, width, area.left, area.right),
             (beside.top, beside.bottom, height, area.top, area.bottom),
@@ -84,8 +85,10 @@ pub enum ClosedBy {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Kind {
+pub(crate) enum Kind {
     Popup(PopupPlace),
+    /// A level of a menu, which is a popup too.
+    Menu(MenuPlace),
     Dialog {
         /// The node of what dims the layers below.
         dim: Option<usize>,
@@ -95,7 +98,7 @@ enum Kind {
 /// An open popup or dialog.
 #[derive(Debug)]
 pub(crate) struct Layer {
-    id: LayerId,
+    pub(crate) id: LayerId,
     content: WidgetId,
     kind: Kind,
     /// Who had the focus when it opened, and gets it back.
@@ -104,11 +107,13 @@ pub(crate) struct Layer {
     asks: bool,
     /// As of the last layout, its widget is gone.
     lost: bool,
+    /// The app doesn't know of it: no event tells that it closed.
+    pub(crate) quiet: bool,
 }
 
 impl Layer {
     fn is_popup(&self) -> bool {
-        matches!(self.kind, Kind::Popup(_))
+        !matches!(self.kind, Kind::Dialog { .. })
     }
 }
 
@@ -134,19 +139,25 @@ impl Hud {
     ) -> Result<LayerId> {
         let content = self.check_content(content.into())?;
         if let Some(beside) = place.widget() {
-            self.update()?;
-            let Some(widget) = self.store.get(beside) else {
-                bail!("the popup's widget {beside:?} isn't in the hud");
-            };
-            let below = widget.base().layer();
-            while let Some(top) = self.layers.last() {
-                if Some(top.id) == below || !top.is_popup() {
-                    break;
-                }
-                self.close_at(self.layers.len() - 1, ClosedBy::App)?;
-            }
+            self.close_above(beside)?;
         }
         self.open(content, Kind::Popup(place))
+    }
+
+    /// Closes the popups above the layer `beside` is in, for one that belongs to it.
+    pub(crate) fn close_above(&mut self, beside: WidgetId) -> Result<()> {
+        self.update()?;
+        let Some(widget) = self.store.get(beside) else {
+            bail!("the popup's widget {beside:?} isn't in the hud");
+        };
+        let below = widget.base().layer();
+        while let Some(top) = self.layers.last() {
+            if Some(top.id) == below || !top.is_popup() {
+                break;
+            }
+            self.close_at(self.layers.len() - 1, ClosedBy::App)?;
+        }
+        Ok(())
     }
 
     /// Opens a modal dialog that shows `content` in the middle of the window, or of the area of
@@ -187,7 +198,7 @@ impl Hud {
         Ok(content)
     }
 
-    fn open(&mut self, content: WidgetId, kind: Kind) -> Result<LayerId> {
+    pub(crate) fn open(&mut self, content: WidgetId, kind: Kind) -> Result<LayerId> {
         self.interrupt()?;
         let focus_before = self.focus.widget;
         self.give_focus(None)?;
@@ -200,6 +211,7 @@ impl Hud {
             focus_before,
             asks: false,
             lost: false,
+            quiet: false,
         });
         self.dirty = true;
         Ok(id)
@@ -216,11 +228,14 @@ impl Hud {
 
     /// The user wants the top layer closed: what Esc does, and what an app calls for back on Android.
     /// Returns whether there was one; if not, back is the app's. Closes it, unless the app wants to be
-    /// asked (`set_ask_to_close`).
+    /// asked (`set_ask_to_close`). In a menu it goes back one level.
     pub fn close_top(&mut self) -> Result<bool> {
         let Some(top) = self.layers.len().checked_sub(1) else {
             return Ok(false);
         };
+        if self.panel_back()? {
+            return Ok(true);
+        }
         self.close_down_to(top)?;
         Ok(true)
     }
@@ -274,7 +289,7 @@ impl Hud {
     }
 
     /// Closes the layer at `at` and the popups right above it.
-    fn close_at(&mut self, at: usize, by: ClosedBy) -> Result<()> {
+    pub(crate) fn close_at(&mut self, at: usize, by: ClosedBy) -> Result<()> {
         self.interrupt()?;
         let above = self.layers[at + 1..].iter().position(|l| !l.is_popup());
         let end = above.map_or(self.layers.len(), |n| at + 1 + n);
@@ -283,10 +298,12 @@ impl Hud {
             if let Kind::Dialog { dim: Some(node) } = layer.kind {
                 self.scene.remove_node(node)?;
             }
-            self.report(UiEvent::LayerClosed {
-                layer: layer.id,
-                by,
-            });
+            if !layer.quiet {
+                self.report(UiEvent::LayerClosed {
+                    layer: layer.id,
+                    by,
+                });
+            }
         }
         let back = closed[0].focus_before;
         match self.layers.get_mut(at) {
@@ -297,7 +314,8 @@ impl Hud {
             }
         }
         self.dirty = true;
-        Ok(())
+        let closed: Vec<LayerId> = closed.iter().map(|l| l.id).collect();
+        self.menu_layers_closed(&closed)
     }
 
     /// Closes the layer that shows `content`, which is about to be removed.
@@ -367,11 +385,16 @@ impl Hud {
         if !self.layers.last().is_some_and(|top| top.is_popup()) {
             return Ok(false);
         }
-        let Some(at) = self.popup_at(x, y) else {
+        let at = self.popup_at(x, y);
+        let on_bar = self.press_bar(x, y)?;
+        if let Some(done) = on_bar {
+            return Ok(done);
+        }
+        let Some(at) = at else {
             self.close_down_to(self.first_usable())?;
             return Ok(true);
         };
-        if at + 1 == self.layers.len() {
+        if at + 1 == self.layers.len() || self.is_on_open_row(self.layers[at].content, x, y) {
             return Ok(false);
         }
         let closed = self.close_down_to(at + 1)?;
@@ -408,6 +431,13 @@ impl Hud {
                     node.set_transform(quad_transform(window, z + DIM_Z));
                 }
             }
+            if let Kind::Menu(place) = kind {
+                match self.place_menu(place, content, area, window) {
+                    Some(space) => arrange(self, content, space, None, (id, z))?,
+                    None => self.layers[at].lost = width > 0.0 && height > 0.0,
+                }
+                continue;
+            }
             let beside = match kind {
                 Kind::Popup(PopupPlace::At(x, y)) => Some(Rect::new(x, y, x, y)),
                 Kind::Popup(place) => {
@@ -417,7 +447,7 @@ impl Hud {
                     }
                     beside
                 }
-                Kind::Dialog { .. } => Some(area),
+                Kind::Menu(_) | Kind::Dialog { .. } => Some(area),
             };
             let Some(beside) = beside else {
                 continue;
@@ -433,7 +463,7 @@ impl Hud {
             );
             let space = match kind {
                 Kind::Popup(place) => place.place(beside, size, area),
-                Kind::Dialog { .. } => Rect::from_size(
+                Kind::Menu(_) | Kind::Dialog { .. } => Rect::from_size(
                     area.left + (area.width() - size.0) / 2.0,
                     area.top + (area.height() - size.1) / 2.0,
                     size.0,
@@ -447,7 +477,7 @@ impl Hud {
     }
 
     /// The rectangle of a widget that is at least partly in view.
-    fn seen_part(&self, id: WidgetId) -> Option<Rect> {
+    pub(crate) fn seen_part(&self, id: WidgetId) -> Option<Rect> {
         let base = self.store.get(id)?.base();
         let seen = |clip: Rect| {
             let part = clip.intersection(&base.rect());

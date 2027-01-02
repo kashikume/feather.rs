@@ -15,6 +15,7 @@ use feather::scene::Scene;
 
 use crate::focus::Focus;
 use crate::layers::{Layer, LayerId};
+use crate::menus::Menus;
 use crate::rect::Rect;
 use crate::scroll::{Samples, Scroll, X, Y};
 use crate::scrollgrid::ScrollGrid;
@@ -222,6 +223,7 @@ pub struct Hud {
     pub(crate) layers_opened: u32,
     /// Where they may be.
     pub(crate) layer_area: Option<Rect>,
+    pub(crate) menus: Menus,
 }
 
 impl Hud {
@@ -258,6 +260,7 @@ impl Hud {
             layers: Vec::new(),
             layers_opened: 0,
             layer_area: None,
+            menus: Menus::default(),
         })
     }
 
@@ -385,9 +388,14 @@ impl Hud {
         self.pointer_kind = kind;
     }
 
+    pub(crate) fn pointer_kind(&self) -> PointerKind {
+        self.pointer_kind
+    }
+
     /// Lays the widgets out, if anything changed since the last time. What is then under the
     /// pointer hears of it (`Widget::mouse_move`), also when the pointer didn't move.
     pub fn update(&mut self) -> Result<()> {
+        self.refresh_menus()?;
         if self.dirty {
             self.layout()?;
             while self.close_lost()? {
@@ -406,10 +414,10 @@ impl Hud {
     }
 
     /// Whether the next frame would show something else without any input: the widgets have to be
-    /// laid out again, or a flung area still moves. For `FeatherApp::next_frame`. Animations of the
+    /// laid out again, a flung area still moves, or a submenu opens in a moment. For `FeatherApp::next_frame`. Animations of the
     /// hud's scene aren't in it: the engine draws while they run.
     pub fn needs_frame(&self) -> bool {
-        self.dirty || !self.flinging.is_empty()
+        self.dirty || !self.flinging.is_empty() || self.menu_waits()
     }
 
     /// `update`, for a frame at `time`: the time of `FeatherApp::on_update`, in seconds. First
@@ -437,6 +445,7 @@ impl Hud {
                 self.flinging.push(area);
             }
         }
+        self.advance_menu(time)?;
         self.update()
     }
 
@@ -509,7 +518,9 @@ impl Hud {
                 | UiEvent::ItemActivated { widget, .. }
                 | UiEvent::TextChanged { widget }
                 | UiEvent::Confirmed { widget } => widget,
-                UiEvent::LayerClosed { .. } | UiEvent::CloseAsked { .. } => return false,
+                UiEvent::LayerClosed { .. }
+                | UiEvent::CloseAsked { .. }
+                | UiEvent::MenuChosen { .. } => return false,
             };
             tree.contains(widget)
         })
@@ -531,12 +542,19 @@ impl Hud {
     /// (it gets the move as a drag), or a popup or dialog is open.
     pub fn mouse_move(&mut self, x: f32, y: f32) -> Result<bool> {
         self.update_for_press()?;
-        self.pointer = Some((x, y));
+        let moved = self.pointer.replace((x, y)) != Some((x, y));
         if self.press.is_some() {
             self.press_moved(x, y)?;
             return Ok(true);
         }
+        let (ui_x, ui_y) = self.to_ui(x, y);
+        if moved {
+            self.menu_pointer_moved(ui_x, ui_y);
+        }
         self.hover()?;
+        if moved {
+            self.hover_bar(ui_x, ui_y)?;
+        }
         Ok(!self.layers.is_empty())
     }
 
@@ -638,6 +656,7 @@ impl Hud {
             };
             self.with_event(id, |w, cx| w.mouse_move(x, y, cx))?;
         }
+        self.watch_menu_pointer();
         Ok(())
     }
 
@@ -678,6 +697,7 @@ impl Hud {
     /// The pointer left the window: nothing is under it any more.
     pub fn mouse_left(&mut self) -> Result<()> {
         self.pointer = None;
+        self.forget_menu_pointer();
         if self.press.is_none() {
             self.told.clear();
             for id in self.visible_widgets() {
@@ -704,6 +724,7 @@ impl Hud {
         if self.press.is_some() {
             return Ok(true);
         }
+        self.forget_menu_pointer();
         let (x, y) = self.to_ui(x, y);
         let kind = self.pointer_kind;
         let mut press = Press {
@@ -807,6 +828,7 @@ impl Hud {
                 self.click_focus(Some(widget), ui_x, ui_y)?;
             }
             self.with_event(widget, |w, cx| w.mouse_up(ui_x, ui_y, cx))?;
+            self.answer_menu(widget)?;
         }
         if press.clicks_at_end && press.scrolling.is_none() && press.widget.is_none() {
             // On nothing, in an area.
@@ -999,7 +1021,7 @@ impl Hud {
         if let Some(scroll) = self.store.get_mut(id).and_then(|w| w.as_scroll_mut()) {
             let view = scroll.view();
             inner_clip = Some(inner_clip.map_or(view, |clip| clip.intersection(&view)));
-            if let Some(position) = scroll.take_moved() {
+            if let Some(position) = scroll.take_moved().filter(|_| scroll.reports()) {
                 report_scrolled(&mut self.events, id, position);
             }
             scroll.laid_out();
@@ -1135,7 +1157,9 @@ impl Hud {
         };
         let result = f(&mut *widget, &mut cx);
         if let Some(position) = widget.as_scroll_mut().and_then(|s| s.take_moved()) {
-            report_scrolled(&mut self.events, id, position);
+            if widget.as_scroll().is_some_and(|s| s.reports()) {
+                report_scrolled(&mut self.events, id, position);
+            }
             self.dirty = true;
         }
         self.store.put_back(id, widget);

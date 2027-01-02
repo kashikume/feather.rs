@@ -59,6 +59,7 @@ use super::demo_036_display::DisplayDemo;
 use super::demo_037_text_input::TextInputDemo;
 use super::demo_038_skybox::SkyboxDemo;
 use super::demo_039_popups::PopupsDemo;
+use super::demo_040_menus::MenusDemo;
 use super::testapp_hud::{HudAction, TestHud};
 
 /// One demo of the test app: a scene, seen through its active camera, and its animation. A
@@ -413,6 +414,10 @@ pub const DEMOS: &[DemoInfo] = &[
     DemoInfo {
         name: "Popups",
         create: |cx| Ok(Box::new(PopupsDemo::new(cx.assets)?)),
+    },
+    DemoInfo {
+        name: "Menus",
+        create: |cx| Ok(Box::new(MenusDemo::new(cx.assets)?)),
     },
 ];
 
@@ -983,7 +988,7 @@ mod tests {
 
     #[test]
     fn demos_that_stand_still_rest() {
-        for index in [2, 21, 29, 33, 34, 35, 36, 38, 39] {
+        for index in [2, 21, 29, 33, 34, 35, 36, 38, 39, 40] {
             let mut app = test_app(Some(index)).unwrap();
             app.on_resized(1280, 720).unwrap();
             // Long enough for the HUD's frame rate to be shown, if it were counted.
@@ -4297,6 +4302,82 @@ mod tests {
         let end = look(&mut demo);
         demo.on_mouse_moved(0.0, 0.0).unwrap();
         assert_eq!(look(&mut demo), end);
+    }
+
+    #[test]
+    fn menus_demo_shows_one_description_in_three_ways() {
+        use super::super::demo_040_menus::MenusDemo;
+        use feather_ui::Rect;
+        const SCALE: f32 = 900.0 / 768.0;
+
+        fn click(demo: &mut MenusDemo, rect: Rect) {
+            let x = (rect.left + rect.right) / 2.0 * SCALE;
+            let y = (rect.top + rect.bottom) / 2.0 * SCALE;
+            for pressed in [true, false] {
+                demo.on_mouse_button(MouseButton::Left, pressed, x, y).unwrap();
+            }
+            demo.update(0.0).unwrap();
+        }
+        fn press(demo: &mut MenusDemo, keys: &[KeyCode]) {
+            for &key in keys {
+                demo.on_key_pressed(key).unwrap();
+                demo.on_key_released(key).unwrap();
+            }
+        }
+        use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, End, Enter, Escape, Space, F10};
+
+        let mut demo = MenusDemo::new(&SourceAssets).unwrap();
+        demo.on_resized(1600, 900).unwrap();
+        assert!(!demo.wants_keys());
+        // The bar: to Playback, its last row, the sections, which begin at the checked one.
+        press(&mut demo, &[F10]);
+        assert!(demo.wants_keys());
+        press(&mut demo, &[ArrowRight, End, ArrowRight, ArrowDown, Enter]);
+        assert!(demo.said("Chosen: 43. Bridge"));
+        assert!(!demo.wants_keys());
+        // That one is checked now.
+        press(&mut demo, &[F10, ArrowRight, End, ArrowRight, ArrowUp, Enter]);
+        assert!(demo.said("Chosen: 42. Chorus"));
+
+        // A shortcut works while a menu is open, and changes it.
+        let (bar, [left, popup, right]) = demo.places();
+        assert!(bar.top < left.top && left.right < popup.left && popup.right < right.left);
+        click(&mut demo, popup);
+        assert!(demo.wants_keys());
+        press(&mut demo, &[Space, ArrowDown, Enter]);
+        assert!(demo.said("Chosen: Pause"));
+
+        // The same menu as a panel, one level after the other, and back.
+        for button in [left, right] {
+            click(&mut demo, button);
+            press(&mut demo, &[ArrowDown, ArrowDown, Enter, End, Enter, End]);
+            assert!(demo.hud().close_top().unwrap());
+            press(&mut demo, &[ArrowLeft]);
+            assert!(demo.wants_keys());
+            press(&mut demo, &[Escape]);
+            assert!(!demo.wants_keys());
+            assert!(demo.said("Closed by User"));
+        }
+        click(&mut demo, left);
+        press(&mut demo, &[F10]);
+        assert!(demo.said("Closed by App"));
+
+        // The pointer on a row with a submenu: frames until that opens, then none.
+        press(&mut demo, &[F10, ArrowRight]);
+        assert_eq!(demo.next_frame(), NextFrame::WhenNeeded);
+        demo.on_mouse_moved((bar.left + 120.0) * SCALE, 212.0 * SCALE).unwrap();
+        let mut frames = 0;
+        while demo.next_frame() == NextFrame::Now {
+            demo.update(frames as f32 / 60.0).unwrap();
+            frames += 1;
+            assert!(frames < 100);
+        }
+        assert!((10..30).contains(&frames), "{frames}");
+        demo.on_mouse_wheel(0.0, -1.0, (bar.left + 300.0) * SCALE, 300.0 * SCALE).unwrap();
+        press(&mut demo, &[Escape]);
+        assert!(demo.wants_keys());
+        press(&mut demo, &[Escape]);
+        assert!(!demo.wants_keys());
     }
 
     #[test]

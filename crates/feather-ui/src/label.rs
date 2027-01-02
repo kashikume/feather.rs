@@ -1,4 +1,5 @@
 use anyhow::Result;
+use feather::scene::Scene;
 use feather::text::{HorizontalAlign, Text, TextBuilder, TextSize, VerticalAlign};
 
 use crate::rect::Rect;
@@ -80,6 +81,14 @@ impl Label {
             }
         }
         Ok(self.text_size())
+    }
+
+    /// Takes the text out of the scene, with its mesh. For labels a widget holds, when it needs them no more.
+    pub(crate) fn remove(self, scene: &mut Scene) -> Result<()> {
+        match self.shown {
+            Some(shown) => shown.remove(scene),
+            None => Ok(()),
+        }
     }
 
     /// Puts the text's top left corner at `(x, y)` relative to the widget's top left corner

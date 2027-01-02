@@ -16,6 +16,7 @@ use feather::textinput::{ActionKey, TextInput, TextState};
 use crate::focus::KeyInput;
 use crate::hud::Store;
 use crate::layers::{ClosedBy, LayerId};
+use crate::menus::MenuId;
 use crate::rect::Rect;
 use crate::scroll::Scroll;
 
@@ -371,6 +372,8 @@ pub enum UiEvent {
     /// The user wants to close a popup or dialog that only the app closes (`Hud::set_ask_to_close`).
     /// Until the app takes the events, several times in a row are one.
     CloseAsked { layer: LayerId },
+    /// The user chose a row of a menu, by its id. The menu has closed, and the focus is back where it was.
+    MenuChosen { menu: MenuId, row: usize },
 }
 
 /// A widget: a part of the UI with a rectangle, drawn with nodes in the hud's scene, that can
@@ -503,6 +506,11 @@ pub trait Widget: Any + Send + Sync {
     /// units: the widget, or the part of it the keys work on.
     fn focus_rect(&self) -> Rect {
         self.base().rect()
+    }
+
+    /// Whether the widget itself shows that it has the focus: then the hud draws no frame.
+    fn draws_focus(&self) -> bool {
+        false
     }
 
     /// The widget got the focus or lost it.
