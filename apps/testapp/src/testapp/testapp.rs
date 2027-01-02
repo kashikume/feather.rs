@@ -4029,7 +4029,7 @@ mod tests {
     #[test]
     fn stacks_demo_wraps_and_changes_its_cards() {
         use super::super::demo_034_stacks::{Action, StacksDemo};
-        use feather_ui::{Rect, Widget, WidgetId};
+        use feather_ui::{Rect, WidgetId};
         let mut demo = StacksDemo::new(&SourceAssets).unwrap();
         fn rect(demo: &mut StacksDemo, id: impl Into<WidgetId>) -> Rect {
             demo.hud().widget(id).unwrap().base().rect()

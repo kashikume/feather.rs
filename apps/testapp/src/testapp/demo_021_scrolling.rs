@@ -61,6 +61,8 @@ const PHRASES: &[&str] = &[
 pub struct ScrollingDemo {
     hud: Hud,
     list: WidgetId<ListView>,
+    /// Only the tests look at it.
+    #[cfg(test)]
     area: WidgetId<ScrollArea>,
     marks: Vec<WidgetId<Button>>,
 }
@@ -150,6 +152,7 @@ impl ScrollingDemo {
         let mut demo = Self {
             hud,
             list,
+            #[cfg(test)]
             area,
             marks,
         };

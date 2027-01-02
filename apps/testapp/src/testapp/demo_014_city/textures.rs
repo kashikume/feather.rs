@@ -418,7 +418,7 @@ fn car() -> Texture {
     let paint = |shade: f32| [shade, shade, shade, 1.0];
     let dark = |k: f32| [k, k, k, 0.0];
     // `f(x, y)` for the pixels of region `r`, with x and y in 0..1 inside it.
-    let mut region = |c: &mut Canvas, r: [f32; 4], f: &dyn Fn(f32, f32) -> [f32; 4]| {
+    let region = |c: &mut Canvas, r: [f32; 4], f: &dyn Fn(f32, f32) -> [f32; 4]| {
         c.paint(|_, _, u, v, old| {
             let pad = 0.004;
             if u >= r[0] - pad && u < r[2] + pad && v >= r[1] - pad && v < r[3] + pad {
