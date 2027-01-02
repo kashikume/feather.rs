@@ -129,6 +129,7 @@ cargo run              # debug build, validation layers on
 cargo run --release    # release build, validation layers off
 cargo run -- 1         # start with demo 1
 cargo run -- 1 /touch  # the same, with the mouse as a finger
+cargo run -- 1 /touch /scale:2.625  # and with the sizes of a phone
 cargo test --workspace # unit tests of every crate (plain `cargo test` tests only the test app)
 cargo run -p atlas-creator -- --help   # run a tool
 ```
@@ -138,8 +139,9 @@ app (`default-members`); use `-p <package>` or `--workspace` for the others.
 
 The development app (`apps/testapp`) opens a 1024×768 window and shows one demo at a time. The
 command line arguments, in any order, are the number of the demo to start with (default: the one shown last
-time) and `/touch`, with which the demos have their touch interface and the mouse
-[acts as a finger](#the-mouse-as-a-finger). Git Bash makes a path of `/touch`: write `//touch` there. The **left** and
+time), `/touch`, with which the demos have their touch interface and the mouse
+[acts as a finger](#the-mouse-as-a-finger), and `/scale:2.5`, which sets the [scale factor](#the-screen) (0.25 to 8) in
+place of the screen's; demo 36 and the panels of demo 40 follow it, the others fit the window's height. Git Bash makes paths of them: write `//touch` and `//scale:2.5` there. The **left** and
 **right** arrow keys, or the **<** and **>** buttons on the window's left and right edges, switch
 to the previous and next demo; after the last demo comes the first. Over every demo, the bottom
 left corner shows the demo's number and name, the frame rate, and what the engine draws per frame
@@ -789,6 +791,11 @@ The safe area is a rectangle whose own corners are inside the rounded ones: a co
 its edges in by 0.29 r, or only one of them, by less, where the cutout has moved the other already
 (`Insets::clear_corners` in `display.rs`). `feather-ui` doesn't know of it: the app sets its HUD's scale and margins.
 
+`app::set_scale_factor(Some(2.625))` takes another scale factor in place of the system's, before `App::run` or while it
+runs, e.g. to see a phone's sizes on Windows; `None` goes back. How far the pointer may move in a click follows it. The
+window's size doesn't: a phone of 2340 × 1080 pixels at 2.625 is 891 × 411 dp, as is a window of 1337 × 617 pixels at 1.5.
+Apps read a switch for it themselves, like the test app's `/scale:2.5`.
+
 On Android the activity has to pass the insets and a new density on; without that the safe area is zero and the
 scale factor stays what it was at the start. See [doc/android.md](doc/android.md#scale-factor-and-safe-area). Demo 36 shows all of it.
 
@@ -1046,7 +1053,8 @@ App::run(event_loop, window, Box::new(app))
 - The left button is the finger: there is no hovering, lists are dragged and flung, and held still it
   makes a right click. The other buttons do nothing.
 - The wheel does nothing either, but with Ctrl it zooms (`on_zoom`), in place of two fingers.
-- Sizes follow the screen's scale factor, as always, so the window's size decides how much fits.
+- Sizes follow the screen's scale factor, as always, so the window's size decides how much fits;
+  `app::set_scale_factor` sets another one ([The screen](#the-screen)).
 - On Android it does nothing. A real touch screen on Windows still comes as the mouse, and so as a finger.
 
 ### Closing the window

@@ -69,6 +69,25 @@ pub fn set_mouse_as_finger(on: bool) {
     MOUSE_AS_FINGER.store(on, Ordering::SeqCst);
 }
 
+/// Set by `set_scale_factor`.
+static SCALE_FACTOR: Mutex<Option<f32>> = Mutex::new(None);
+
+/// Makes the engine take `scale` for the screen's scale factor (`Display::scale_factor`) in place of
+/// the system's, e.g. to see on Windows the sizes an app has on a phone; `None` is the system's
+/// again. What isn't a positive number is ignored, with a warning. Can be called before `App::run`,
+/// and while it runs: then the app is told (`FeatherApp::on_display_changed`).
+///
+/// How far a pointer may move in a click follows it too. The window's size doesn't, nor does the
+/// safe area.
+pub fn set_scale_factor(scale: Option<f32>) {
+    if let Some(scale) = scale.filter(|s| !(s.is_finite() && *s > 0.0)) {
+        log::warn!("Ignoring the scale factor {scale}.");
+        return;
+    }
+    *SCALE_FACTOR.lock().unwrap() = scale;
+    wake_loop();
+}
+
 /// Set by `request_frame`, until the loop draws.
 static FRAME_REQUESTED: AtomicBool = AtomicBool::new(false);
 
@@ -2626,10 +2645,13 @@ fn may_close(app: &mut dyn FeatherApp) -> bool {
     may
 }
 
-/// Window pixels per density-independent pixel: winit's, unless Android's activity knows better
-/// (`androiddisplay.rs`).
+/// Window pixels per density-independent pixel: the app's (`set_scale_factor`), or else winit's,
+/// unless Android's activity knows better (`androiddisplay.rs`).
 fn scale_factor(window: &Window) -> f32 {
-    androiddisplay::scale_factor().unwrap_or_else(|| window.scale_factor() as f32)
+    let chosen = *SCALE_FACTOR.lock().unwrap();
+    chosen
+        .or_else(androiddisplay::scale_factor)
+        .unwrap_or_else(|| window.scale_factor() as f32)
 }
 
 /// Makes the window cover the screen it is on, without a frame, or puts it back as it was. The
@@ -2778,6 +2800,20 @@ fn send_touch_call(app: &mut dyn FeatherApp, call: MouseCall, cursor: &mut (f32,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_positive_scale_factor_is_taken() {
+        use super::*;
+        let now = || *SCALE_FACTOR.lock().unwrap();
+        set_scale_factor(Some(2.5));
+        assert_eq!(now(), Some(2.5));
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            set_scale_factor(Some(bad));
+            assert_eq!(now(), Some(2.5));
+        }
+        set_scale_factor(None);
+        assert_eq!(now(), None);
+    }
+
     #[test]
     fn a_mouse_as_a_finger_touches_with_the_left_button_only() {
         use super::*;
