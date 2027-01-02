@@ -715,8 +715,8 @@ pub trait FeatherApp {
 
     /// Optional: the window's size in pixels, at startup and when it changes.
     fn on_resized(&mut self, width: u32, height: u32) -> Result<()> { Ok(()) }
-    /// Optional: the screen's scale factor and the window's safe area, before the first `on_resized`
-    /// and when one of them changes; see "The screen" below.
+    /// Optional: the screen's scale factor, the window's safe area and whether it is in full screen,
+    /// before the first `on_resized` and when one of them changes; see "The screen" below.
     fn on_display_changed(&mut self, display: &Display) -> Result<()> { Ok(()) }
 
     /// Optional: the mouse, in window pixels from the top left corner, Y down.
@@ -770,6 +770,8 @@ pub trait FeatherApp {
   shown reach into the window from its `left`, `top`, `right` and `bottom`, in the pixels of `on_resized`.
   All zero on Windows. The on-screen keyboard (see [Text input](#text-input)) and the areas of the system's
   gestures aren't in it.
+- **`display.full_screen`**: whether the window covers its screen, without a frame (see
+  [Full screen](#full-screen)). Not when it is only maximized; always so on Android.
 
 ```rust
 fn on_display_changed(&mut self, display: &Display) -> Result<()> {
@@ -1031,11 +1033,26 @@ goes away when the app is in the background (`Suspended`) and comes back on `Res
 engine handles that, and the app keeps its scenes. In debug builds, F9 suspends and resumes at
 once, to try this on Windows.
 
-On Windows, **Alt+Enter** makes the window cover its screen, without a frame, and puts it back.
-The app does nothing for it: it gets the new size (`on_resized`), and isn't told of that Enter.
-
 While the window is minimized (Windows) nothing is drawn and `on_update` isn't called: the loop
 sleeps until the next event, so the app uses no processor time.
+
+### Full screen
+
+On Windows, **Alt+Enter** makes the window cover its screen, without a frame, and puts it back.
+The app does nothing for it, and isn't told of that Enter. The app can do the same, e.g. from a menu:
+
+```rust
+feather::app::set_full_screen(!self.display.full_screen);
+```
+
+- **`set_full_screen(true)`** covers the screen the window is on, in the mode that screen has; **`false`** puts the
+  window back to the size and place it had, maximized too. It can be called from any thread, and the loop does it right after;
+  while the window is minimized, once it is back. Called before `App::run`, it chooses how the window opens.
+- **Either way the app is told**: `display.full_screen` (`on_display_changed`, see [The screen](#the-screen)), then the new size
+  (`on_resized`). So show the state, like a menu's check mark, from there and not from the call.
+- **On Android** the call does nothing, and `full_screen` is always true.
+
+Demo 40 has it in its View menu and its popup menu.
 
 ### The mouse as a finger
 

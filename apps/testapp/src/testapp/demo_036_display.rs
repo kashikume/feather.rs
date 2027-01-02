@@ -164,6 +164,7 @@ impl DisplayDemo {
         let Display {
             scale_factor: scale,
             safe_area: insets,
+            ..
         } = self.display;
         self.hud.set_window_size(width, height);
         self.hud.set_scale(scale);

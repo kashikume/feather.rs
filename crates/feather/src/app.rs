@@ -16,9 +16,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 #[cfg(not(target_os = "android"))]
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-#[cfg(windows)]
-use winit::window::Fullscreen;
-use winit::window::{Icon, Window, WindowAttributes, WindowId};
+use winit::window::{Fullscreen, Icon, Window, WindowAttributes, WindowId};
 
 use vulkanalia::vk::ExtDebugUtilsExtension;
 use vulkanalia::vk::KhrSurfaceExtension;
@@ -86,6 +84,34 @@ pub fn set_scale_factor(scale: Option<f32>) {
     }
     *SCALE_FACTOR.lock().unwrap() = scale;
     wake_loop();
+}
+
+/// Set by `set_full_screen`, until the loop does it.
+static FULL_SCREEN_REQUESTED: Mutex<Option<bool>> = Mutex::new(None);
+
+/// Makes the window cover the screen it is on, without a frame, or puts it back to the size and place
+/// it had, as Alt+Enter does on Windows. The display's mode isn't changed. Can be called from any
+/// thread; the loop does it right after, or once the window is no longer minimized. Called before
+/// `App::run`, it chooses how the window opens.
+///
+/// Asking for what already is does nothing, and of several calls before the loop does it, the last
+/// one counts. The app is told, as after Alt+Enter: `Display::full_screen`
+/// (`FeatherApp::on_display_changed`). Does nothing on Android, where an app always is in full screen.
+pub fn set_full_screen(on: bool) {
+    if cfg!(target_os = "android") {
+        return;
+    }
+    *FULL_SCREEN_REQUESTED.lock().unwrap() = Some(on);
+    wake_loop();
+}
+
+/// What `request` (`FULL_SCREEN_REQUESTED`) asks to change, if the window is in full screen `now`.
+/// While minimized the request waits: the window's place on the screen isn't known then.
+fn take_full_screen(request: &mut Option<bool>, now: bool, minimized: bool) -> Option<bool> {
+    if minimized {
+        return None;
+    }
+    request.take().filter(|on| *on != now)
 }
 
 /// Set by `request_frame`, until the loop draws.
@@ -624,6 +650,7 @@ impl App {
         let display = Display {
             scale_factor: scale_factor(window),
             safe_area: androiddisplay::safe_area(),
+            full_screen: is_full_screen(window),
         };
         let changed = self.display.changed(display);
         if changed {
@@ -2017,8 +2044,9 @@ impl App {
     /// does when the app goes to the background and back. Started with the environment variable
     /// `FEATHER_CHECK_REST` set, they don't rest, but warn of changes that resting would hide.
     ///
-    /// On Windows, Alt+Enter makes the window cover its screen, and puts it back. The app isn't
-    /// told of that Enter, only of the new size (`on_resized`).
+    /// On Windows, Alt+Enter makes the window cover its screen, and puts it back, as the app can
+    /// (`set_full_screen`). The app isn't told of that Enter, only of the change
+    /// (`Display::full_screen`) and the new size (`on_resized`).
     ///
     /// While the window is minimized nothing is drawn or updated, and the loop sleeps until the
     /// next event. So it does while nothing changes, if the app says so (`FeatherApp::next_frame`).
@@ -2142,7 +2170,7 @@ impl ApplicationHandler for Runner {
         if !self.exit_if_requested(event_loop) {
             #[cfg(windows)]
             if let (true, Some(window)) = (altenter::take_pressed(), &self.window) {
-                toggle_full_screen(window);
+                set_full_screen(!is_full_screen(window));
             }
             self.android_mouse_events();
             self.android_text_events();
@@ -2168,6 +2196,16 @@ impl ApplicationHandler for Runner {
             send_zoom(engine.data.app.as_mut(), zoom);
             // The screen may have changed without any event of winit's.
             if let Some(window) = &self.window {
+                let minimized = self.minimized || window.is_minimized() == Some(true);
+                let now = is_full_screen(window);
+                // Let go before the app is told: it may ask again.
+                let mut request = FULL_SCREEN_REQUESTED.lock().unwrap();
+                let change = take_full_screen(&mut request, now, minimized);
+                drop(request);
+                if let Some(on) = change {
+                    log::info!("Full screen {}.", if on { "on" } else { "off" });
+                    window.set_fullscreen(full_screen(on));
+                }
                 if engine.tell_display(window) {
                     self.rest.happened();
                 }
@@ -2401,7 +2439,11 @@ impl Runner {
     fn on_resumed(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         self.rest.happened();
         if self.window.is_none() {
-            self.window = Some(event_loop.create_window(self.attributes.clone())?);
+            let mut attributes = self.attributes.clone();
+            if let Some(on) = FULL_SCREEN_REQUESTED.lock().unwrap().take() {
+                attributes = attributes.with_fullscreen(full_screen(on));
+            }
+            self.window = Some(event_loop.create_window(attributes)?);
         }
         let window = self.window.as_ref().unwrap();
         if let Some(app) = self.pending.take() {
@@ -2654,19 +2696,14 @@ fn scale_factor(window: &Window) -> f32 {
         .unwrap_or_else(|| window.scale_factor() as f32)
 }
 
-/// Makes the window cover the screen it is on, without a frame, or puts it back as it was. The
-/// display's mode is not changed.
-#[cfg(windows)]
-fn toggle_full_screen(window: &Window) {
-    let full_screen = match window.fullscreen() {
-        Some(_) => None,
-        None => Some(Fullscreen::Borderless(None)),
-    };
-    log::info!(
-        "Full screen {}.",
-        if full_screen.is_some() { "on" } else { "off" }
-    );
-    window.set_fullscreen(full_screen);
+/// What `set_full_screen` means to winit: the screen the window is on, in the mode it has.
+fn full_screen(on: bool) -> Option<Fullscreen> {
+    on.then_some(Fullscreen::Borderless(None))
+}
+
+/// `Display::full_screen`.
+fn is_full_screen(window: &Window) -> bool {
+    cfg!(target_os = "android") || window.fullscreen().is_some()
 }
 
 /// The mouse moved to `(x, y)`: kept in `cursor`, passed to the app.
@@ -2800,6 +2837,22 @@ fn send_touch_call(app: &mut dyn FeatherApp, call: MouseCall, cursor: &mut (f32,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn full_screen_is_changed_once_and_not_while_minimized() {
+        use super::*;
+        let mut request = Some(true);
+        // Minimized: it waits.
+        assert_eq!(take_full_screen(&mut request, false, true), None);
+        assert_eq!(take_full_screen(&mut request, false, false), Some(true));
+        assert_eq!(take_full_screen(&mut request, false, false), None);
+        // What already is: nothing to do, now or later.
+        request = Some(true);
+        assert_eq!(take_full_screen(&mut request, true, false), None);
+        assert_eq!(request, None);
+        request = Some(false);
+        assert_eq!(take_full_screen(&mut request, true, false), Some(false));
+    }
+
     #[test]
     fn only_a_positive_scale_factor_is_taken() {
         use super::*;

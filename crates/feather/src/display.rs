@@ -1,5 +1,6 @@
 //! What an app is told of the screen its window is on (`FeatherApp::on_display_changed`): how
-//! large a density-independent pixel is, and which part of the window nothing covers.
+//! large a density-independent pixel is, which part of the window nothing covers, and whether the
+//! window covers the screen.
 //!
 //! Nothing here uses a platform's types, so it is built and tested on every platform. Android's
 //! values come through `androiddisplay.rs`.
@@ -25,6 +26,9 @@ pub struct Display {
     /// inside is seen whole. The rectangle's own corners are inside the rounded ones too. All
     /// zero on Windows.
     pub safe_area: Insets,
+    /// Whether the window covers its screen, without a frame: by `app::set_full_screen`, or
+    /// Alt+Enter on Windows. Not when it is only maximized. Always so on Android.
+    pub full_screen: bool,
 }
 
 impl Default for Display {
@@ -32,6 +36,7 @@ impl Default for Display {
         Self {
             scale_factor: 1.0,
             safe_area: Insets::default(),
+            full_screen: cfg!(target_os = "android"),
         }
     }
 }
@@ -255,5 +260,11 @@ mod tests {
             assert!(!watch.changed(turned));
         }
         assert!(watch.changed(display));
+        let full_screen = Display {
+            full_screen: !display.full_screen,
+            ..display
+        };
+        assert!(watch.changed(full_screen));
+        assert!(!watch.changed(full_screen));
     }
 }

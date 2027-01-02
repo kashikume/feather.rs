@@ -4,6 +4,7 @@ use anyhow::{anyhow, Result};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
+use feather::app::set_full_screen;
 use feather::assetsprovider::AssetsProvider;
 use feather::display::Display;
 use feather::featherapp::{NextFrame, PointerKind};
@@ -44,6 +45,7 @@ const REPEAT: usize = 13;
 const SPEED: usize = 14;
 const SECTIONS: usize = 15;
 const VIEW: usize = 20;
+const FULL_SCREEN: usize = 21;
 /// Rows of which one is checked: their ids begin here.
 const VIEWS: usize = 30;
 const SPEEDS: usize = 40;
@@ -68,6 +70,9 @@ struct Player {
 /// The right mouse button, or a button, opens the popup menu; F10 the bar's first one. One submenu has 100 rows
 /// and opens at the checked one. `Space` and `R` are shortcuts, which also work while a menu is open: its rows
 /// change at once. What is chosen is listed in the middle.
+///
+/// "Full screen" switches the window (`app::set_full_screen`), and its check mark follows Alt + Enter too
+/// (`Display::full_screen`).
 ///
 /// It draws only when something changed.
 pub struct MenusDemo {
@@ -112,6 +117,12 @@ fn repeat() -> MenuRow {
     row.checked(false)
 }
 
+/// Disabled on Android, where the app always is in full screen.
+fn full_screen() -> MenuRow {
+    let row = MenuRow::new(FULL_SCREEN, "Full screen").shortcut("Alt + Enter");
+    row.checked(false).enabled(!cfg!(target_os = "android"))
+}
+
 /// What the bar and the panel show.
 fn main_menu() -> Menu {
     let file = Menu::new()
@@ -129,10 +140,11 @@ fn main_menu() -> Menu {
         .submenu(MenuRow::new(SPEED, "Speed"), choice(SPEEDS, &SPEED_NAMES))
         .separator()
         .submenu(MenuRow::new(SECTIONS, "Sections"), sections());
+    let view = choice(VIEWS, &VIEW_NAMES).separator().row(full_screen());
     Menu::new()
         .submenu(MenuRow::new(FILE, "File"), file)
         .submenu(MenuRow::new(PLAYBACK, "Playback"), playback)
-        .submenu(MenuRow::new(VIEW, "View"), choice(VIEWS, &VIEW_NAMES))
+        .submenu(MenuRow::new(VIEW, "View"), view)
 }
 
 fn popup_menu() -> Menu {
@@ -142,6 +154,8 @@ fn popup_menu() -> Menu {
         .separator()
         .submenu(MenuRow::new(SPEED, "Speed"), choice(SPEEDS, &SPEED_NAMES))
         .submenu(MenuRow::new(SECTIONS, "Sections"), sections())
+        .separator()
+        .row(full_screen())
 }
 
 impl MenusDemo {
@@ -306,6 +320,7 @@ impl MenusDemo {
     /// Puts the state into the menus, open or not, and the events into their label.
     fn show(&mut self) -> Result<()> {
         let player = &self.player;
+        let full_screen = self.display.unwrap_or_default().full_screen;
         let (play, icon) = if player.playing {
             ("Pause", "⏸")
         } else {
@@ -315,6 +330,7 @@ impl MenusDemo {
             self.hud.set_menu_text(menu, PLAY, play);
             self.hud.set_menu_icon(menu, PLAY, icon);
             self.hud.set_menu_checked(menu, REPEAT, player.repeat);
+            self.hud.set_menu_checked(menu, FULL_SCREEN, full_screen);
             self.hud.set_menu_enabled(menu, STOP, player.playing);
             self.hud.set_menu_enabled(menu, SAVE, player.changed);
             for (first, count, checked) in [
@@ -354,6 +370,8 @@ impl MenusDemo {
             STOP => player.playing = false,
             REPEAT => player.repeat = !player.repeat,
             SAVE => player.changed = false,
+            // The check mark changes once it is so (`on_display_changed`).
+            FULL_SCREEN => set_full_screen(!self.display.unwrap_or_default().full_screen),
             row if row >= SECTION => player.section = row - SECTION,
             row if row >= SPEEDS => {
                 player.speed = row - SPEEDS;
@@ -399,6 +417,14 @@ impl MenusDemo {
 
     pub fn said(&self, what: &str) -> bool {
         self.events.iter().any(|e| e == what)
+    }
+
+    /// Whether "Full screen" has its check mark, in the bar's menu and in the popup menu.
+    pub fn full_screen_checked(&self) -> [Option<bool>; 2] {
+        [self.main, self.popup].map(|menu| {
+            let row = self.hud.menu(menu)?.get_row(FULL_SCREEN)?;
+            Some(row.is_checked())
+        })
     }
 
     /// The bar and the buttons, from the left.

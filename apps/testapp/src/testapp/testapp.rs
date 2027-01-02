@@ -4178,6 +4178,7 @@ mod tests {
                 right: 34,
                 bottom: 35,
             },
+            full_screen: true,
         };
         demo.on_display_changed(&display).unwrap();
         demo.on_resized(2340, 1080).unwrap();
@@ -4416,6 +4417,16 @@ mod tests {
         assert!(demo.wants_keys());
         press(&mut demo, &[Space, ArrowDown, Enter]);
         assert!(demo.said("Chosen: Pause"));
+
+        // The check mark is what the engine tells, in all of them.
+        for full_screen in [true, false] {
+            let display = Display {
+                full_screen,
+                ..Display::default()
+            };
+            demo.on_display_changed(&display).unwrap();
+            assert_eq!(demo.full_screen_checked(), [Some(full_screen); 2]);
+        }
 
         // The same menu as a panel, one level after the other, and back.
         for button in [left, right] {
